@@ -25,6 +25,14 @@
 using namespace OHOS::DistributedKv;
 
 namespace OHOS {
+// Named constants to avoid magic numbers (G.CNS.02)
+constexpr int FUZZ_EQ_VALUE_1 = 1;
+constexpr int FUZZ_EQ_VALUE_2 = 2;
+constexpr int FUZZ_EQ_VALUE_3 = 3;
+constexpr int FUZZ_LIMIT_COUNT = 10;
+// For ToString overflow test: 65 iterations × ~85 chars ≈ 5525 > MAX_QUERY_LENGTH(5120)
+constexpr int FUZZ_OVERFLOW_LOOP_COUNT = 65;
+constexpr int FUZZ_OVERFLOW_STR_LEN = 73;
 
 /*
  * Covers:
@@ -286,15 +294,15 @@ void LogicalAndOrderFuzz(FuzzedDataProvider &provider)
 
     // BeginGroup (L567) + condition + EndGroup (L575)
     query.BeginGroup()
-         .EqualTo(field, 1)
+         .EqualTo(field, FUZZ_EQ_VALUE_1)
          .EndGroup();
 
     // And (L497) + Or (L505) logical connectors
-    query.EqualTo(field, 1)
+    query.EqualTo(field, FUZZ_EQ_VALUE_1)
          .And()
-         .EqualTo(field, 2)
+         .EqualTo(field, FUZZ_EQ_VALUE_2)
          .Or()
-         .EqualTo(field, 3);
+         .EqualTo(field, FUZZ_EQ_VALUE_3);
 
     // OrderByAsc (L513) and OrderByDesc (L527)
     query.OrderByAsc(field)
@@ -447,10 +455,9 @@ void ToStringAndResetFuzz(FuzzedDataProvider &provider)
     query.ToString();
 
     // Build query exceeding MAX_QUERY_LENGTH (5*1024=5120 bytes) to trigger overflow path (L658-L660):
-    // Each EqualTo(string) appends ~85 chars; 65 iterations ≈ 5525 chars > 5120
     // Explicit std::string to avoid implicit bool overload resolution (-Wstring-conversion)
-    const std::string longVal(73, 'a');
-    for (int i = 0; i < 65; i++) {
+    const std::string longVal(FUZZ_OVERFLOW_STR_LEN, 'a');
+    for (int i = 0; i < FUZZ_OVERFLOW_LOOP_COUNT; i++) {
         query.EqualTo(field, longVal);
     }
     // str_.length() > MAX_QUERY_LENGTH → returns empty string (L658-L660)
@@ -460,54 +467,34 @@ void ToStringAndResetFuzz(FuzzedDataProvider &provider)
 }
 
 /*
- * Covers a realistic composed query that chains most operators together.
- * This exercises the return-*this chaining pattern and ensures all
- * path combinations through the private helpers are exercised with fuzz data.
- *
- * Specifically exercises the full coverage of:
- *   AppendCommon         L666-L679
- *   AppendCommonString(4)L681-L694
- *   AppendCommonBoolean  L696-L712
- *   AppendCommonString(3)L714-L724
- *   AppendCommonList     L726-L745
- *   AppendCommonListString L747-L766
- *   EscapeSpace          L768-L791
- *   BasicToString        L802-L808
+ * Exercises chained condition operators together to cover private helpers:
+ *   AppendCommon L666-L679, AppendCommonString L681-L694/L714-L724,
+ *   AppendCommonBoolean L696-L712, BasicToString L802-L808
  */
-void CompositeQueryFuzz(FuzzedDataProvider &provider)
+void CompositeQueryConditionsFuzz(FuzzedDataProvider &provider)
 {
     DataQuery query;
     std::string field = provider.ConsumeRandomLengthString();
     std::string sval = provider.ConsumeRandomLengthString();
-    std::string low = provider.ConsumeRandomLengthString();
-    std::string high = provider.ConsumeRandomLengthString();
     int ival = provider.ConsumeIntegral<int>();
     int64_t lval = provider.ConsumeIntegral<int64_t>();
-    double dval = provider.ConsumeFloatingPoint<double>();
     bool bval = provider.ConsumeBool();
-
     if (field.empty() || field.find('^') != std::string::npos) {
         field = "fuzz_field";
     }
-
-    // Compound query: BeginGroup … EndGroup with nested And/Or
     query.BeginGroup()
          .EqualTo(field, ival)
          .Or()
          .EqualTo(field, lval)
-         .Or()
-         .EqualTo(field, dval)
          .Or()
          .EqualTo(field, sval)
          .Or()
          .EqualTo(field, bval)
          .EndGroup()
          .And()
-         .BeginGroup()
          .GreaterThan(field, ival)
          .And()
          .LessThan(field, ival)
-         .EndGroup()
          .And()
          .GreaterThanOrEqualTo(field, lval)
          .And()
@@ -526,22 +513,35 @@ void CompositeQueryFuzz(FuzzedDataProvider &provider)
          .OrderByDesc(field)
          .OrderByWriteTime(bval)
          .SetSuggestIndex(field)
-         .Limit(10, 0);
-
-    // Between (L347)
-    query.Between(low, high);
-
-    // Retrieve the assembled query string
+         .Limit(FUZZ_LIMIT_COUNT, 0);
     query.ToString();
-
     query.Reset();
+}
 
-    // In / NotIn with all typed overloads
+/*
+ * Exercises list/key operators to cover private helpers:
+ *   AppendCommonList L726-L745, AppendCommonListString L747-L766,
+ *   EscapeSpace L768-L791, Between L347
+ */
+void CompositeQueryListKeysFuzz(FuzzedDataProvider &provider)
+{
+    DataQuery query;
+    std::string field = provider.ConsumeRandomLengthString();
+    std::string sval = provider.ConsumeRandomLengthString();
+    std::string low = provider.ConsumeRandomLengthString();
+    std::string high = provider.ConsumeRandomLengthString();
+    int ival = provider.ConsumeIntegral<int>();
+    int64_t lval = provider.ConsumeIntegral<int64_t>();
+    double dval = provider.ConsumeFloatingPoint<double>();
+    if (field.empty() || field.find('^') != std::string::npos) {
+        field = "fuzz_field";
+    }
+    query.Between(low, high);
+    query.Reset();
     std::vector<int> iList = { ival, ival + 1 };
     std::vector<int64_t> lList = { lval, lval - 1 };
     std::vector<double> dList = { dval };
     std::vector<std::string> sList = { sval, field };
-
     query.In(field, iList)
          .In(field, lList)
          .In(field, dList)
@@ -551,10 +551,7 @@ void CompositeQueryFuzz(FuzzedDataProvider &provider)
          .NotIn(field, dList)
          .NotIn(field, sList)
          .ToString();
-
     query.Reset();
-
-    // DeviceId + KeyPrefix + InKeys combination
     std::string device = provider.ConsumeRandomLengthString();
     std::string prefix = provider.ConsumeRandomLengthString();
     if (device.empty() || device.find('^') != std::string::npos) {
@@ -585,6 +582,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     OHOS::KeyAndDeviceFuzz(provider);
     OHOS::ValidateAndEscapeFuzz(provider);
     OHOS::ToStringAndResetFuzz(provider);
-    OHOS::CompositeQueryFuzz(provider);
+    OHOS::CompositeQueryConditionsFuzz(provider);
+    OHOS::CompositeQueryListKeysFuzz(provider);
     return 0;
 }

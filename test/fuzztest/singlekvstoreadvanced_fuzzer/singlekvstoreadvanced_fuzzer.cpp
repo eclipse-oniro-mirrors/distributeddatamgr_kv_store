@@ -200,7 +200,6 @@ void SetConfigFuzz(FuzzedDataProvider &provider)
  *     L1100-L1103: ConvertStatus + error logging on failure
  *
  *   single_store_impl.cpp  IsRebuild() L1107-L1116:
- *
  *     L1109-L1112: rwMutex_ lock + dbStore_ nullptr check → false
  *     L1114:       dbStore_->GetDatabaseStatus()
  *     L1115:       returns databaseStatus.isRebuild
