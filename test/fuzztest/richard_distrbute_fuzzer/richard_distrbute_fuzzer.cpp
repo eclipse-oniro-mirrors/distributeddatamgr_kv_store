@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -48,127 +49,137 @@ constexpr char FALLBACK_TOKEN[] = "seed";
 constexpr char SINGLE_SUFFIX[] = "single";
 constexpr char DEVICE_SUFFIX[] = "device";
 
-constexpr size_t NAME_LIMIT = 24;
-constexpr size_t VALUE_LIMIT = 48;
-constexpr size_t MAX_SEED_ENTRIES = 6;
-constexpr size_t MAX_BATCH_ENTRIES = 6;
+constexpr size_t BITS_PER_BYTE = CHAR_BIT;
+constexpr size_t DOUBLE_SCALE = 2;
+constexpr size_t MIN_EXECUTOR_COUNT = 1;
+constexpr size_t SMALL_GROUP_SIZE = sizeof(KEY_DIR_NAME) - MIN_EXECUTOR_COUNT;
+constexpr size_t NAME_LIMIT = BITS_PER_BYTE * SMALL_GROUP_SIZE;
+constexpr size_t VALUE_LIMIT = NAME_LIMIT * DOUBLE_SCALE;
+constexpr size_t MAX_SEED_ENTRIES = SMALL_GROUP_SIZE * DOUBLE_SCALE;
+constexpr size_t MAX_BATCH_ENTRIES = MAX_SEED_ENTRIES;
 constexpr size_t MAX_DEVICE_COUNT = 4;
 constexpr size_t MAX_OPERATION_COUNT = 48;
 constexpr size_t MAX_RESULT_SET_STEPS = 10;
-constexpr size_t MAX_ENTRY_CACHE = 16;
-constexpr size_t MIN_EXECUTOR_COUNT = 1;
+constexpr size_t MAX_ENTRY_CACHE = BITS_PER_BYTE * DOUBLE_SCALE;
 constexpr size_t MAX_EXECUTOR_COUNT = 4;
 constexpr uint32_t MAX_SYNC_DELAY_MS = 1024;
 constexpr int DIRECTORY_MODE = S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH;
+constexpr int RELATIVE_MOVE_BOUND = static_cast<int>(SMALL_GROUP_SIZE);
+constexpr int RELATIVE_MOVE_MIN = -RELATIVE_MOVE_BOUND;
+constexpr int RESULT_SET_POSITION_MIN = -static_cast<int>(MIN_EXECUTOR_COUNT);
+constexpr int RESULT_SET_POSITION_MAX = static_cast<int>(MAX_BATCH_ENTRIES);
+constexpr uint16_t SWITCH_LENGTH_LOW = static_cast<uint16_t>(BITS_PER_BYTE);
+constexpr uint16_t SWITCH_LENGTH_MIDDLE = static_cast<uint16_t>(BITS_PER_BYTE * DOUBLE_SCALE);
+constexpr uint16_t SWITCH_LENGTH_HIGH = static_cast<uint16_t>(BITS_PER_BYTE * SMALL_GROUP_SIZE);
 
 enum class StoreKind : size_t {
-    Single = 0,
-    Device,
-    Count,
+    SINGLE = 0,
+    DEVICE,
+    COUNT,
 };
 
 enum class Operation : size_t {
-    ManagerGetSingleKvStore = 0,
-    ManagerGetAllKvStoreId,
-    ManagerCloseKvStore,
-    ManagerCloseAllKvStore,
-    ManagerDeleteKvStore,
-    ManagerDeleteAllKvStore,
-    ManagerRegisterDeathRecipient,
-    ManagerUnRegisterDeathRecipient,
-    ManagerSetExecutors,
-    ManagerPutSwitch,
-    ManagerGetSwitch,
-    ManagerSubscribeSwitchData,
-    ManagerUnsubscribeSwitchData,
-    StorePut,
-    StoreGet,
-    StorePutBatch,
-    StoreDelete,
-    StoreDeleteBatch,
-    StoreStartTransaction,
-    StoreCommit,
-    StoreRollback,
-    StoreGetEntriesByPrefix,
-    StoreGetEntriesByQuery,
-    StoreGetResultSetByPrefix,
-    StoreGetResultSetByQuery,
-    StoreWalkResultSet,
-    StoreCloseResultSet,
-    StoreGetCount,
-    StoreSubscribeKvStore,
-    StoreUnSubscribeKvStore,
-    StoreBackup,
-    StoreRestore,
-    StoreDeleteBackup,
-    StoreGetSecurityLevel,
-    StoreSetSyncParam,
-    StoreGetSyncParam,
-    StoreSetCapabilityEnabled,
-    StoreSetCapabilityRange,
-    StoreSubscribeWithQuery,
-    StoreUnsubscribeWithQuery,
-    StoreSyncWithDelay,
-    StoreSyncWithQuery,
-    StoreSyncWithQueryRetry,
-    StoreRegisterSyncCallback,
-    StoreUnRegisterSyncCallback,
-    StoreRemoveDeviceData,
-    StoreGetDeviceEntries,
-    Count,
+    MANAGER_GET_SINGLE_KV_STORE = 0,
+    MANAGER_GET_ALL_KV_STORE_ID,
+    MANAGER_CLOSE_KV_STORE,
+    MANAGER_CLOSE_ALL_KV_STORE,
+    MANAGER_DELETE_KV_STORE,
+    MANAGER_DELETE_ALL_KV_STORE,
+    MANAGER_REGISTER_DEATH_RECIPIENT,
+    MANAGER_UN_REGISTER_DEATH_RECIPIENT,
+    MANAGER_SET_EXECUTORS,
+    MANAGER_PUT_SWITCH,
+    MANAGER_GET_SWITCH,
+    MANAGER_SUBSCRIBE_SWITCH_DATA,
+    MANAGER_UNSUBSCRIBE_SWITCH_DATA,
+    STORE_PUT,
+    STORE_GET,
+    STORE_PUT_BATCH,
+    STORE_DELETE,
+    STORE_DELETE_BATCH,
+    STORE_START_TRANSACTION,
+    STORE_COMMIT,
+    STORE_ROLLBACK,
+    STORE_GET_ENTRIES_BY_PREFIX,
+    STORE_GET_ENTRIES_BY_QUERY,
+    STORE_GET_RESULT_SET_BY_PREFIX,
+    STORE_GET_RESULT_SET_BY_QUERY,
+    STORE_WALK_RESULT_SET,
+    STORE_CLOSE_RESULT_SET,
+    STORE_GET_COUNT,
+    STORE_SUBSCRIBE_KV_STORE,
+    STORE_UN_SUBSCRIBE_KV_STORE,
+    STORE_BACKUP,
+    STORE_RESTORE,
+    STORE_DELETE_BACKUP,
+    STORE_GET_SECURITY_LEVEL,
+    STORE_SET_SYNC_PARAM,
+    STORE_GET_SYNC_PARAM,
+    STORE_SET_CAPABILITY_ENABLED,
+    STORE_SET_CAPABILITY_RANGE,
+    STORE_SUBSCRIBE_WITH_QUERY,
+    STORE_UNSUBSCRIBE_WITH_QUERY,
+    STORE_SYNC_WITH_DELAY,
+    STORE_SYNC_WITH_QUERY,
+    STORE_SYNC_WITH_QUERY_RETRY,
+    STORE_REGISTER_SYNC_CALLBACK,
+    STORE_UN_REGISTER_SYNC_CALLBACK,
+    STORE_REMOVE_DEVICE_DATA,
+    STORE_GET_DEVICE_ENTRIES,
+    COUNT,
 };
 
 enum class QueryKind : size_t {
-    Empty = 0,
-    Prefix,
-    ResetPrefix,
-    Filtered,
-    InKeys,
-    DeviceScoped,
-    Compare,
-    Count,
+    EMPTY = 0,
+    PREFIX,
+    RESET_PREFIX,
+    FILTERED,
+    IN_KEYS,
+    DEVICE_SCOPED,
+    COMPARE,
+    COUNT,
 };
 
 enum class ResultSetMove : size_t {
-    First = 0,
-    Last,
-    Next,
-    Previous,
-    Relative,
-    Absolute,
-    Count,
+    FIRST = 0,
+    LAST,
+    NEXT,
+    PREVIOUS,
+    RELATIVE,
+    ABSOLUTE,
+    COUNT,
 };
 
 enum class CleanupTarget : size_t {
-    Root = 0,
-    Kvdb,
-    KeyDir,
-    Count,
+    ROOT = 0,
+    KVDB,
+    KEY_DIR,
+    COUNT,
 };
 
 enum class SyncModeKind : size_t {
-    Pull = 0,
-    Push,
-    PushPull,
-    Count,
+    PULL = 0,
+    PUSH,
+    PUSH_PULL,
+    COUNT,
 };
 
 enum class SubscribeKind : size_t {
-    Local = 0,
-    Remote,
-    Cloud,
-    All,
-    Count,
+    LOCAL = 0,
+    REMOTE,
+    CLOUD,
+    ALL,
+    COUNT,
 };
 
 enum class SwitchLengthKind : size_t {
-    Bits8 = 0,
-    Bits16,
-    Bits24,
-    Count,
+    BITS8 = 0,
+    BITS16,
+    BITS24,
+    COUNT,
 };
 
-constexpr size_t STORE_KIND_COUNT = static_cast<size_t>(StoreKind::Count);
+constexpr size_t STORE_KIND_COUNT = static_cast<size_t>(StoreKind::COUNT);
 
 constexpr size_t ToIndex(StoreKind kind)
 {
@@ -177,22 +188,22 @@ constexpr size_t ToIndex(StoreKind kind)
 
 const char *StoreSuffix(StoreKind kind)
 {
-    return kind == StoreKind::Single ? SINGLE_SUFFIX : DEVICE_SUFFIX;
+    return kind == StoreKind::SINGLE ? SINGLE_SUFFIX : DEVICE_SUFFIX;
 }
 
 KvStoreType GetStoreType(StoreKind kind)
 {
-    return kind == StoreKind::Single ? KvStoreType::SINGLE_VERSION : KvStoreType::DEVICE_COLLABORATION;
+    return kind == StoreKind::SINGLE ? KvStoreType::SINGLE_VERSION : KvStoreType::DEVICE_COLLABORATION;
 }
 
 SyncMode GetSyncMode(SyncModeKind kind)
 {
     switch (kind) {
-        case SyncModeKind::Pull:
+        case SyncModeKind::PULL:
             return SyncMode::PULL;
-        case SyncModeKind::Push:
+        case SyncModeKind::PUSH:
             return SyncMode::PUSH;
-        case SyncModeKind::PushPull:
+        case SyncModeKind::PUSH_PULL:
         default:
             return SyncMode::PUSH_PULL;
     }
@@ -201,13 +212,13 @@ SyncMode GetSyncMode(SyncModeKind kind)
 SubscribeType GetSubscribeType(SubscribeKind kind)
 {
     switch (kind) {
-        case SubscribeKind::Local:
+        case SubscribeKind::LOCAL:
             return SubscribeType::SUBSCRIBE_TYPE_LOCAL;
-        case SubscribeKind::Remote:
+        case SubscribeKind::REMOTE:
             return SubscribeType::SUBSCRIBE_TYPE_REMOTE;
-        case SubscribeKind::Cloud:
+        case SubscribeKind::CLOUD:
             return SubscribeType::SUBSCRIBE_TYPE_CLOUD;
-        case SubscribeKind::All:
+        case SubscribeKind::ALL:
         default:
             return SubscribeType::SUBSCRIBE_TYPE_ALL;
     }
@@ -216,13 +227,13 @@ SubscribeType GetSubscribeType(SubscribeKind kind)
 uint16_t GetSwitchLength(SwitchLengthKind kind)
 {
     switch (kind) {
-        case SwitchLengthKind::Bits8:
-            return 8;
-        case SwitchLengthKind::Bits16:
-            return 16;
-        case SwitchLengthKind::Bits24:
+        case SwitchLengthKind::BITS8:
+            return SWITCH_LENGTH_LOW;
+        case SwitchLengthKind::BITS16:
+            return SWITCH_LENGTH_MIDDLE;
+        case SwitchLengthKind::BITS24:
         default:
-            return 24;
+            return SWITCH_LENGTH_HIGH;
     }
 }
 
@@ -305,7 +316,7 @@ public:
         observer_ = std::make_shared<TestObserver>();
         syncCallback_ = std::make_shared<TestSyncCallback>();
         deathRecipient_ = std::make_shared<TestDeathRecipient>();
-        resultSetOwner_ = StoreKind::Single;
+        resultSetOwner_ = StoreKind::SINGLE;
 
         for (size_t index = 0; index < STORE_KIND_COUNT; ++index) {
             const auto kind = static_cast<StoreKind>(index);
@@ -328,7 +339,7 @@ public:
     {
         const size_t operationCount = provider_.ConsumeIntegralInRange<size_t>(1, MAX_OPERATION_COUNT);
         for (size_t step = 0; step < operationCount; ++step) {
-            DispatchOperation(ConsumeEnum<Operation>(Operation::Count));
+            DispatchOperation(ConsumeEnum<Operation>(Operation::COUNT));
         }
     }
 
@@ -365,11 +376,11 @@ private:
     {
         const auto &baseDir = baseDirs_[ToIndex(kind)];
         switch (target) {
-            case CleanupTarget::Kvdb:
+            case CleanupTarget::KVDB:
                 return JoinPath(baseDir, KVDB_DIR_NAME);
-            case CleanupTarget::KeyDir:
+            case CleanupTarget::KEY_DIR:
                 return JoinPath(baseDir, KEY_DIR_NAME);
-            case CleanupTarget::Root:
+            case CleanupTarget::ROOT:
             default:
                 return baseDir;
         }
@@ -564,31 +575,31 @@ private:
     DataQuery BuildQuery(StoreKind kind)
     {
         DataQuery query;
-        const auto queryKind = ConsumeEnum<QueryKind>(QueryKind::Count);
+        const auto queryKind = ConsumeEnum<QueryKind>(QueryKind::COUNT);
         const auto prefix = PickPrefix(kind);
         const auto field = BuildScopedName(FIELD_PREFIX, kind, sequence_[ToIndex(kind)]++);
         const int limit = static_cast<int>(provider_.ConsumeIntegralInRange<size_t>(1, MAX_BATCH_ENTRIES));
         const int offset = static_cast<int>(provider_.ConsumeIntegralInRange<size_t>(0, MAX_BATCH_ENTRIES));
 
         switch (queryKind) {
-            case QueryKind::Empty:
+            case QueryKind::EMPTY:
                 break;
-            case QueryKind::Prefix:
+            case QueryKind::PREFIX:
                 query.KeyPrefix(prefix);
                 break;
-            case QueryKind::ResetPrefix:
+            case QueryKind::RESET_PREFIX:
                 query.KeyPrefix(prefix).OrderByWriteTime(provider_.ConsumeBool()).Limit(limit, offset);
                 query.Reset();
                 query.KeyPrefix(prefix);
                 break;
-            case QueryKind::Filtered:
+            case QueryKind::FILTERED:
                 query.BeginGroup().KeyPrefix(prefix).EndGroup().OrderByWriteTime(provider_.ConsumeBool()).Limit(
                     limit, offset);
                 break;
-            case QueryKind::InKeys:
+            case QueryKind::IN_KEYS:
                 query.InKeys(PickKnownKeys(kind)).Limit(limit, offset);
                 break;
-            case QueryKind::DeviceScoped: {
+            case QueryKind::DEVICE_SCOPED: {
                 auto devices = MakeDeviceList(kind);
                 query.KeyPrefix(prefix).Limit(limit, offset);
                 if (!devices.empty()) {
@@ -596,7 +607,7 @@ private:
                 }
                 break;
             }
-            case QueryKind::Compare:
+            case QueryKind::COMPARE:
             default:
                 query.GreaterThanOrEqualTo(field, prefix)
                     .LessThanOrEqualTo(field, prefix + ConsumeToken(NAME_LIMIT, FALLBACK_TOKEN))
@@ -642,152 +653,194 @@ private:
 
     void DispatchOperation(Operation operation)
     {
-        const auto kind = ConsumeEnum<StoreKind>(StoreKind::Count);
+        const auto kind = ConsumeEnum<StoreKind>(StoreKind::COUNT);
+        if (operation <= Operation::MANAGER_UNSUBSCRIBE_SWITCH_DATA) {
+            DispatchManagerOperation(operation, kind);
+            return;
+        }
+        if (operation <= Operation::STORE_CLOSE_RESULT_SET) {
+            DispatchStoreDataOperation(operation, kind);
+            return;
+        }
+        if (operation <= Operation::STORE_UNSUBSCRIBE_WITH_QUERY) {
+            DispatchStoreQueryOperation(operation, kind);
+            return;
+        }
+        DispatchStoreSyncOperation(operation, kind);
+    }
+
+    void DispatchManagerOperation(Operation operation, StoreKind kind)
+    {
         switch (operation) {
-            case Operation::ManagerGetSingleKvStore:
+            case Operation::MANAGER_GET_SINGLE_KV_STORE:
                 ManagerGetSingleKvStore(kind);
                 break;
-            case Operation::ManagerGetAllKvStoreId:
+            case Operation::MANAGER_GET_ALL_KV_STORE_ID:
                 ManagerGetAllKvStoreId(kind);
                 break;
-            case Operation::ManagerCloseKvStore:
+            case Operation::MANAGER_CLOSE_KV_STORE:
                 ManagerCloseKvStore(kind);
                 break;
-            case Operation::ManagerCloseAllKvStore:
+            case Operation::MANAGER_CLOSE_ALL_KV_STORE:
                 ManagerCloseAllKvStore(kind);
                 break;
-            case Operation::ManagerDeleteKvStore:
+            case Operation::MANAGER_DELETE_KV_STORE:
                 ManagerDeleteKvStore(kind);
                 break;
-            case Operation::ManagerDeleteAllKvStore:
+            case Operation::MANAGER_DELETE_ALL_KV_STORE:
                 ManagerDeleteAllKvStore(kind);
                 break;
-            case Operation::ManagerRegisterDeathRecipient:
+            case Operation::MANAGER_REGISTER_DEATH_RECIPIENT:
                 manager_.RegisterKvStoreServiceDeathRecipient(deathRecipient_);
                 deathRecipient_->OnRemoteDied();
                 break;
-            case Operation::ManagerUnRegisterDeathRecipient:
+            case Operation::MANAGER_UN_REGISTER_DEATH_RECIPIENT:
                 manager_.UnRegisterKvStoreServiceDeathRecipient(deathRecipient_);
                 deathRecipient_->OnRemoteDied();
                 break;
-            case Operation::ManagerSetExecutors:
+            case Operation::MANAGER_SET_EXECUTORS:
                 ManagerSetExecutors();
                 break;
-            case Operation::ManagerPutSwitch:
+            case Operation::MANAGER_PUT_SWITCH:
                 ManagerPutSwitch(kind);
                 break;
-            case Operation::ManagerGetSwitch:
+            case Operation::MANAGER_GET_SWITCH:
                 ManagerGetSwitch(kind);
                 break;
-            case Operation::ManagerSubscribeSwitchData:
+            case Operation::MANAGER_SUBSCRIBE_SWITCH_DATA:
                 (void)manager_.SubscribeSwitchData(appIds_[ToIndex(kind)], observer_);
                 break;
-            case Operation::ManagerUnsubscribeSwitchData:
+            case Operation::MANAGER_UNSUBSCRIBE_SWITCH_DATA:
                 (void)manager_.UnsubscribeSwitchData(appIds_[ToIndex(kind)], observer_);
                 break;
-            case Operation::StorePut:
+            case Operation::COUNT:
+            default:
+                break;
+        }
+    }
+
+    void DispatchStoreDataOperation(Operation operation, StoreKind kind)
+    {
+        switch (operation) {
+            case Operation::STORE_PUT:
                 StorePut(kind);
                 break;
-            case Operation::StoreGet:
+            case Operation::STORE_GET:
                 StoreGet(kind);
                 break;
-            case Operation::StorePutBatch:
+            case Operation::STORE_PUT_BATCH:
                 StorePutBatch(kind);
                 break;
-            case Operation::StoreDelete:
+            case Operation::STORE_DELETE:
                 StoreDelete(kind);
                 break;
-            case Operation::StoreDeleteBatch:
+            case Operation::STORE_DELETE_BATCH:
                 StoreDeleteBatch(kind);
                 break;
-            case Operation::StoreStartTransaction:
+            case Operation::STORE_START_TRANSACTION:
                 StoreStartTransaction(kind);
                 break;
-            case Operation::StoreCommit:
+            case Operation::STORE_COMMIT:
                 StoreCommit(kind);
                 break;
-            case Operation::StoreRollback:
+            case Operation::STORE_ROLLBACK:
                 StoreRollback(kind);
                 break;
-            case Operation::StoreGetEntriesByPrefix:
+            case Operation::STORE_GET_ENTRIES_BY_PREFIX:
                 StoreGetEntriesByPrefix(kind);
                 break;
-            case Operation::StoreGetEntriesByQuery:
+            case Operation::STORE_GET_ENTRIES_BY_QUERY:
                 StoreGetEntriesByQuery(kind);
                 break;
-            case Operation::StoreGetResultSetByPrefix:
+            case Operation::STORE_GET_RESULT_SET_BY_PREFIX:
                 StoreGetResultSetByPrefix(kind);
                 break;
-            case Operation::StoreGetResultSetByQuery:
+            case Operation::STORE_GET_RESULT_SET_BY_QUERY:
                 StoreGetResultSetByQuery(kind);
                 break;
-            case Operation::StoreWalkResultSet:
+            case Operation::STORE_WALK_RESULT_SET:
                 StoreWalkResultSet();
                 break;
-            case Operation::StoreCloseResultSet:
+            case Operation::STORE_CLOSE_RESULT_SET:
                 CloseResultSet();
                 break;
-            case Operation::StoreGetCount:
+            default:
+                break;
+        }
+    }
+
+    void DispatchStoreQueryOperation(Operation operation, StoreKind kind)
+    {
+        switch (operation) {
+            case Operation::STORE_GET_COUNT:
                 StoreGetCount(kind);
                 break;
-            case Operation::StoreSubscribeKvStore:
+            case Operation::STORE_SUBSCRIBE_KV_STORE:
                 StoreSubscribe(kind);
                 break;
-            case Operation::StoreUnSubscribeKvStore:
+            case Operation::STORE_UN_SUBSCRIBE_KV_STORE:
                 StoreUnSubscribe(kind);
                 break;
-            case Operation::StoreBackup:
+            case Operation::STORE_BACKUP:
                 StoreBackup(kind);
                 break;
-            case Operation::StoreRestore:
+            case Operation::STORE_RESTORE:
                 StoreRestore(kind);
                 break;
-            case Operation::StoreDeleteBackup:
+            case Operation::STORE_DELETE_BACKUP:
                 StoreDeleteBackup(kind);
                 break;
-            case Operation::StoreGetSecurityLevel:
+            case Operation::STORE_GET_SECURITY_LEVEL:
                 StoreGetSecurityLevel(kind);
                 break;
-            case Operation::StoreSetSyncParam:
+            case Operation::STORE_SET_SYNC_PARAM:
                 StoreSetSyncParam(kind);
                 break;
-            case Operation::StoreGetSyncParam:
+            case Operation::STORE_GET_SYNC_PARAM:
                 StoreGetSyncParam(kind);
                 break;
-            case Operation::StoreSetCapabilityEnabled:
+            case Operation::STORE_SET_CAPABILITY_ENABLED:
                 StoreSetCapabilityEnabled(kind);
                 break;
-            case Operation::StoreSetCapabilityRange:
+            case Operation::STORE_SET_CAPABILITY_RANGE:
                 StoreSetCapabilityRange(kind);
                 break;
-            case Operation::StoreSubscribeWithQuery:
+            case Operation::STORE_SUBSCRIBE_WITH_QUERY:
                 StoreSubscribeWithQuery(kind);
                 break;
-            case Operation::StoreUnsubscribeWithQuery:
+            case Operation::STORE_UNSUBSCRIBE_WITH_QUERY:
                 StoreUnsubscribeWithQuery(kind);
                 break;
-            case Operation::StoreSyncWithDelay:
+            default:
+                break;
+        }
+    }
+
+    void DispatchStoreSyncOperation(Operation operation, StoreKind kind)
+    {
+        switch (operation) {
+            case Operation::STORE_SYNC_WITH_DELAY:
                 StoreSyncWithDelay(kind);
                 break;
-            case Operation::StoreSyncWithQuery:
+            case Operation::STORE_SYNC_WITH_QUERY:
                 StoreSyncWithQuery(kind);
                 break;
-            case Operation::StoreSyncWithQueryRetry:
+            case Operation::STORE_SYNC_WITH_QUERY_RETRY:
                 StoreSyncWithQueryRetry(kind);
                 break;
-            case Operation::StoreRegisterSyncCallback:
+            case Operation::STORE_REGISTER_SYNC_CALLBACK:
                 StoreRegisterSyncCallback(kind);
                 break;
-            case Operation::StoreUnRegisterSyncCallback:
+            case Operation::STORE_UN_REGISTER_SYNC_CALLBACK:
                 StoreUnRegisterSyncCallback(kind);
                 break;
-            case Operation::StoreRemoveDeviceData:
+            case Operation::STORE_REMOVE_DEVICE_DATA:
                 StoreRemoveDeviceData(kind);
                 break;
-            case Operation::StoreGetDeviceEntries:
+            case Operation::STORE_GET_DEVICE_ENTRIES:
                 StoreGetDeviceEntries(kind);
                 break;
-            case Operation::Count:
+            case Operation::COUNT:
             default:
                 break;
         }
@@ -851,7 +904,7 @@ private:
     {
         SwitchData switchData;
         switchData.value = provider_.ConsumeIntegral<uint32_t>();
-        switchData.length = GetSwitchLength(ConsumeEnum<SwitchLengthKind>(SwitchLengthKind::Count));
+        switchData.length = GetSwitchLength(ConsumeEnum<SwitchLengthKind>(SwitchLengthKind::COUNT));
         (void)manager_.PutSwitch(appIds_[ToIndex(kind)], switchData);
     }
 
@@ -1011,25 +1064,27 @@ private:
             (void)resultSet_->IsFirst();
             (void)resultSet_->IsLast();
             (void)resultSet_->IsAfterLast();
-            switch (ConsumeEnum<ResultSetMove>(ResultSetMove::Count)) {
-                case ResultSetMove::First:
+            switch (ConsumeEnum<ResultSetMove>(ResultSetMove::COUNT)) {
+                case ResultSetMove::FIRST:
                     (void)resultSet_->MoveToFirst();
                     break;
-                case ResultSetMove::Last:
+                case ResultSetMove::LAST:
                     (void)resultSet_->MoveToLast();
                     break;
-                case ResultSetMove::Next:
+                case ResultSetMove::NEXT:
                     (void)resultSet_->MoveToNext();
                     break;
-                case ResultSetMove::Previous:
+                case ResultSetMove::PREVIOUS:
                     (void)resultSet_->MoveToPrevious();
                     break;
-                case ResultSetMove::Relative:
-                    (void)resultSet_->Move(provider_.ConsumeIntegralInRange<int>(-3, 3));
+                case ResultSetMove::RELATIVE:
+                    (void)resultSet_->Move(provider_.ConsumeIntegralInRange<int>(RELATIVE_MOVE_MIN,
+                        RELATIVE_MOVE_BOUND));
                     break;
-                case ResultSetMove::Absolute:
+                case ResultSetMove::ABSOLUTE:
                 default:
-                    (void)resultSet_->MoveToPosition(provider_.ConsumeIntegralInRange<int>(-1, 6));
+                    (void)resultSet_->MoveToPosition(provider_.ConsumeIntegralInRange<int>(RESULT_SET_POSITION_MIN,
+                        RESULT_SET_POSITION_MAX));
                     break;
             }
             (void)resultSet_->GetEntry(entry);
@@ -1051,7 +1106,7 @@ private:
         if (!EnsureStore(kind)) {
             return;
         }
-        const auto subscribeType = GetSubscribeType(ConsumeEnum<SubscribeKind>(SubscribeKind::Count));
+        const auto subscribeType = GetSubscribeType(ConsumeEnum<SubscribeKind>(SubscribeKind::COUNT));
         (void)StoreRef(kind)->SubscribeKvStore(subscribeType, observer_);
     }
 
@@ -1060,7 +1115,7 @@ private:
         if (!EnsureStore(kind)) {
             return;
         }
-        const auto subscribeType = GetSubscribeType(ConsumeEnum<SubscribeKind>(SubscribeKind::Count));
+        const auto subscribeType = GetSubscribeType(ConsumeEnum<SubscribeKind>(SubscribeKind::COUNT));
         (void)StoreRef(kind)->UnSubscribeKvStore(subscribeType, observer_);
     }
 
@@ -1157,7 +1212,7 @@ private:
         if (!EnsureStore(kind)) {
             return;
         }
-        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::Count));
+        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::COUNT));
         (void)StoreRef(kind)->Sync(MakeDeviceList(kind), mode,
             provider_.ConsumeIntegralInRange<uint32_t>(0, MAX_SYNC_DELAY_MS));
     }
@@ -1167,7 +1222,7 @@ private:
         if (!EnsureStore(kind)) {
             return;
         }
-        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::Count));
+        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::COUNT));
         (void)StoreRef(kind)->Sync(MakeDeviceList(kind), mode, BuildQuery(kind), syncCallback_);
     }
 
@@ -1176,7 +1231,7 @@ private:
         if (!EnsureStore(kind)) {
             return;
         }
-        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::Count));
+        const auto mode = GetSyncMode(ConsumeEnum<SyncModeKind>(SyncModeKind::COUNT));
         (void)StoreRef(kind)->Sync(MakeDeviceList(kind), mode, BuildQuery(kind), provider_.ConsumeBool(),
             syncCallback_);
     }
@@ -1241,9 +1296,9 @@ private:
             (void)manager_.DeleteKvStore(appIds_[index], storeIds_[index], baseDirs_[index]);
             (void)manager_.DeleteAllKvStore(appIds_[index], baseDirs_[index]);
             (void)std::remove(JoinPath(baseDirs_[index], backupFiles_[index].c_str()).c_str());
-            (void)std::remove(CleanupPath(kind, CleanupTarget::KeyDir).c_str());
-            (void)std::remove(CleanupPath(kind, CleanupTarget::Kvdb).c_str());
-            (void)std::remove(CleanupPath(kind, CleanupTarget::Root).c_str());
+            (void)std::remove(CleanupPath(kind, CleanupTarget::KEY_DIR).c_str());
+            (void)std::remove(CleanupPath(kind, CleanupTarget::KVDB).c_str());
+            (void)std::remove(CleanupPath(kind, CleanupTarget::ROOT).c_str());
         }
     }
 
