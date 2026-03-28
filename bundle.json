@@ -349,7 +349,9 @@
         "//foundation/distributeddatamgr/kv_store/frameworks/common/test:unittest",
         "//foundation/distributeddatamgr/kv_store/frameworks/innerkitsimpl/kvdb/test:unittest",
         "//foundation/distributeddatamgr/kv_store/databaseutils/test:unittest",
-        "//foundation/distributeddatamgr/kv_store/test/fuzztest/singlekvstorebackup_fuzzer:fuzztest"
+        "//foundation/distributeddatamgr/kv_store/test/fuzztest/singlekvstorebackup_fuzzer:fuzztest",
+        "//foundation/distributeddatamgr/kv_store/test/fuzztest/dataquery_fuzzer:fuzztest",
+        "//foundation/distributeddatamgr/kv_store/test/fuzztest/singlekvstoreadvanced_fuzzer:fuzztest"
       ]
     }
   }
