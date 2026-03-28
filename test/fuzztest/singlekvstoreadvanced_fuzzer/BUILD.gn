@@ -1,4 +1,4 @@
-# Copyright (c) 2021 Huawei Device Co., Ltd.
+# Copyright (c) 2025 Huawei Device Co., Ltd.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -12,28 +12,52 @@
 # limitations under the License.
 
 #####################hydra-fuzz###################
-import("../../../kv_store.gni")
 import("//build/config/features.gni")
 import("//build/test.gni")
+import("//foundation/distributeddatamgr/kv_store/kv_store.gni")
 
 ##############################fuzztest##########################################
-ohos_fuzztest("SinglekvstoreadvancedFuzzTest") {
+ohos_fuzztest("SingleKvStoreAdvancedFuzzTest") {
   module_out_path = "distributeddatamgr_kv_store/distributeddatamgr_kv_store"
 
   include_dirs = [
+    "../common",
+    "../../../frameworks/common",
+    "../../../frameworks/innerkitsimpl/distributeddatafwk/include",
+    "../../../frameworks/innerkitsimpl/distributeddatafwk/src",
+    "../../../interfaces/innerkits/distributeddata/include",
   ]
-  cflags = ["-g","-O0","-Wno-unused-variable","-fno-omit-frame-pointer"]
+
+  fuzz_config_file = "../../../test/fuzztest/singlekvstoreadvanced_fuzzer"
+
+  cflags = [
+    "-g",
+    "-O0",
+    "-Wno-unused-variable",
+    "-fno-omit-frame-pointer",
+    "-Wno-c99-designator",
+  ]
+
   sources = [
+    "../common/fuzzer_init.cpp",
     "singlekvstoreadvanced_fuzzer.cpp",
   ]
+
+  deps = [ "${kv_store_base_path}/interfaces/innerkits/distributeddata:distributeddata_inner" ]
+
+  external_deps = [
+    "c_utils:utils",
+    "hilog:libhilog",
+  ]
 }
+
 ###############################################################################
 group("fuzztest") {
   testonly = true
   deps = []
   deps += [
     # deps file
-    ":SinglekvstoreadvancedFuzzTest",
+    ":SingleKvStoreAdvancedFuzzTest",
   ]
 }
 ###############################################################################
