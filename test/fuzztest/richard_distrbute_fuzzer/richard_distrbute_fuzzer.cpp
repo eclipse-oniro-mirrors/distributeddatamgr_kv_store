@@ -428,12 +428,14 @@ private:
             return true;
         }
         (void)mkdir(baseDirs_[ToIndex(kind)].c_str(), DIRECTORY_MODE);
-        (void)manager_.GetSingleKvStore(options_[ToIndex(kind)], appIds_[ToIndex(kind)], storeIds_[ToIndex(kind)], store);
+        (void)manager_.GetSingleKvStore(
+            options_[ToIndex(kind)], appIds_[ToIndex(kind)], storeIds_[ToIndex(kind)], store);
         if (store == nullptr) {
             return false;
         }
         (void)store->GetStoreId();
-        EnsureEntries(kind, provider_.ConsumeIntegralInRange<size_t>(1, MAX_SEED_ENTRIES));
+        EnsureEntries(
+            kind, provider_.ConsumeIntegralInRange<size_t>(1, MAX_SEED_ENTRIES));
         return true;
     }
 
@@ -446,7 +448,8 @@ private:
     std::string MakeValue(StoreKind kind)
     {
         const auto index = ToIndex(kind);
-        return BuildScopedName(VALUE_PREFIX, kind, sequence_[index]++) + "_" + ConsumeToken(VALUE_LIMIT, FALLBACK_TOKEN);
+        return BuildScopedName(VALUE_PREFIX, kind, sequence_[index]++) + "_" +
+            ConsumeToken(VALUE_LIMIT, FALLBACK_TOKEN);
     }
 
     Entry MakeEntry(StoreKind kind)
@@ -477,9 +480,11 @@ private:
     void EraseTrackedEntry(StoreKind kind, const std::string &key)
     {
         auto &entries = EntryCache(kind);
-        entries.erase(std::remove_if(entries.begin(), entries.end(), [&key](const Entry &entry) {
-            return entry.key.ToString() == key;
-        }), entries.end());
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+            [&key](const Entry &entry) {
+                return entry.key.ToString() == key;
+            }),
+            entries.end());
     }
 
     void EnsureEntries(StoreKind kind, size_t desiredCount)
