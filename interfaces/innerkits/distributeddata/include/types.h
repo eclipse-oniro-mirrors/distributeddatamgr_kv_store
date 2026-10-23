@@ -77,7 +77,7 @@ struct API_EXPORT AppId {
         }
         int count = 0;
         auto iter = std::find_if_not(appId.begin(), appId.end(),
-            [&count](char c) {
+            [&count](unsigned char c) {
             count = (c == SEPARATOR_CHAR) ? (count + 1) : (count >= SEPARATOR_COUNT ? count : 0);
             return (std::isprint(c) && c != '/');
         });
@@ -132,7 +132,7 @@ struct API_EXPORT StoreId {
             return false;
         }
         auto iter = std::find_if_not(storeId.begin(), storeId.end(),
-            [](char c) { return (std::isdigit(c) || std::isalpha(c) || c == '_'); });
+            [](unsigned char c) { return (std::isdigit(c) || std::isalpha(c) || c == '_'); });
         return (iter == storeId.end());
     }
 private:
@@ -372,6 +372,11 @@ struct Group {
     std::string groupId = "";
 };
 
+enum FilterMode : uint32_t {
+    NONE = 0,
+    ACCOUNT = 1
+};
+
 /**
  * @brief Cloud config
 */
@@ -384,6 +389,10 @@ struct CloudConfig {
      * @brief Set cloud sync is auto sync
     */
     bool autoSync = false;
+    /**
+     * @brief Set cloud sync data's filter
+    */
+    uint32_t filterMode = FilterMode::NONE;
 };
 
 enum IndexType : uint32_t {
@@ -580,6 +589,10 @@ struct Options {
     * Sub user config for system ability.
     */
     int32_t subUser = 0;
+    /**
+     * Set Whether the caller is application.
+    */
+    bool isApplication = false;
 };
 
 /**

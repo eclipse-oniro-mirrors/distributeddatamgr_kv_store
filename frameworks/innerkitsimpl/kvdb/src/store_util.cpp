@@ -179,7 +179,9 @@ bool StoreUtil::CreateFile(const std::string &name)
         ZLOGE("Fopen error:%{public}d, path:%{public}s", errno, Anonymous(name).c_str());
         return false;
     }
-    close(fp);
+    uint64_t tag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001610);
+    fdsan_exchange_owner_tag(fp, 0, tag);
+    fdsan_close_with_tag(fp, tag);
     return true;
 }
 
@@ -214,7 +216,14 @@ std::vector<StoreUtil::FileInfo> StoreUtil::GetFiles(const std::string &path)
         if (dp->d_type == DT_REG) {
             struct stat fileStat;
             auto fullName = path + "/" + dp->d_name;
-            stat(fullName.c_str(), &fileStat);
+            if (lstat(fullName.c_str(), &fileStat) != 0) {
+                ZLOGE("lstat failed:%{public}d, path:%{public}s", errno, Anonymous(fullName).c_str());
+                continue;
+            }
+            if (!S_ISREG(fileStat.st_mode)) {
+                ZLOGW("not a regular file, path:%{public}s", Anonymous(fullName).c_str());
+                continue;
+            }
             FileInfo fileInfo = { "", 0, 0 };
             fileInfo.name = dp->d_name;
             fileInfo.modifyTime = fileStat.st_mtim.tv_sec;
@@ -312,7 +321,6 @@ bool StoreUtil::RemoveRWXForOthers(const std::string &path)
 
     if (chmod(path.c_str(), (buf.st_mode & ~S_IRWXO)) < 0) {
         ZLOGE("The chmod error:%{public}d, path:%{public}s", errno, Anonymous(path).c_str());
-        return false;
     }
     return true;
 }

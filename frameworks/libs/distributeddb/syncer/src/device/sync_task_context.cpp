@@ -250,7 +250,7 @@ void SyncTaskContext::MoveToNextTarget(uint32_t timeout)
         }
         SyncOperation *tmpOperation = nullptr;
         tmpTarget->GetSyncOperation(tmpOperation);
-        if ((tmpOperation != nullptr) && tmpOperation->IsKilled()) {
+        if ((tmpOperation != nullptr) && (tmpOperation->IsKilled() || tmpOperation->CheckIsAllFinished())) {
             // if killed skip this syncOperation_.
             delete tmpTarget;
             tmpTarget = nullptr;
@@ -325,6 +325,7 @@ int SyncTaskContext::StartTimer()
             int ret = RuntimeContext::GetInstance()->ScheduleTask([this]() { RefObject::DecObjRef(this); });
             if (ret != E_OK) {
                 LOGE("[SyncTaskContext] timer finalizer ScheduleTask, errCode %d", ret);
+                RefObject::DecObjRef(this);
             }
         }, timerId);
     if (errCode != E_OK) {

@@ -23,6 +23,8 @@
 #include <map>
 #include <algorithm>
 #include <sys/stat.h>
+#include <fstream>
+#include <unistd.h>
 
 #include "sqlite_import.h"
 #include "securec.h"
@@ -67,6 +69,9 @@ namespace {
 
     const constexpr char *DETACH_BACKUP_SQL = "DETACH 'backup'";
     const constexpr char *UPDATE_META_SQL = "INSERT OR REPLACE INTO meta_data VALUES (?, ?);";
+    const constexpr char *SLAVE_FAILURE = "-slaveFailure";
+    constexpr uint32_t BINLOG_FILE_SIZE_LIMIT = 1024 * 1024 * 4;
+    constexpr uint16_t BINLOG_FILE_NUMS_LIMIT = 2;
 
     bool g_configLog = false;
     std::mutex g_serverChangedDataMutex;
@@ -124,7 +129,7 @@ void SQLiteUtils::SqliteLogCallback(void *data, int err, const char *msg)
 
 int SQLiteUtils::CreateDataBase(const OpenDbProperties &properties, sqlite3 *&dbTemp, bool setWal)
 {
-    uint64_t flag = SQLITE_OPEN_URI | SQLITE_OPEN_READWRITE;
+    uint64_t flag = SQLITE_OPEN_URI | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX;
     if (properties.createIfNecessary) {
         flag |= SQLITE_OPEN_CREATE;
     }
@@ -526,7 +531,8 @@ int SQLiteUtils::GetVersion(const OpenDbProperties &properties, int &version)
     sqlite3 *dbTemp = nullptr;
     // Please make sure the database file exists and is working properly
     std::string fileUrl = DBConstant::SQLITE_URL_PRE + properties.uri;
-    int errCode = sqlite3_open_v2(fileUrl.c_str(), &dbTemp, SQLITE_OPEN_URI | SQLITE_OPEN_READONLY, nullptr);
+    int errCode = sqlite3_open_v2(fileUrl.c_str(), &dbTemp,
+        SQLITE_OPEN_URI | SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
     if (errCode != SQLITE_OK) { // LCOV_EXCL_BR_LINE
         errCode = SQLiteUtils::MapSQLiteErrno(errCode);
         LOGE("Open database failed: %d, sys:%d", errCode, errno);
@@ -1309,4 +1315,63 @@ int SQLiteUtils::RegisterIsEntityDuplicateFunction(sqlite3 *db)
     return SQLiteUtils::MapSQLiteErrno(errCode);
 }
 
+int SQLiteUtils::SetSlaveInvalid(const std::string &dbPath)
+{
+    if (IsSlaveInvalid(dbPath)) {
+        return E_OK;
+    }
+    std::ofstream src((dbPath + SLAVE_FAILURE).c_str(), std::ios::binary);
+    if (src.is_open()) {
+        src.close();
+        return E_OK;
+    }
+    return -E_NOT_SUPPORT;
+}
+
+bool SQLiteUtils::IsSlaveInvalid(const std::string &dbPath)
+{
+    return access((dbPath + SLAVE_FAILURE).c_str(), F_OK) == 0;
+}
+
+int SQLiteUtils::SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &binlogDirPath)
+{
+    int errCode = E_OK;
+    if (enabled) {
+        Sqlite3BinlogConfig binLogConfig = {
+            .mode = Sqlite3BinlogMode::READ_FOR_SEARCH,
+            .fullCallbackThreshold = BINLOG_FILE_NUMS_LIMIT,
+            .maxFileSize = BINLOG_FILE_SIZE_LIMIT,
+            .xErrorCallback = []([[gnu::unused]] void *pCtx, int errNo, char *errMsg, const char *dbPath) {
+                if (dbPath == nullptr) {
+                    LOGW("SQLiteUtilspath is null");
+                    return;
+                }
+                std::string dbPathStr(dbPath);
+                LOGW("[SQLiteUtils]binlog failed, mark invalid %s, errNo:%d, errMsg:%s",
+                    DBCommon::StringMiddleMaskingWithLen(dbPathStr).c_str(), errNo, errMsg == nullptr ? "" : errMsg);
+            },
+            .xLogFullCallback = nullptr,
+            .callbackCtx = nullptr,
+            .binlogDirPath = binlogDirPath.empty() ? nullptr : binlogDirPath.c_str(),
+        };
+        LOGI("[SQLiteUtils][SetBinlogEnabled] Enable binlog");
+        errCode = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_BINLOG, &binLogConfig);
+        if (errCode != SQLITE_OK) {
+            LOGE("[SQLiteUtils][SetBinlogEnabled] Enable binlog failed:%d", errCode);
+            return SQLiteUtils::MapSQLiteErrno(errCode);
+        } else {
+            LOGI("[SQLiteUtils][SetBinlogEnabled] Enable binlog OK");
+        }
+    } else {
+        LOGI("[SQLiteUtils][SetBinlogEnabled] Disable binlog");
+        errCode = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+        if (errCode != SQLITE_OK) {
+            LOGE("[SQLiteUtils][SetBinlogEnabled] Disable binlog failed:%d", errCode);
+            return SQLiteUtils::MapSQLiteErrno(errCode);
+        } else {
+            LOGI("[SQLiteUtils][SetBinlogEnabled] Disable binlog OK");
+        }
+    }
+    return E_OK;
+}
 } // namespace DistributedDB

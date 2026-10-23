@@ -92,7 +92,6 @@ struct GetKVStoreContext : public ContextBase {
     std::string storeId;
     Options options;
     JsSingleKVStore* kvStore = nullptr;
-    napi_ref ref = nullptr;
 
     void GetCbInfo(napi_env env, napi_callback_info info)
     {
@@ -112,11 +111,11 @@ struct GetKVStoreContext : public ContextBase {
                 "Parameter error:only support DEVICE_COLLABORATION or SINGLE_VERSION");
             ZLOGD("GetKVStore kvStoreType=%{public}d", options.kvStoreType);
             if (options.kvStoreType == KvStoreType::DEVICE_COLLABORATION) {
-                ref = JSUtil::NewWithRef(env, argc, argv, reinterpret_cast<void**>(&kvStore),
-                                         JsDeviceKVStore::Constructor(env));
+                outputRef = JSUtil::NewWithRef(env, argc, argv, reinterpret_cast<void**>(&kvStore),
+                                               JsDeviceKVStore::Constructor(env));
             } else if (options.kvStoreType == KvStoreType::SINGLE_VERSION) {
-                ref = JSUtil::NewWithRef(env, argc, argv, reinterpret_cast<void**>(&kvStore),
-                                         JsSingleKVStore::Constructor(env));
+                outputRef = JSUtil::NewWithRef(env, argc, argv, reinterpret_cast<void**>(&kvStore),
+                                               JsSingleKVStore::Constructor(env));
             }
         };
         ContextBase::GetCbInfo(env, info, input);
@@ -145,6 +144,7 @@ napi_value JsKVManager::GetKVStore(napi_env env, napi_callback_info info)
         ctxt->options.area = kvm->param_->area + 1;
         ctxt->options.hapName = kvm->param_->hapName;
         ctxt->options.apiVersion = kvm->param_->apiVersion;
+        ctxt->options.isApplication = true;
         ZLOGD("Options area:%{public}d dir:%{public}s", ctxt->options.area,
             JSUtil::Anonymous(ctxt->options.baseDir).c_str());
         std::shared_ptr<DistributedKv::SingleKvStore> kvStore;
@@ -162,8 +162,7 @@ napi_value JsKVManager::GetKVStore(napi_env env, napi_callback_info info)
         ctxt->kvStore->SetUvQueue(kvm->uvQueue_);
     };
     auto output = [env, ctxt](napi_value& result) {
-        ctxt->status = napi_get_reference_value(env, ctxt->ref, &result);
-        napi_delete_reference(env, ctxt->ref);
+        ctxt->status = napi_get_reference_value(env, ctxt->outputRef, &result);
         ASSERT_STATUS(ctxt, "output KVManager failed");
         ZLOGI("output delete reference success");
     };
@@ -266,6 +265,7 @@ napi_value JsKVManager::DeleteKVStore(napi_env env, napi_callback_info info)
         ctxt->options.area = kvm->param_->area + 1;
         ctxt->options.hapName = kvm->param_->hapName;
         ctxt->options.apiVersion = kvm->param_->apiVersion;
+        ctxt->options.isApplication = true;
         Status status = kvm->kvDataManager_.DeleteKvStore(appId, storeId, ctxt->options);
         ZLOGD("DeleteKvStore status:%{public}d", status);
         ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS) ?
@@ -368,6 +368,9 @@ napi_value JsKVManager::Off(napi_env env, napi_callback_info info)
         ctxt->status = JSUtil::GetValue(env, argv[0], event);
         // required 1 arguments :: <event>
         ZLOGI("unsubscribe to event:%{public}s %{public}s specified", event.c_str(), (argc == 1) ? "without" : "with");
+        if (argc == 1) {
+            ZLOGI("SubEvent op=off_all kit=ArkData event=%{public}s", event.c_str());
+        }
         ASSERT_BUSINESS_ERR(ctxt, event == "distributedDataServiceDie", Status::INVALID_ARGUMENT,
             "Parameter error:parameter event not equal distributedDataServiceDie");
         // have 2 arguments :: have the [callback]

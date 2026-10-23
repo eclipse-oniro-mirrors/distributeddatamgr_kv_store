@@ -51,7 +51,8 @@ public:
     virtual int Close() = 0;
 
     virtual std::string GetIdentifier() = 0;
-    virtual int CreateDistributedTable(const std::string &tableName, TableSyncType syncType) = 0;
+    virtual std::string GetDataDir() = 0;
+    virtual int CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool isAsync) = 0;
     virtual int RegisterLifeCycleCallback(const DatabaseLifeCycleNotifier &notifier) = 0;
 
     virtual int RegisterObserverAction(const StoreObserver *observer, const RelationalObserverAction &action) = 0;
@@ -61,6 +62,8 @@ public:
 
     virtual int SetTrackerTable(const TrackerSchema &schema) = 0;
     virtual int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records) = 0;
+    virtual int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut) = 0;
     virtual int CleanTrackerData(const std::string &tableName, int64_t cursor) = 0;
 
     virtual int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty) = 0;
@@ -91,6 +94,8 @@ public:
     virtual int Sync(const CloudSyncOption &option, const SyncProcessCallback &onProcess, uint64_t taskId) = 0;
 
     virtual SyncProcess GetCloudTaskStatus(uint64_t taskId) = 0;
+
+    virtual int SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler) = 0;
 #endif
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE
@@ -109,11 +114,22 @@ public:
 
     virtual int SetDistributedDbSchema(const DistributedSchema &schema, bool isForceUpgrade) = 0;
 
-    virtual int RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap) = 0;
+    virtual int RemoveExceptDeviceData(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows) = 0;
 #endif
     virtual int OperateDataStatus(uint32_t dataOperator) = 0;
 
     virtual int SetProperty(const Property &property) = 0;
+
+    virtual int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath) = 0;
+
+    virtual int SetSubscribeCursor(const DBSubscribeCursor &cursorIn) = 0;
+
+    virtual int StopTask(TaskType type) = 0;
+
+    virtual int SetSubscribeSchema(const SubscribeSchema &schema) = 0;
+
+    virtual int SetTrackerMatrixInfo(const MatrixFileInfo &info) = 0;
 protected:
     // Get the stashed 'RelationalDB_ pointer' without ref.
     template<typename DerivedDBType>

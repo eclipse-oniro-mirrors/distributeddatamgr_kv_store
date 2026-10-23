@@ -61,6 +61,9 @@ namespace {
         {SET_MAX_LOG_LIMIT, PRAGMA_SET_MAX_LOG_LIMIT},
         {EXEC_CHECKPOINT, PRAGMA_EXEC_CHECKPOINT},
         {SET_MAX_VALUE_SIZE, PRAGMA_SET_MAX_VALUE_SIZE},
+        {REMOVE_LOCAL_DATA_BY_KEY_PATTERN, PRAGMA_REMOVE_LOCAL_DATA_BY_KEY_PATTERN},
+        {SET_HIGH_PERFORMANCE_READ_MODE, PRAGMA_SET_HIGH_PERFORMANCE_READ_MODE},
+        {GET_PAGE_SIZE, PRAGMA_GET_PAGE_SIZE},
     };
 
     constexpr const char *INVALID_CONNECTION = "[KvStoreNbDelegate] Invalid connection for operation";
@@ -1296,7 +1299,9 @@ KvStoreNbDelegate::DatabaseStatus KvStoreNbDelegateImpl::GetDatabaseStatus() con
         return status;
     }
     status.isRebuild = conn_->IsRebuild();
-    LOGI("[KvStoreNbDelegate] rebuild %d", static_cast<int>(status.isRebuild));
+    if (status.isRebuild) {
+        LOGI("[KvStoreNbDelegate] rebuild[%s]", DBCommon::StringMiddleMaskingWithLen(storeId_).c_str());
+    }
     return status;
 }
 

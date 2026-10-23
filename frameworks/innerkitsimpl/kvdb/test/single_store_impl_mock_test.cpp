@@ -19,7 +19,6 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include "include/accesstoken_kit_mock.h"
 #include "include/convertor_mock.h"
 #include "include/dev_manager_mock.h"
 #include "include/kvdb_notifier_client_mock.h"
@@ -35,7 +34,6 @@ namespace OHOS::DistributedKv {
 using namespace std;
 using namespace testing;
 using namespace DistributedDB;
-using namespace Security::AccessToken;
 
 static StoreId storeId = { "single_test" };
 static AppId appId = { "rekey" };
@@ -56,8 +54,8 @@ public:
     static inline shared_ptr<KVDBNotifierClientMock> kVDBNotifierClientMock = nullptr;
     static inline shared_ptr<ObserverBridgeMock> observerBridgeMock = nullptr;
     static inline shared_ptr<TaskExecutorMock> taskExecutorMock = nullptr;
-    static inline shared_ptr<AccessTokenKitMock> accessTokenKitMock = nullptr;
     static inline shared_ptr<ConvertorMock> convertorMock = nullptr;
+    static inline shared_ptr<StoreFactory> storeFactory = nullptr;
     std::shared_ptr<SingleStoreImpl> CreateKVStore(bool autosync = false, bool backup = true, bool isSyncable = false);
 };
 
@@ -80,10 +78,9 @@ void SingleStoreImplMockTest::SetUpTestCase()
     BObserverBridge::observerBridge = observerBridgeMock;
     taskExecutorMock = make_shared<TaskExecutorMock>();
     BTaskExecutor::taskExecutor = taskExecutorMock;
-    accessTokenKitMock = make_shared<AccessTokenKitMock>();
-    BAccessTokenKit::accessTokenKit = accessTokenKitMock;
     convertorMock = make_shared<ConvertorMock>();
     BConvertor::convertor = convertorMock;
+    storeFactory = make_shared<StoreFactory>();
 }
 
 void SingleStoreImplMockTest::TearDownTestCase()
@@ -99,8 +96,6 @@ void SingleStoreImplMockTest::TearDownTestCase()
     observerBridgeMock = nullptr;
     BTaskExecutor::taskExecutor = nullptr;
     taskExecutorMock = nullptr;
-    BAccessTokenKit::accessTokenKit = nullptr;
-    accessTokenKitMock = nullptr;
     BConvertor::convertor = nullptr;
     convertorMock = nullptr;
     std::string baseDir = "/data/service/el1/public/database/SingleStoreImplTest";
@@ -120,12 +115,11 @@ std::shared_ptr<SingleStoreImpl> SingleStoreImplMockTest::CreateKVStore(bool aut
     options.baseDir = "/data/service/el1/public/database/SingleStoreImplTest";
     options.backup = backup;
     options.syncable = isSyncable;
-    StoreFactory storeFactory;
-    auto dbManager = storeFactory.GetDBManager(options.baseDir, appId);
+    auto dbManager = storeFactory->GetDBManager(options.baseDir, appId);
     auto dbPassword = SecurityManager::GetInstance().GetDBPassword(storeId.storeId, options.baseDir, options.encrypt);
     DBStatus dbStatus = DBStatus::DB_ERROR;
-    dbManager->GetKvStore(storeId, storeFactory.GetDBOption(options, dbPassword),
-        [&dbManager, &kvStore, &appId, &dbStatus, &options, &storeFactory](auto status, auto *store) {
+    dbManager->GetKvStore(storeId, storeFactory->GetDBOption(options, dbPassword),
+        [&dbManager, &kvStore, &appId, &dbStatus, &options](auto status, auto *store) {
             dbStatus = status;
             if (store == nullptr) {
                 return;
@@ -134,58 +128,11 @@ std::shared_ptr<SingleStoreImpl> SingleStoreImplMockTest::CreateKVStore(bool aut
                 dbManager->CloseKvStore(store);
             };
             auto dbStore = std::shared_ptr<DBStore>(store, release);
-            storeFactory.SetDbConfig(dbStore);
-            const Convertor &convertor = *(storeFactory.convertors_[options.kvStoreType]);
+            storeFactory->SetDbConfig(dbStore);
+            const Convertor &convertor = *(storeFactory->convertors_[options.kvStoreType]);
             kvStore = std::make_shared<SingleStoreImpl>(dbStore, appId, options, convertor);
         });
     return kvStore;
-}
-
-/**
- * @tc.name: IsRemoteChanged
- * @tc.desc: is remote changed.
- * @tc.type: FUNC
- * @tc.require:
- * @tc.author: cao zhijun
- */
-HWTEST_F(SingleStoreImplMockTest, IsRemoteChanged, testing::ext::TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "SingleStoreImplMockTest-begin IsRemoteChanged";
-    try {
-        std::shared_ptr<SingleStoreImpl> kvStore;
-        kvStore = CreateKVStore();
-        ASSERT_NE(kvStore, nullptr);
-        std::shared_ptr<KVDBServiceClient> client = make_shared<KVDBServiceClient>(nullptr);
-        ASSERT_NE(client, nullptr);
-        EXPECT_CALL(*devManagerMock, ToUUID(_)).WillOnce(Return(""));
-        bool ret = kvStore->IsRemoteChanged("123456789");
-        EXPECT_TRUE(ret);
-
-        EXPECT_CALL(*devManagerMock, ToUUID(_)).WillOnce(Return("123456789"));
-        EXPECT_CALL(*kVDBServiceClientMock, GetInstance()).WillOnce(Return(nullptr));
-        ret = kvStore->IsRemoteChanged("123456789");
-        EXPECT_TRUE(ret);
-
-        EXPECT_CALL(*devManagerMock, ToUUID(_)).WillOnce(Return("123456789"));
-        EXPECT_CALL(*kVDBServiceClientMock, GetInstance()).WillOnce(Return(client));
-        EXPECT_CALL(*kVDBServiceClientMock, GetServiceAgent(_)).WillOnce(Return(nullptr));
-        ret = kvStore->IsRemoteChanged("123456789");
-        EXPECT_TRUE(ret);
-
-        sptr<KVDBNotifierClient> testAgent = new (std::nothrow) KVDBNotifierClient();
-        ASSERT_NE(testAgent, nullptr);
-        EXPECT_CALL(*devManagerMock, ToUUID(_)).WillOnce(Return("123456789"));
-        EXPECT_CALL(*kVDBServiceClientMock, GetInstance()).WillOnce(Return(client));
-        EXPECT_CALL(*kVDBServiceClientMock, GetServiceAgent(_)).WillOnce(Return(testAgent));
-        EXPECT_CALL(*kVDBNotifierClientMock, IsChanged(_, _)).WillOnce(Return(true));
-        ret = kvStore->IsRemoteChanged("123456789");
-        EXPECT_TRUE(ret);
-        kvStore = CreateKVStore(false, true, true);
-    } catch (...) {
-        EXPECT_TRUE(false);
-        GTEST_LOG_(INFO) << "SingleStoreImplMockTest-an exception occurred by IsRemoteChanged.";
-    }
-    GTEST_LOG_(INFO) << "SingleStoreImplMockTest-end IsRemoteChanged";
 }
 
 /**
@@ -199,12 +146,10 @@ HWTEST_F(SingleStoreImplMockTest, OnRemoteDied, testing::ext::TestSize.Level1)
 {
     GTEST_LOG_(INFO) << "SingleStoreImplMockTest-begin OnRemoteDied";
     try {
-        EXPECT_CALL(*accessTokenKitMock, GetTokenTypeFlag(_)).WillOnce(Return(TOKEN_INVALID));
         std::shared_ptr<SingleStoreImpl> kvStore;
         kvStore = CreateKVStore(false, false);
         ASSERT_NE(kvStore, nullptr);
         EXPECT_NE(kvStore->dbStore_, nullptr);
-        EXPECT_FALSE(kvStore->isApplication_);
 
         kvStore->taskId_ = 1;
         kvStore->OnRemoteDied();
@@ -248,12 +193,10 @@ HWTEST_F(SingleStoreImplMockTest, Register, testing::ext::TestSize.Level1)
 {
     GTEST_LOG_(INFO) << "SingleStoreImplMockTest-begin Register";
     try {
-        EXPECT_CALL(*accessTokenKitMock, GetTokenTypeFlag(_)).WillOnce(Return(TOKEN_HAP));
         std::shared_ptr<SingleStoreImpl> kvStore;
         kvStore = CreateKVStore(false, false);
         ASSERT_NE(kvStore, nullptr);
         EXPECT_NE(kvStore->dbStore_, nullptr);
-        EXPECT_TRUE(kvStore->isApplication_);
 
         shared_ptr<Observer> observer = make_shared<Observer>();
         shared_ptr<Observer> observer1 = make_shared<Observer>();
@@ -296,7 +239,6 @@ HWTEST_F(SingleStoreImplMockTest, Put_001, testing::ext::TestSize.Level1)
 {
     GTEST_LOG_(INFO) << "SingleStoreImplMockTest-begin Put_001";
     try {
-        EXPECT_CALL(*accessTokenKitMock, GetTokenTypeFlag(_)).Times(AnyNumber());
         std::shared_ptr<SingleStoreImpl> kvStore = CreateKVStore(false, false, true);
         ASSERT_NE(kvStore, nullptr);
         EXPECT_NE(kvStore->dbStore_, nullptr);
@@ -327,7 +269,6 @@ HWTEST_F(SingleStoreImplMockTest, Put_002, testing::ext::TestSize.Level1)
     GTEST_LOG_(INFO) << "SingleStoreImplMockTest-begin Put_002";
     try {
         EXPECT_CALL(*taskExecutorMock, Schedule(_, _, _, _)).Times(AnyNumber());
-        EXPECT_CALL(*accessTokenKitMock, GetTokenTypeFlag(_)).Times(AnyNumber());
         std::shared_ptr<SingleStoreImpl> kvStore = CreateKVStore(false, false);
         ASSERT_NE(kvStore, nullptr);
         EXPECT_NE(kvStore->dbStore_, nullptr);

@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 #include "irelational_store.h"
@@ -44,8 +45,9 @@ public:
     int Open(const RelationalDBProperties &properties) override;
     void OnClose(const std::function<void(void)> &notifier);
 
-    SQLiteSingleVerRelationalStorageExecutor *GetHandle(bool isWrite, int &errCode) const;
-    void ReleaseHandle(SQLiteSingleVerRelationalStorageExecutor *&handle) const;
+    SQLiteSingleVerRelationalStorageExecutor *GetHandle(bool isWrite, int &errCode,
+        bool isExternal = false) const;
+    void ReleaseHandle(SQLiteSingleVerRelationalStorageExecutor *&handle, bool isExternal = false) const;
 
     void ReleaseDBConnection(uint64_t connectionId, RelationalStoreConnection *connection);
 
@@ -57,7 +59,8 @@ public:
         return storageEngine_;
     }
 
-    int CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool trackerSchemaChanged = false);
+    int CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool isAsync,
+        bool trackerSchemaChanged = false);
 
     int RegisterObserverAction(uint64_t connectionId, const StoreObserver *observer,
         const RelationalObserverAction &action);
@@ -80,6 +83,9 @@ public:
 
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records);
 
+    int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut);
+
     int CleanTrackerData(const std::string &tableName, int64_t cursor);
 
     int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty);
@@ -93,6 +99,10 @@ public:
     int GetDownloadingAssetsCount(int32_t &count);
 
     int SetTableMode(DistributedTableMode tableMode);
+
+    int SetSubscribeSchema(const SubscribeSchema &schema);
+
+    int SetTrackerMatrixInfo(const MatrixFileInfo &info);
 
 #ifdef USE_DISTRIBUTEDDB_CLOUD
     int PrepareAndSetCloudDbSchema(const DataBaseSchema &schema);
@@ -112,7 +122,11 @@ public:
 
     int SetCloudSyncConfig(const CloudSyncConfig &config);
 
-    SyncProcess GetCloudTaskStatus(uint64_t taskId);
+    SyncProcess GetCloudTaskStatus(uint64_t taskId) const;
+
+    int SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler);
+
+    int StopGenLogTask(const std::vector<std::string> &tableList);
 #endif
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE
@@ -132,12 +146,19 @@ public:
 
     int SetDistributedSchema(const DistributedSchema &schema, bool isForceUpgrade);
 
-    int RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap);
+    int RemoveExceptDeviceData(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows);
 #endif
 
     int OperateDataStatus(uint32_t dataOperator);
 
     int SetProperty(const Property &property);
+
+    int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "");
+
+    int SetSubscribeCursor(const DBSubscribeCursor &cursorIn);
+
+    void StopAllBackgroundTask(TaskType type);
 protected:
     void ReleaseResources();
 
@@ -149,7 +170,8 @@ protected:
     int SaveTableModeToMeta(DistributedTableMode mode);
     int CheckProperties(RelationalDBProperties properties);
 
-    int SaveLogTableVersionToMeta();
+    int SaveLogTableVersionToMeta() const;
+    int SaveLogTableVersionIfNeeded(const RelationalDBProperties &properties) const;
 
     int CleanDistributedDeviceTable();
 
@@ -177,7 +199,8 @@ protected:
 
     int CheckQueryValid(const CloudSyncOption &option);
 
-    int CheckObjectValid(bool priorityTask, const std::vector<QuerySyncObject> &object, bool isFromTable);
+    int CheckObjectValid(const CloudSyncOption &option, const std::vector<QuerySyncObject> &object,
+        bool isFromTable);
 
     int CheckTableName(const std::vector<std::string> &tableNames);
 
@@ -218,6 +241,8 @@ protected:
         CloudSyncer::CloudTaskInfo &info);
 
     int CheckCloudSchema(const DataBaseSchema &schema);
+
+    std::pair<int, DataBaseSchema> FilterCloudDbSchema(const DataBaseSchema &schema);
 #endif
 
     int OperateDataStatusInner(const std::vector<std::string> &tables, uint64_t virtualTime) const;
@@ -231,13 +256,22 @@ protected:
 
     RelationalSchemaObject GetSchemaObj() const;
 
+    std::pair<int, CreateDistributedTableParam> GetCreateDisTableParam(const std::string &tableName,
+        const std::string &identity, TableSyncType syncType, bool isTrackerSchemaChanged) const;
+
     int CheckTableSyncType(const std::string &tableName, TableSyncType tableSyncType) const;
 
     int GetTargetDevices(const std::string &localDeviceId, const std::vector<std::string> &keepDevices,
         std::vector<std::string> &targetDevices);
 #ifdef USE_DISTRIBUTEDDB_DEVICE
-    int RemoveExceptDeviceDataInner(const std::map<std::string, std::vector<std::string>> &tableMap);
+    int RemoveExceptDeviceDataInner(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows);
 #endif
+    int SetBinlogEnabled(bool enabled, bool isExternal, const std::string &binlogDirPath) const;
+
+    int ApplyBinlogToAllDatabases(bool enabled, const std::string &binlogDirPath) const;
+
+    void UpdateBinlogState(bool enabled, const std::string &binlogDirPath);
     // use for sync Interactive
     std::shared_ptr<SyncAbleEngine> syncAbleEngine_ = nullptr; // For storage operate sync function
     // use ref obj same as kv
@@ -251,6 +285,9 @@ protected:
 
     mutable std::mutex initalMutex_;
     bool isInitialized_ = false;
+    mutable std::mutex binlogMutex_;
+    bool isBinlogEnabled_ = false;
+    std::string binlogDirPath_;
 
     // lifeCycle
     std::mutex lifeCycleMutex_;

@@ -1029,12 +1029,7 @@ void CheckTable(TableSyncType tableSyncType, RelationalStoreDelegate *delegate, 
     createSql += "create table t4_8(id int , name text, UNIQUE(id, name));";
     createSql += "create table t4_9(id int , name text,UNIQUE(id, name));";
     EXPECT_EQ(RelationalTestUtils::ExecSql(db, createSql), SQLITE_OK);
-    DBStatus expectCode;
-    if (tableSyncType == DEVICE_COOPERATION) {
-        expectCode = OK;
-    } else {
-        expectCode = NOT_SUPPORT;
-    }
+    DBStatus expectCode = OK;
     EXPECT_EQ(delegate->CreateDistributedTable(tableName4, tableSyncType), expectCode);
     EXPECT_EQ(delegate->CreateDistributedTable("t4_1", tableSyncType), expectCode);
     EXPECT_EQ(delegate->CreateDistributedTable("t4_2", tableSyncType), expectCode);
@@ -2012,7 +2007,6 @@ HWTEST_F(DistributedDBInterfacesRelationalTest, CreateDistributedTableTest004, T
     EXPECT_EQ(delegate->CreateDistributedTable(t4), NOT_SUPPORT);
     EXPECT_EQ(delegate->CreateDistributedTable(t5), NOT_SUPPORT);
     EXPECT_EQ(delegate->CreateDistributedTable(t1, DistributedDB::CLOUD_COOPERATION), NOT_SUPPORT);
-
     EXPECT_EQ(g_mgr.CloseStore(delegate), OK);
     delegate = nullptr;
 }

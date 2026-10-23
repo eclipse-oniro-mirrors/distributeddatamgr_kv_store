@@ -34,7 +34,7 @@ bool IsValidStoreId(std::string const& storeId)
         return false;
     }
     auto iter = std::find_if_not(storeId.begin(), storeId.end(),
-        [](char c) { return (std::isdigit(c) || std::isalpha(c) || c == '_'); });
+        [](unsigned char c) { return (std::isdigit(c) || std::isalpha(c) || c == '_'); });
     return (iter == storeId.end());
 }
 
@@ -192,20 +192,6 @@ DistributedKv::SubscribeType SubscribeTypeToNative(::ohos::data::distributedkvst
     }
 }
 
-DistributedKv::SubscribeType SubscribeTypeToNative(uint8_t type)
-{
-    switch (type) {
-        case 0:  // 0 means SUBSCRIBE_TYPE_LOCAL
-            return DistributedKv::SubscribeType::SUBSCRIBE_TYPE_LOCAL;
-        case 1:  // 1 means SUBSCRIBE_TYPE_REMOTE
-            return DistributedKv::SubscribeType::SUBSCRIBE_TYPE_REMOTE;
-        case 2:  // 2 means SUBSCRIBE_TYPE_ALL
-            return DistributedKv::SubscribeType::SUBSCRIBE_TYPE_ALL;
-        default:
-            return DistributedKv::SubscribeType::SUBSCRIBE_TYPE_LOCAL;
-    }
-}
-
 ::ohos::data::distributedkvstore::ValueUnion Blob2TaiheValue(DistributedKv::Blob const& blob, uint8_t &resultType)
 {
     auto& data = blob.Data();
@@ -224,7 +210,7 @@ DistributedKv::SubscribeType SubscribeTypeToNative(uint8_t type)
     } else if (data[0] == ani_kvstoreutils::FLOAT) {
         resultType = ani_kvstoreutils::DOUBLE;
         uint32_t tmp4flt = be32toh(*reinterpret_cast<uint32_t*>(&(real[0])));
-        float tmp = *reinterpret_cast<float*>((void*)(&tmp4flt));
+        float tmp = *reinterpret_cast<float*>(&tmp4flt);
         return ::ohos::data::distributedkvstore::ValueUnion::make_F64(tmp);
     } else if (data[0] == ani_kvstoreutils::BYTE_ARRAY) {
         auto tmp = std::vector<uint8_t>(real.begin(), real.end());
@@ -233,7 +219,7 @@ DistributedKv::SubscribeType SubscribeTypeToNative(uint8_t type)
         return ::ohos::data::distributedkvstore::ValueUnion::make_BOOL(real[0]);
     } else if (data[0] == ani_kvstoreutils::DOUBLE) {
         uint64_t tmp4dbl = be64toh(*reinterpret_cast<uint64_t*>(&(real[0])));
-        double tmp = *reinterpret_cast<double*>((void*)(&tmp4dbl));
+        double tmp = *reinterpret_cast<double*>(&tmp4dbl);
         return ::ohos::data::distributedkvstore::ValueUnion::make_F64(tmp);
     } else if (data[0] == ani_kvstoreutils::STRING) {
         auto tmp = std::string(real.begin(), real.end());
@@ -412,7 +398,7 @@ bool EntryArrayToNative(::taihe::array_view<::ohos::data::distributedkvstore::En
     for (auto &[key, value] : mapInfo) {
         ani_ref strRef = ani_utils::AniStringUtils::ToAni(env, key);
         ani_object valueObj = {};
-        if (ANI_OK != ani_utils::AniCreateInt(env, value, valueObj)) {
+        if (ani_utils::AniCreateInt(env, value, valueObj) != ANI_OK) {
             break;
         }
         ani_tuple_value tupleItem {};
@@ -426,7 +412,7 @@ bool EntryArrayToNative(::taihe::array_view<::ohos::data::distributedkvstore::En
 
 int32_t GetTaiheValueTypeRealValue(ValueType::key_t key)
 {
-    int32_t keyInt = (int32_t)key;
+    int32_t keyInt = static_cast<int32_t>(key);
     switch (keyInt) {
         case static_cast<int32_t>(ValueType::key_t::STRING):
         case static_cast<int32_t>(ValueType::key_t::BYTE_ARRAY):

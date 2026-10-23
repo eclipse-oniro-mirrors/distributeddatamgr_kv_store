@@ -30,6 +30,7 @@ namespace DistributedDB {
 SqliteCloudKvStore::SqliteCloudKvStore(KvStorageHandle *handle)
     : storageHandle_(handle), transactionHandle_(nullptr)
 {
+    DBCommon::InitDefaultCloudSyncConfig(config_);
 }
 
 int SqliteCloudKvStore::GetMetaData(const Key &key, Value &value) const
@@ -62,11 +63,10 @@ int SqliteCloudKvStore::SetCloudDbSchema(const std::map<std::string, DataBaseSch
     return E_OK;
 }
 
-int SqliteCloudKvStore::GetCloudDbSchema(std::shared_ptr<DataBaseSchema> &cloudSchema)
+std::shared_ptr<DataBaseSchema> SqliteCloudKvStore::GetCloudDbSchema()
 {
     std::lock_guard<std::mutex> autoLock(schemaMutex_);
-    cloudSchema = std::make_shared<DataBaseSchema>(schema_[user_]);
-    return E_OK;
+    return std::make_shared<DataBaseSchema>(schema_[user_]);
 }
 
 int SqliteCloudKvStore::GetCloudTableSchema(const TableName &tableName,
@@ -566,9 +566,7 @@ bool SqliteCloudKvStore::CheckSchema(std::map<std::string, DataBaseSchema> schem
 void SqliteCloudKvStore::SetCloudSyncConfig(const CloudSyncConfig &config)
 {
     std::lock_guard<std::mutex> autoLock(configMutex_);
-    config_ = config;
-    LOGI("[SqliteCloudKvStore] SetCloudSyncConfig value:[%" PRId32 ", %" PRId32 ", %" PRId32 ", %d]",
-        config_.maxUploadCount, config_.maxUploadSize, config_.maxRetryConflictTimes, config_.isSupportEncrypt);
+    DBCommon::SetCloudSyncConfigProperty(config, config_);
 }
 
 CloudSyncConfig SqliteCloudKvStore::GetCloudSyncConfig() const
@@ -629,8 +627,7 @@ bool SqliteCloudKvStore::IsTagCloudUpdateLocal(const LogInfo &localInfo, const L
 int SqliteCloudKvStore::GetCompensatedSyncQuery(std::vector<QuerySyncObject> &syncQuery,
     std::vector<std::string> &users, bool isQueryDownloadRecords)
 {
-    std::shared_ptr<DataBaseSchema> cloudSchema;
-    (void)GetCloudDbSchema(cloudSchema);
+    std::shared_ptr<DataBaseSchema> cloudSchema = GetCloudDbSchema();
     if (cloudSchema == nullptr) {
         return -E_INVALID_SCHEMA;
     }
@@ -768,6 +765,11 @@ int SqliteCloudKvStore::GetLocalDataCount(const std::string &tableName, int &dat
     }
     storageHandle_->RecycleStorageExecutor(handle);
     return errCode;
+}
+
+int SqliteCloudKvStore::WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables)
+{
+    return E_OK;
 }
 }
 #endif // USE_DISTRIBUTEDDB_CLOUD

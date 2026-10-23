@@ -126,6 +126,9 @@ HWTEST_F(DistributedDBBasicKVTest, WhitelistKvGet001, TestSize.Level0)
     auto storeInfo3 = GetStoreInfo3();
     auto store3 = GetDelegate(storeInfo3);
     ASSERT_NE(store3, nullptr);
+    bool logicDelete = true;
+    auto data = static_cast<PragmaData>(&logicDelete);
+    store3->Pragma(SET_HIGH_PERFORMANCE_READ_MODE, data);
     Value expectValue = {'v'};
     EXPECT_EQ(store3->Put({'k'}, expectValue), OK);
     Value actualValue;
@@ -166,6 +169,10 @@ HWTEST_F(DistributedDBBasicKVTest, WhitelistKvGet002, TestSize.Level0)
     auto storeInfo1 = GetStoreInfo1();
     auto store1 = GetDelegate(storeInfo1);
     ASSERT_NE(store1, nullptr);
+
+    bool logicDelete = true;
+    auto data = static_cast<PragmaData>(&logicDelete);
+    store1->Pragma(SET_HIGH_PERFORMANCE_READ_MODE, data);
     Value expectValue = {'v'};
     EXPECT_EQ(store1->Put({'k'}, expectValue), OK);
     Value actualValue;
@@ -180,6 +187,7 @@ HWTEST_F(DistributedDBBasicKVTest, WhitelistKvGet002, TestSize.Level0)
 
     auto storeInfo2 = GetStoreInfo2();
     auto store2 = GetDelegate(storeInfo2);
+    store2->Pragma(LOGIC_DELETE_SYNC_DATA, data);
     ASSERT_NE(store2, nullptr);
     EXPECT_EQ(store2->Put({'k'}, expectValue), OK);
     EXPECT_EQ(store2->Get({'k'}, actualValue), OK);
@@ -215,9 +223,13 @@ HWTEST_F(DistributedDBBasicKVTest, LocalPut001, TestSize.Level0)
     EXPECT_EQ(v1, actualValue);
     Key k2 = {'k', '2'};
     Value v2 = {'v', '2'};
+    std::shared_ptr<KvStoreObserverUnitTest> observer = std::make_shared<KvStoreObserverUnitTest>();
+    ASSERT_TRUE(observer != nullptr);
+    EXPECT_EQ(store1->RegisterObserver({}, OBSERVER_CHANGES_NATIVE, observer), OK);
     EXPECT_EQ(store1->PutLocal(k2, v2), OK);
     EXPECT_EQ(store1->GetLocal(k2, actualValue), OK);
     EXPECT_EQ(v2, actualValue);
+    EXPECT_EQ(store1->UnRegisterObserver(observer), OK);
 }
 
 /**
@@ -644,6 +656,75 @@ HWTEST_F(DistributedDBBasicKVTest, GetKvStore006, TestSize.Level0)
     EXPECT_EQ(manager2.EnableKvStoreAutoLaunch(storeInfo2.userId, storeInfo2.appId, storeInfo2.storeId,
         autoLaunchOption, notifer), ALREADY_SET);
     EXPECT_EQ(manager1.DisableKvStoreAutoLaunch(storeInfo1.userId, storeInfo1.appId, storeInfo1.storeId), OK);
+}
+
+/**
+ * @tc.name: GetKvStore007
+ * @tc.desc: Test get kv store with delay release
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBBasicKVTest, GetKvStore007, TestSize.Level0)
+{
+    CloseAllDelegate();
+    KvStoreNbDelegate::Option option;
+    option.connPoolConfig = {true, DBConstant::MIN_TIMEOUT};
+    SetOption(option);
+    auto storeInfo1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo1, "dev1"), E_OK);
+    auto store1 = GetDelegate(storeInfo1);
+    ASSERT_NE(store1, nullptr);
+    auto storeInfo2 = GetStoreInfo2();
+    option.connPoolConfig.delayTime = DBConstant::MAX_SYNC_TIMEOUT;
+    SetOption(option);
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo2, "dev1"), E_OK);
+    auto storeInfo3 = GetStoreInfo2();
+    option.connPoolConfig.delayTime = DBConstant::MAX_SYNC_TIMEOUT + 1;
+    SetOption(option);
+    ASSERT_NE(BasicUnitTest::InitDelegate(storeInfo3, "dev1"), E_OK);
+    option.connPoolConfig.delayTime = DBConstant::MIN_TIMEOUT - 1;
+    SetOption(option);
+    ASSERT_NE(BasicUnitTest::InitDelegate(storeInfo3, "dev1"), E_OK);
+    ASSERT_NE(KVGeneralUt::InitDelegate(storeInfo2), E_OK);
+    option.connPoolConfig.isDelayRelease = false;
+    SetOption(option);
+    ASSERT_NE(KVGeneralUt::InitDelegate(storeInfo2), E_OK);
+    option.connPoolConfig.isDelayRelease = true;
+    option.connPoolConfig.delayTime = DBConstant::MIN_TIMEOUT;
+    SetOption(option);
+    ASSERT_NE(KVGeneralUt::InitDelegate(storeInfo2), E_OK);
+}
+
+/**
+ * @tc.name: GetKvStore008
+ * @tc.desc: Test get kv store with delay release
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBBasicKVTest, GetKvStore008, TestSize.Level4)
+{
+    CloseAllDelegate();
+    KvStoreNbDelegate::Option option;
+    option.connPoolConfig = {true, DBConstant::MIN_TIMEOUT};
+    SetOption(option);
+    auto storeInfo1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo1, "dev1"), E_OK);
+    auto store1 = GetDelegate(storeInfo1);
+    ASSERT_NE(store1, nullptr);
+    const int count = 5;
+    const int batchCount = 100;
+    std::vector<std::thread> threadList;
+    for (int i = 0; i < count; ++i) {
+        threadList.push_back(std::thread([store1]() {
+            for (int j = 0; j < batchCount; ++j) {
+                Value value;
+                EXPECT_EQ(store1->Get({'k'}, value), NOT_FOUND);
+            }
+        }));
+    }
+    for (auto &item: threadList) {
+        item.join();
+    }
 }
 #endif
 } // namespace DistributedDB

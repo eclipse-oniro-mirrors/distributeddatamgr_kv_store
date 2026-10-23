@@ -13,12 +13,76 @@
  * limitations under the License.
  */
 #ifdef RELATIONAL_STORE
-#include <unordered_set>
 #include "sqlite_relational_store.h"
 
+#include <utility>
+
+#include "data_donation_utils.h"
+
 namespace DistributedDB {
+void SQLiteRelationalStore::StopAllBackgroundTask(TaskType type)
+{
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+    if (type == DistributedDB::TaskType::BACKGROUND_TASK) {
+        if (sqliteStorageEngine_ == nullptr) {
+            LOGW("[RelationalStore] Storage engine was not initialized when stop all background task");
+        } else {
+            sqliteStorageEngine_->StopGenLogTask();
+        }
+    }
+    if (cloudSyncer_ == nullptr) {
+        LOGW("[RelationalStore] cloudSyncer was not initialized when stop all task, type: %u", type);
+    } else {
+        (void) cloudSyncer_->StopSyncTask(nullptr, -E_TASK_INTERRUPTED);
+    }
+#endif
+}
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+int SQLiteRelationalStore::StopGenLogTask(const std::vector<std::string> &tableList)
+{
+    if (sqliteStorageEngine_ == nullptr) {
+        return -E_INVALID_DB;
+    }
+    return sqliteStorageEngine_->StopGenLogTaskWithTables(tableList);
+}
+
+SyncProcess SQLiteRelationalStore::GetCloudTaskStatus(uint64_t taskId) const
+{
+    return cloudSyncer_->GetCloudTaskStatus(taskId);
+}
+
+std::pair<int, DataBaseSchema> SQLiteRelationalStore::FilterCloudDbSchema(const DataBaseSchema &schema)
+{
+    std::pair<int, DataBaseSchema> res;
+    auto &[errCode, databaseSchema] = res;
+    if (sqliteStorageEngine_ == nullptr) {
+        errCode = -E_INVALID_DB;
+        return res;
+    }
+    for (const auto &item : schema.tables) {
+        auto [ret, tableInfo] = sqliteStorageEngine_->AnalyzeTable(item.name);
+        if (ret == -E_NOT_FOUND) {
+            databaseSchema.tables.emplace_back(item);
+            continue;
+        }
+        if (ret != E_OK) {
+            LOGW("[SQLiteRelationalStore] FilterCloudDbSchema analyze table[%s] errCode[%d]",
+                DBCommon::StringMiddleMaskingWithLen(item.name).c_str(), ret);
+            errCode = ret;
+            return res;
+        }
+        TableSchema tableSchema = item;
+        SQLiteRelationalUtils::FilterTableSchema(tableInfo, tableSchema);
+        databaseSchema.tables.emplace_back(tableSchema);
+    }
+    return res;
+}
+#endif
+
 #ifdef USE_DISTRIBUTEDDB_DEVICE
-int SQLiteRelationalStore::RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap)
+int SQLiteRelationalStore::RemoveExceptDeviceData(
+    const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows)
 {
     auto mode = static_cast<DistributedTableMode>(sqliteStorageEngine_->GetRelationalProperties().GetIntProp(
         RelationalDBProperties::DISTRIBUTED_TABLE_MODE, static_cast<int>(DistributedTableMode::COLLABORATION)));
@@ -64,10 +128,11 @@ int SQLiteRelationalStore::RemoveExceptDeviceData(const std::map<std::string, st
             }
         }
     }
-    return RemoveExceptDeviceDataInner(remoteTableMap);
+    return RemoveExceptDeviceDataInner(remoteTableMap, changedRows);
 }
 
-int SQLiteRelationalStore::RemoveExceptDeviceDataInner(const std::map<std::string, std::vector<std::string>> &tableMap)
+int SQLiteRelationalStore::RemoveExceptDeviceDataInner(
+    const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows)
 {
     SQLiteSingleVerRelationalStorageExecutor *handle = nullptr;
     int errCode = GetHandleAndStartTransaction(handle);
@@ -97,10 +162,12 @@ int SQLiteRelationalStore::RemoveExceptDeviceDataInner(const std::map<std::strin
                 return errCode;
             }
         }
-        errCode = handle->DeleteDistributedExceptDeviceTable(iter.first, iter.second);
+        int64_t changedRow = 0;
+        errCode = handle->DeleteDistributedExceptDeviceTable(iter.first, iter.second, changedRow);
         if (errCode != E_OK) {
             return errCode;
         }
+        changedRows += changedRow;
         errCode = handle->DeleteDistributedExceptDeviceTableLog(iter.first, iter.second, trackerTable);
         if (errCode != E_OK) {
             return errCode;
@@ -112,8 +179,7 @@ int SQLiteRelationalStore::RemoveExceptDeviceDataInner(const std::map<std::strin
             return errCode;
         }
     }
-    errCode = handle->SetLogTriggerStatus(true);
-    return errCode;
+    return handle->SetLogTriggerStatus(true);
 }
 #endif
 
@@ -188,6 +254,114 @@ int SQLiteRelationalStore::GetTargetDevices(const std::string &localDeviceId,
         }
     }
     return errCode;
+}
+
+int SQLiteRelationalStore::SetBinlogEnabled(bool enabled, const std::string &binlogDirPath)
+{
+    std::lock_guard<std::mutex> lock(initalMutex_);
+    if (isBinlogEnabled_ == enabled) {
+        if (!enabled || binlogDirPath_ == binlogDirPath) {
+            return E_OK;
+        }
+        LOGW("[RelationalStore][SetBinlogEnabled] binlog dir change while enabled is not supported,"
+            " disable binlog first. curDir:%s, newDir:%s",
+            DBCommon::StringMiddleMasking(binlogDirPath_).c_str(),
+            DBCommon::StringMiddleMasking(binlogDirPath).c_str());
+        return -E_NOT_SUPPORT;
+    }
+    int errCode = ApplyBinlogToAllDatabases(enabled, binlogDirPath);
+    if (errCode == E_OK) {
+        UpdateBinlogState(enabled, binlogDirPath);
+        return E_OK;
+    }
+    if (!enabled) {
+        return errCode;
+    }
+    // rollback
+    if (ApplyBinlogToAllDatabases(false, std::string()) == E_OK) {
+        UpdateBinlogState(false, std::string());
+    }
+    return errCode;
+}
+
+int SQLiteRelationalStore::ApplyBinlogToAllDatabases(bool enabled, const std::string &binlogDirPath) const
+{
+    const std::vector<bool> isExternal = { false, true };
+    for (bool external : isExternal) {
+        int errCode = SetBinlogEnabled(enabled, external, binlogDirPath);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+    }
+    return E_OK;
+}
+
+void SQLiteRelationalStore::UpdateBinlogState(bool enabled, const std::string &binlogDirPath)
+{
+    isBinlogEnabled_ = enabled;
+    binlogDirPath_ = enabled ? binlogDirPath : std::string();
+    if (sqliteStorageEngine_ != nullptr) {
+        sqliteStorageEngine_->SetBinlogDirPath(binlogDirPath_);
+    }
+}
+
+int SQLiteRelationalStore::SetBinlogEnabled(bool enabled, bool isExternal,
+    const std::string &binlogDirPath) const
+{
+    int errCode = E_OK;
+    SQLiteSingleVerRelationalStorageExecutor *handle = GetHandle(true, errCode, isExternal);
+    if (handle == nullptr) {
+        LOGE("[RelationalStore][SetBinlogEnabled] Get write handle failed:%d", errCode);
+        return errCode;
+    }
+    sqlite3 *db = nullptr;
+    errCode = handle->GetDbHandle(db);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore][SetBinlogEnabled] Get db handle failed:%d", errCode);
+        ReleaseHandle(handle, isExternal);
+        return errCode;
+    }
+    errCode = SQLiteUtils::SetBinlogEnabled(db, enabled, binlogDirPath);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore][SetBinlogEnabled] Set binlog enabled failed:%d, external:%d, enabled:%d",
+            errCode, isExternal, enabled);
+    } else {
+        DataDonationUtils::SetDataChangedObserver(db);
+    }
+    ReleaseHandle(handle, isExternal);
+    return errCode;
+}
+
+int SQLiteRelationalStore::SetSubscribeCursor(const DBSubscribeCursor &cursorIn)
+{
+    if (sqliteStorageEngine_ == nullptr) {
+        LOGE("[RelationalStore][SetSubscribeCursor] sqliteStorageEngine was not initialized");
+        return -E_INVALID_DB;
+    }
+    return sqliteStorageEngine_->SetSubscribeCursor(cursorIn);
+}
+
+int SQLiteRelationalStore::SetSubscribeSchema(const SubscribeSchema &schema)
+{
+    if (!schema.searchSchema.has_value()) {
+        LOGE("[RelationalStore][SetSubscribeSchema] searchSchema not set");
+        return -E_INVALID_ARGS;
+    }
+    return sqliteStorageEngine_->SetSubscribeSchema(schema);
+}
+
+int SQLiteRelationalStore::SetTrackerMatrixInfo(const MatrixFileInfo &info)
+{
+    return sqliteStorageEngine_->SetTrackerMatrixInfo(info);
+}
+
+int SQLiteRelationalStore::QuerySubscribeOutput(
+    const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
+{
+    if (sqliteStorageEngine_ == nullptr) {
+        return -E_INVALID_DB;
+    }
+    return sqliteStorageEngine_->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
 }
 } // namespace DistributedDB
 #endif

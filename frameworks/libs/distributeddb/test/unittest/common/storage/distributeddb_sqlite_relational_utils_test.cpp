@@ -154,11 +154,14 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest001, T
     EXPECT_FALSE(SQLiteRelationalUtils::GetDbFileName(g_db, fileName));
     EXPECT_EQ(SQLiteRelationalUtils::SelectServerObserver(g_db, tableName, false), -E_INVALID_ARGS);
     std::vector<std::string> devices = {"dev1"};
-    EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(g_db, tableName, devices), -E_INVALID_DB);
+    int64_t changedRows;
+    EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(g_db, tableName, devices, changedRows),
+        -E_INVALID_DB);
     EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTableLog(g_db, tableName, devices), -E_INVALID_DB);
     EXPECT_EQ(SQLiteRelationalUtils::UpdateTrackerTableSyncDelete(g_db, tableName, devices), -E_INVALID_DB);
     devices = {};
-    EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(g_db, tableName, devices), -E_INVALID_ARGS);
+    EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(g_db, tableName, devices, changedRows),
+        -E_INVALID_ARGS);
     EXPECT_EQ(SQLiteRelationalUtils::DeleteDistributedExceptDeviceTableLog(g_db, tableName, devices), -E_INVALID_ARGS);
     EXPECT_EQ(SQLiteRelationalUtils::UpdateTrackerTableSyncDelete(g_db, tableName, devices), -E_INVALID_ARGS);
 }
@@ -223,6 +226,49 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest003, T
     sql = "SELECT id, name, height, married, photo, asset, assets from worker1;";
     ASSERT_EQ(SQLiteUtils::GetStatement(g_db, sql, statement), E_OK);
     EXPECT_EQ(SQLiteRelationalUtils::GetSelectVBucket(statement, data), E_OK);
+    SQLiteUtils::ResetStatement(statement, true, errCode);
+    ASSERT_EQ(statement, nullptr);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest004
+ * @tc.desc: Test SqliteStepReturningValues returns error when GetTypeValByStatement fails
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest004, TestSize.Level1)
+{
+    /**
+     * @tc.steps:step1. set CloudDataTranslate and insert data
+     * @tc.expected: step1. return OK
+     */
+    virtualCloudDataTranslate_ = std::make_shared<VirtualCloudDataTranslate>();
+    RuntimeConfig::SetCloudTranslate(virtualCloudDataTranslate_);
+    std::string sql = "INSERT OR REPLACE INTO worker1(id, name, height, married, photo, asset, assets)" \
+        "VALUES (?,?,?,?,?,?,?);";
+    sqlite3_stmt *statement = nullptr;
+    PrepareStatement(sql, statement, true);
+    EXPECT_EQ(SQLiteUtils::StepWithRetry(statement), SQLiteUtils::MapSQLiteErrno(SQLITE_DONE));
+    int errCode = E_OK;
+    SQLiteUtils::ResetStatement(statement, true, errCode);
+    ASSERT_EQ(statement, nullptr);
+
+    /**
+     * @tc.steps:step2. prepare a SELECT that returns only one column (id)
+     * @tc.expected: step2. return OK
+     */
+    sql = "SELECT id from worker1;";
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, sql, statement), E_OK);
+
+    /**
+     * @tc.steps:step3. call SqliteStepReturningValues with more pkNames than result columns
+     * @tc.expected: step3. return -E_INVALID_ARGS because GetTypeValByStatement fails on out-of-range index
+     */
+    std::vector<std::string> localPkNames = {"id", "name"};
+    VBucket vBucket;
+    EXPECT_EQ(SQLiteRelationalUtils::SqliteStepReturningValues(localPkNames, statement, vBucket),
+        -E_INVALID_ARGS);
     SQLiteUtils::ResetStatement(statement, true, errCode);
     ASSERT_EQ(statement, nullptr);
 }

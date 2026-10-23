@@ -128,6 +128,7 @@ void DistributedDBCloudInterfacesRelationalExtTest::TearDown()
 {
     g_alreadyNotify = false;
     DistributedDBToolsUnitTest::RemoveTestDbFiles(g_testDir);
+    Logger::SetInstanceDestroyed(false);
 }
 
 void DistributedDBCloudInterfacesRelationalExtTest::CheckTriggerObserverTest002(const std::string &tableName,
@@ -1838,7 +1839,8 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalExtTest, AbnormalDelegateImplTest
     const CloudSyncConfig config;
     EXPECT_EQ(delegateImpl->SetCloudSyncConfig(config), DB_ERROR);
     std::map<std::string, std::vector<std::string>> clearMap = {{"tableForTest", {"localDevice"}}};
-    EXPECT_EQ(delegateImpl->RemoveExceptDeviceData(clearMap), DB_ERROR);
+    int64_t changedRows;
+    EXPECT_EQ(delegateImpl->RemoveExceptDeviceData(clearMap, changedRows), DB_ERROR);
 
     /**
      * @tc.steps: step4. close store.
@@ -1951,7 +1953,7 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalExtTest, CleanTest001, TestSize.L
     Clean(false);
     loggerInstance = nullptr;
     auto newLoggerInstance = Logger::GetInstance();
-    ASSERT_NE(newLoggerInstance, nullptr);
+    ASSERT_EQ(newLoggerInstance, nullptr);
 }
 
 /**

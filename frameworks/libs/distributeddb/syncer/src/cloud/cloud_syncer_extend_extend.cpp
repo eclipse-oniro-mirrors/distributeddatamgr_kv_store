@@ -29,7 +29,6 @@
 #include "res_finalizer.h"
 #include "runtime_context.h"
 #include "store_types.h"
-#include "strategy_factory.h"
 #include "version.h"
 
 namespace DistributedDB {
@@ -172,13 +171,65 @@ void CloudSyncer::ExecuteHeartBeatTask(TaskId taskId)
     DecObjRef(this);
 }
 
-void CloudSyncer::SetCurrentTmpError(int errCode)
+void CloudSyncer::SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler)
+{
+    cloudDB_.SetCloudConflictHandler(handler);
+}
+
+int CloudSyncer::WaitAsyncGenLogTaskFinished(TaskId triggerTaskId)
+{
+    if (storageProxy_ == nullptr) {
+        LOGE("[WaitAsyncGenLogTaskFinished] Invalid storage.");
+        return -E_INVALID_DB;
+    }
+    std::vector<std::string> tables;
+    {
+        std::lock_guard<std::mutex> autoLock(dataLock_);
+        if (cloudTaskInfos_.find(triggerTaskId) == cloudTaskInfos_.end()) {
+            LOGW("[WaitAsyncGenLogTaskFinished] Abort wait because of invalid task id");
+            return -E_INVALID_DB;
+        }
+        tables = cloudTaskInfos_[triggerTaskId].table;
+    }
+    return storageProxy_->WaitAsyncGenLogTaskFinished(tables);
+}
+
+void CloudSyncer::RetainCurrentTaskInfo(TaskId taskId)
+{
+    std::multimap<int, TaskId, std::greater<int>> retainQueue;
+    for (const auto &kv : std::as_const(taskQueue_)) {
+        if (kv.second == taskId) {
+            retainQueue.emplace(kv.first, kv.second);
+            break;
+        }
+    }
+    taskQueue_ = std::move(retainQueue);
+    // clear task info and retain current taskinfo
+    auto cloudTaskIter = cloudTaskInfos_.find(taskId);
+    if (cloudTaskIter != cloudTaskInfos_.end()) {
+        const CloudTaskInfo cloudTaskInfo = cloudTaskIter->second;
+        cloudTaskInfos_.clear();
+        cloudTaskInfos_.emplace(taskId, cloudTaskInfo);
+    } else {
+        cloudTaskInfos_.clear();
+    }
+    auto resumeTaskIter = resumeTaskInfos_.find(taskId);
+    if (resumeTaskIter != resumeTaskInfos_.end()) {
+        const ResumeTaskInfo resumeTaskInfo = resumeTaskIter->second;
+        resumeTaskInfos_.clear();
+        resumeTaskInfos_.emplace(taskId, resumeTaskInfo);
+    } else {
+        resumeTaskInfos_.clear();
+    }
+}
+
+void CloudSyncer::SetCurrentTmpError(int errCode, const std::string &errorMessage)
 {
     std::lock_guard<std::mutex> guard(dataLock_);
     if (cloudTaskInfos_.find(currentContext_.currentTaskId) == cloudTaskInfos_.end()) {
         return;
     }
-    cloudTaskInfos_[currentContext_.currentTaskId].errCode = errCode;
+    SetTaskErrorInfo(cloudTaskInfos_[currentContext_.currentTaskId], errCode, errorMessage);
     cloudTaskInfos_[currentContext_.currentTaskId].tempErrCode = errCode;
 }
 
@@ -346,6 +397,7 @@ int CloudSyncer::DownloadGIDFromCloud(SyncParam &param)
         errCode = E_OK;
         param.isLastBatch = true;
     }
+    CloudSyncUtils::FillCloudErrorActionFromExtend(param.downloadData.data, param.info);
     if (errCode != E_OK) {
         LOGE("[CloudSyncer] Query cloud gid failed[%d]", errCode);
     } else if (!param.downloadData.data.empty()) {
@@ -382,5 +434,283 @@ int CloudSyncer::SaveGIDCursor(SyncParam &param)
 int CloudSyncer::DropTempTable(const std::string &tableName)
 {
     return storageProxy_->DropTempTable(tableName);
+}
+
+int CloudSyncer::GetTableNameAndCheck(const std::string &tableName, std::string &table)
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    if (currentContext_.processRecorder == nullptr) {
+        LOGE("[CloudSyncer] process recorder of current context is nullptr.");
+        return -E_INTERNAL_ERROR;
+    }
+    if (currentContext_.processRecorder->IsDownloadFinish(currentContext_.currentUserIndex, tableName)) {
+        return -E_FINISHED;
+    }
+    LOGI("[CloudSyncer] try download table, %s", DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
+    currentContext_.tableName = tableName;
+    table = currentContext_.tableName;
+    return E_OK;
+}
+
+int CloudSyncer::DoFullDownloadAssetsInSync()
+{
+    auto manager = RuntimeContext::GetInstance()->GetAssetsDownloadManager();
+    auto [errCode, listener] = manager->BeginDownloadWithListener(nullptr, nullptr);
+    if (errCode != E_OK) {
+        LOGW("[CloudSyncer] BeginDownloadWithListener failed in sync, errCode=%d", errCode);
+        return errCode;
+    }
+    ResFinalizer finalizer([manager]() {
+        manager->FinishDownload();
+    });
+    errCode = DoBackgroundDownloadAssets(false);
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncer] do full download assets in sync failed, %d", errCode);
+        return errCode;
+    }
+    return E_OK;
+}
+
+int CloudSyncer::StopSyncTask(const std::function<int(void)> &removeFunc, int errCode)
+{
+    if (errCode == -E_TASK_INTERRUPTED) {
+        int ret = cloudDB_.StopCloudSync();
+        if (ret != E_OK) {
+            LOGE("[CloudSyncer] stop cloud sync failed errCode: %d.", ret);
+            return ret;
+        }
+    }
+    hasKvRemoveTask = true;
+    CloudSyncer::TaskId currentTask;
+    CloudSyncer::TaskId asyncCurrentTask;
+    {
+        // stop task if exist
+        std::lock_guard<std::mutex> autoLock(dataLock_);
+        currentTask = currentContext_.currentTaskId;
+        asyncCurrentTask = asyncTaskId_;
+    }
+    if (currentTask != INVALID_TASK_ID || asyncCurrentTask != INVALID_TASK_ID) {
+        StopAllTasks(errCode);
+    }
+    errCode = E_OK;
+    if (removeFunc != nullptr) {
+        std::lock_guard<std::mutex> lock(syncMutex_);
+        errCode = removeFunc();
+    }
+    hasKvRemoveTask = false;
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncer] removeFunc execute failed errCode: %d.", errCode);
+        return errCode;
+    }
+
+    return errCode;
+}
+
+bool CloudSyncer::IsCurrentSkipDownloadAssets()
+{
+    return storageProxy_ == nullptr ? false : storageProxy_->IsSkipDownloadAssets();
+}
+
+int CloudSyncer::TagDownloadAssetsWithPolicy(const Key &hashKey, size_t idx, SyncParam &param,
+    const DataInfo &dataInfo, VBucket &localAssetInfo)
+{
+    AssetConflictPolicy policy = GetAssetConflictPolicy();
+    bool isAssetLocked = param.downloadData.opType[idx] == OpType::LOCKED_NOT_HANDLE;
+    // Whether to process cloud record
+    if ((policy != AssetConflictPolicy::CONFLICT_POLICY_DEFAULT && IsCurrentPushOnlyTask()) || isAssetLocked) {
+        CloudSyncTagAssets::MergeAssetWithId(param.downloadData.data[idx], localAssetInfo);
+        return E_OK;
+    }
+    OpType opType = param.downloadData.opType[idx];
+    // only cloud insert or update local should tag with policy
+    if (opType != OpType::INSERT && opType != OpType::UPDATE &&
+        policy == AssetConflictPolicy::CONFLICT_POLICY_TEMP_PATH) {
+        return TagDownloadAssets(hashKey, idx, param, dataInfo, localAssetInfo);
+    }
+    AssetRecordInfo info = {IsCurrentSkipDownloadAssets(), idx, hashKey, dataInfo,
+        GetCurrentAssetFields()};
+    switch (policy) {
+        case AssetConflictPolicy::CONFLICT_POLICY_TIME_FIRST:
+            return CloudSyncTagAssets::TagDownloadAssetsTimeFirst(info, param, localAssetInfo);
+        case AssetConflictPolicy::CONFLICT_POLICY_TEMP_PATH:
+            return CloudSyncTagAssets::TagDownloadAssetsTempPath(info, param, localAssetInfo);
+        case AssetConflictPolicy::CONFLICT_POLICY_DEFAULT:
+        default:
+            return TagDownloadAssets(hashKey, idx, param, dataInfo, localAssetInfo);
+    };
+}
+
+std::vector<Field> CloudSyncer::GetCurrentAssetFields()
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    return currentContext_.assetFields[currentContext_.tableName];
+}
+
+AssetConflictPolicy CloudSyncer::GetAssetConflictPolicy(bool isCheckTask)
+{
+    if (isCheckTask && !IsCurrentMergeDataTask()) {
+        return AssetConflictPolicy::CONFLICT_POLICY_DEFAULT;
+    }
+    return storageProxy_ == nullptr ? AssetConflictPolicy::CONFLICT_POLICY_DEFAULT :
+        storageProxy_->GetAssetConflictPolicy();
+}
+
+int CloudSyncer::UpdateAssetStatus(const std::string &table, std::vector<VBucket> &assetInfo)
+{
+    for (auto &item : assetInfo) {
+        auto ret = storageProxy_->UpdateAssetStatusForAssetOnly(table, item);
+        if (ret != E_OK) {
+            LOGE("[CloudSyncer] Cannot save asset data due to error code %d", ret);
+            return ret;
+        }
+    }
+    return E_OK;
+}
+
+int CloudSyncer::IsNeedDownload(const std::string &tableName, const std::string &previousCloudWaterMark,
+    bool &isNeedDownload)
+{
+    isNeedDownload = false;
+    int errCode = cloudDB_.HasCloudUpdate(tableName, previousCloudWaterMark, isNeedDownload);
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncer] check IsNeedDownload failed for table %s, errCode=%d",
+            DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), errCode);
+    }
+    return errCode;
+}
+
+bool CloudSyncer::IsUploadOnlyTask(TaskId taskId)
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    auto iter = cloudTaskInfos_.find(taskId);
+    if (iter == cloudTaskInfos_.end()) {
+        return false;
+    }
+    return iter->second.queryMode == QueryMode::UPLOAD_ONLY;
+}
+
+void CloudSyncer::SetTaskErrorInfo(CloudTaskInfo &taskInfo, int errCode, const std::string &errorMessage) const
+{
+    taskInfo.errCode = errCode;
+    if (!errorMessage.empty() && taskInfo.errorMessage.empty()) {
+        taskInfo.errorMessage = errorMessage;
+    }
+}
+
+bool CloudSyncer::IsCurrentPushOnlyTask()
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    auto iter = cloudTaskInfos_.find(currentContext_.currentTaskId);
+    if (iter == cloudTaskInfos_.end()) {
+        return false;
+    }
+    return iter->second.mode == SYNC_MODE_CLOUD_FORCE_PUSH;
+}
+
+bool CloudSyncer::IsCurrentMergeDataTask()
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    auto iter = cloudTaskInfos_.find(currentContext_.currentTaskId);
+    if (iter == cloudTaskInfos_.end()) {
+        return false;
+    }
+    return iter->second.mode == SYNC_MODE_CLOUD_MERGE;
+}
+
+int CloudSyncer::ResetCloudWaterMarkIfNeed(bool isFirstDownload)
+{
+    // only first download need to reset watermark
+    if (!isFirstDownload) {
+        return E_OK;
+    }
+    if (!IsCurrentNeedReset(true)) {
+        return E_OK;
+    }
+    if (IsCurrentDownloadResetFinish()) {
+        return E_OK;
+    }
+    std::string table;
+    int ret = GetCurrentTableName(table);
+    if (ret != E_OK) {
+        LOGE("[CloudSyncer][ResetCloudWaterMarkIfNeed] Get table name failed %d", ret);
+        return ret;
+    }
+    ret = CloudSyncUtils::ClearCloudWatermark({table}, storageProxy_);
+    if (ret != E_OK) {
+        return ret;
+    }
+    MarkCurrentDownloadResetFinish();
+    return E_OK;
+}
+
+int CloudSyncer::ResetUploadStatusIfNeed()
+{
+    if (!IsCurrentNeedReset(false)) {
+        return E_OK;
+    }
+    if (IsCurrentUploadResetFinish()) {
+        return E_OK;
+    }
+    std::string table;
+    int ret = GetCurrentTableName(table);
+    if (ret != E_OK) {
+        LOGE("[CloudSyncer][ResetUploadStatusIfNeed] Get table name failed %d", ret);
+        return ret;
+    }
+    ret = storageProxy_->ResetUploadStatus(table);
+    if (ret != E_OK) {
+        return ret;
+    }
+    MarkCurrentUploadResetFinish();
+    return ret;
+}
+
+bool CloudSyncer::IsCurrentNeedReset(bool isDownload)
+{
+    std::string table;
+    {
+        std::lock_guard<std::mutex> autoLock(dataLock_);
+        auto iter = cloudTaskInfos_.find(currentContext_.currentTaskId);
+        if (iter == cloudTaskInfos_.end()) {
+            return false;
+        }
+        if (!iter->second.fullSync) {
+            return false;
+        }
+        if (isDownload && iter->second.mode == SyncMode::SYNC_MODE_CLOUD_FORCE_PUSH) {
+            return false;
+        }
+        table = currentContext_.tableName;
+    }
+    auto obj = GetQuerySyncObject(table);
+    return !obj.IsContainQueryNodes();
+}
+
+bool CloudSyncer::IsCurrentDownloadResetFinish() const
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    return currentContext_.processRecorder->IsDownloadResetFinish(currentContext_.currentUserIndex,
+        currentContext_.tableName);
+}
+
+bool CloudSyncer::IsCurrentUploadResetFinish() const
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    return currentContext_.processRecorder->IsUploadResetFinish(currentContext_.currentUserIndex,
+        currentContext_.tableName);
+}
+
+void CloudSyncer::MarkCurrentDownloadResetFinish()
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    currentContext_.processRecorder->MarkDownloadResetFinish(currentContext_.currentUserIndex,
+        currentContext_.tableName);
+}
+
+void CloudSyncer::MarkCurrentUploadResetFinish()
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    currentContext_.processRecorder->MarkUploadResetFinish(currentContext_.currentUserIndex,
+        currentContext_.tableName);
 }
 } // namespace DistributedDB

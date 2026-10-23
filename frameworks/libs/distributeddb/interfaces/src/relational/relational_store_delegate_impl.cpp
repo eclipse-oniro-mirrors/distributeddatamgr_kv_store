@@ -17,6 +17,7 @@
 
 #include "db_common.h"
 #include "db_errno.h"
+#include "dfx_helper.h"
 #include "cloud/cloud_db_constant.h"
 #include "kv_store_errno.h"
 #include "log_print.h"
@@ -96,11 +97,14 @@ DBStatus RelationalStoreDelegateImpl::RemoveDeviceTableDataInner(const ClearDevi
     return NOT_SUPPORT;
 }
 
-DBStatus RelationalStoreDelegateImpl::CreateDistributedTableInner(const std::string &tableName, TableSyncType type)
+DBStatus RelationalStoreDelegateImpl::CreateDistributedTableInner(const std::string &tableName, TableSyncType type,
+    const CreateDistributedTableConfig &config)
 {
     LOGI("[RelationalStore Delegate] Create distributed table for [%s length[%u]], type[%d]",
         DBCommon::StringMiddleMasking(tableName).c_str(), tableName.length(), static_cast<int>(type));
-    auto start = std::chrono::steady_clock::now();
+    std::string tag = std::string("[RelationalStore Delegate] create distributed table for [")
+        .append(DBCommon::StringMiddleMaskingWithLen(tableName)).append("]");
+    auto helper = DFXHelper::GetCostTimeHelper(tag);
     if (!ParamCheckUtils::CheckRelationalTableName(tableName)) {
         LOGE("[RelationalStore Delegate] Invalid table name.");
         return INVALID_ARGS;
@@ -109,6 +113,11 @@ DBStatus RelationalStoreDelegateImpl::CreateDistributedTableInner(const std::str
     if (!(type == DEVICE_COOPERATION || type == CLOUD_COOPERATION)) {
         LOGE("[RelationalStore Delegate] Invalid table sync type.");
         return INVALID_ARGS;
+    }
+
+    if (type != CLOUD_COOPERATION && config.isAsync) {
+        LOGE("[RelationalStore Delegate] Only supports create cloud distributed table asynchronously");
+        return NOT_SUPPORT;
     }
 
     if (type == DEVICE_COOPERATION) {
@@ -128,13 +137,7 @@ DBStatus RelationalStoreDelegateImpl::CreateDistributedTableInner(const std::str
         return DB_ERROR;
     }
 
-    int errCode = conn_->CreateDistributedTable(tableName, type);
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-    if (duration > CloudDbConstant::DFX_TIME_THRESHOLD) {
-        int64_t costTimeMs = duration.count();
-        LOGW("[RelationalStore Delegate] Create distributed table for [%s length[%u]] cost:%" PRIi64 "ms",
-            DBCommon::StringMiddleMasking(tableName).c_str(), tableName.length(), costTimeMs);
-    }
+    int errCode = conn_->CreateDistributedTable(tableName, type, config.isAsync);
     if (errCode != E_OK) {
         LOGE("[RelationalStore Delegate] Create Distributed table failed:%d", errCode);
         return TransferDBErrno(errCode);
@@ -225,8 +228,9 @@ DBStatus RelationalStoreDelegateImpl::RemoteQuery(const std::string &device, con
 }
 
 DBStatus RelationalStoreDelegateImpl::RemoveExceptDeviceData(
-    const std::map<std::string, std::vector<std::string>> &tableMap)
+    const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows)
 {
+    changedRows = 0;
     if (conn_ == nullptr) {
         LOGE("[RelationalStore Delegate][RemoveExceptDeviceData] Invalid connection for operation!");
         return DB_ERROR;
@@ -246,7 +250,7 @@ DBStatus RelationalStoreDelegateImpl::RemoveExceptDeviceData(
         LOGE("[RelationalStore Delegate] Get storeInfo failed %d when set cloud conflict handle", errCode);
         return TransferDBErrno(errCode);
     }
-    errCode = conn_->RemoveExceptDeviceData(filterTableMap);
+    errCode = conn_->RemoveExceptDeviceData(filterTableMap, changedRows);
     LOGI("[RelationalStore Delegate] appId:%s storeId:%s RemoveExceptDeviceData errCode[%d]",
         DBCommon::StringMiddleMaskingWithLen(appId).c_str(), DBCommon::StringMiddleMaskingWithLen(storeId).c_str(),
         errCode);
@@ -363,7 +367,9 @@ DBStatus RelationalStoreDelegateImpl::SetTrackerTable(const TrackerSchema &schem
 {
     LOGI("[RelationalStore Delegate] create tracker table for [%s length[%u]]",
         DBCommon::StringMiddleMasking(schema.tableName).c_str(), schema.tableName.length());
-    auto start = std::chrono::steady_clock::now();
+    std::string tag = std::string("[RelationalStore Delegate] create tracker table for [")
+        .append(DBCommon::StringMiddleMaskingWithLen(schema.tableName)).append("]");
+    auto helper = DFXHelper::GetCostTimeHelper(tag);
     if (conn_ == nullptr) {
         LOGE("[RelationalStore Delegate] Invalid connection for operation!");
         return DB_ERROR;
@@ -377,12 +383,6 @@ DBStatus RelationalStoreDelegateImpl::SetTrackerTable(const TrackerSchema &schem
         return INVALID_ARGS;
     }
     int errCode = conn_->SetTrackerTable(schema);
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-    if (duration > CloudDbConstant::DFX_TIME_THRESHOLD) {
-        int64_t costTimeMs = duration.count();
-        LOGW("[RelationalStore Delegate] create tracker table for [%s length[%u]] cost:%" PRIi64 "ms",
-            DBCommon::StringMiddleMasking(schema.tableName).c_str(), schema.tableName.length(), costTimeMs);
-    }
     if (errCode != E_OK) {
         if (errCode == -E_WITH_INVENTORY_DATA) {
             LOGI("[RelationalStore Delegate] create tracker table for the first time.");
@@ -406,6 +406,28 @@ DBStatus RelationalStoreDelegateImpl::ExecuteSql(const SqlCondition &condition, 
         return TransferDBErrno(errCode);
     }
     return OK;
+}
+
+DBStatus RelationalStoreDelegateImpl::QuerySubscribeOutput(
+    const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate] Invalid connection for operation!");
+        return DB_ERROR;
+    }
+    if (!dataOut.empty()) {
+        LOGE("[RelationalStore Delegate] dataOut is not empty!");
+        return INVALID_ARGS;
+    }
+    int errCode = conn_->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+    if (errCode != E_OK && errCode != -E_SUBSCRIBE_QUERY_END) {
+        LOGE("[RelationalStore Delegate] Query Subscribe failed:%d, cIn=%" PRId64 ", cOut=%" PRId64,
+            errCode, cursorIn.cursor, cursorOut.cursor);
+        return TransferDBErrno(errCode);
+    }
+    LOGI("[RelationalStore Delegate] Query Subscribe, cIn=%" PRId64 ", cOut=%" PRId64 ", size=%zu",
+        cursorIn.cursor, cursorOut.cursor, dataOut.size());
+    return TransferDBErrno(errCode);
 }
 
 #ifdef USE_DISTRIBUTEDDB_CLOUD
@@ -465,7 +487,7 @@ DBStatus RelationalStoreDelegateImpl::CleanTrackerData(const std::string &tableN
 
 DBStatus RelationalStoreDelegateImpl::Pragma(PragmaCmd cmd, PragmaData &pragmaData)
 {
-    if (cmd != PragmaCmd::LOGIC_DELETE_SYNC_DATA) {
+    if (cmd != PragmaCmd::LOGIC_DELETE_SYNC_DATA && cmd != LOGIC_DELETE_DEVICE_SYNC_DATA) {
         return NOT_SUPPORT;
     }
     if (conn_ == nullptr) {
@@ -615,6 +637,27 @@ DBStatus RelationalStoreDelegateImpl::ClearWatermark(const ClearMetaDataOption &
     return OK;
 }
 
+DBStatus RelationalStoreDelegateImpl::SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate] Invalid connection for set cloud conflict handle");
+        return DB_ERROR;
+    }
+    std::string userId;
+    std::string appId;
+    std::string storeId;
+    int errCode = conn_->GetStoreInfo(userId, appId, storeId);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore Delegate] Get storeInfo failed %d when set cloud conflict handle", errCode);
+        return TransferDBErrno(errCode);
+    }
+    errCode = conn_->SetCloudConflictHandler(handler);
+    LOGI("[RelationalStore Delegate] appId:%s storeId:%s SetCloudConflictHandle errCode[%d]",
+        DBCommon::StringMiddleMaskingWithLen(appId).c_str(), DBCommon::StringMiddleMaskingWithLen(storeId).c_str(),
+        errCode);
+    return TransferDBErrno(errCode);
+}
+
 std::pair<DBStatus, int32_t> RelationalStoreDelegateImpl::GetDownloadingAssetsCount()
 {
     if (conn_ == nullptr) {
@@ -709,5 +752,87 @@ DBStatus RelationalStoreDelegateImpl::SetDistributedSchema(const DistributedSche
     return TransferDBErrno(errCode);
 }
 #endif
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+DBStatus RelationalStoreDelegateImpl::StopTask(TaskType type)
+{
+    LOGW("[RelationalStore Delegate] Stop task by user, type: %u", type);
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate] Invalid connection for stop task.");
+        return DB_ERROR;
+    }
+    std::string userId;
+    std::string appId;
+    std::string storeId;
+    int errCode = conn_->GetStoreInfo(userId, appId, storeId);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore Delegate] Get storeInfo failed %d when stop task", errCode);
+        return TransferDBErrno(errCode);
+    }
+    errCode = conn_->StopTask(type);
+    LOGI("[RelationalStore Delegate][StopTask] appId:%s, storeId:%s, taskType: %u, errCode:%d",
+        DBCommon::StringMiddleMaskingWithLen(appId).c_str(), DBCommon::StringMiddleMaskingWithLen(storeId).c_str(),
+        type, errCode);
+    return TransferDBErrno(errCode);
+}
+#endif
+
+DBStatus RelationalStoreDelegateImpl::SetBinlogEnabled(bool enabled, const std::string &binlogDirPath)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate] Invalid connection for SetBinlogEnabled!");
+        return DB_ERROR;
+    }
+    int errCode = conn_->SetBinlogEnabled(enabled, binlogDirPath);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore Delegate] SetBinlogEnabled failed:%d", errCode);
+        return TransferDBErrno(errCode);
+    }
+    LOGI("[RelationalStore Delegate] SetBinlogEnabled:%d, dir:%s", enabled,
+        DBCommon::StringMiddleMasking(binlogDirPath).c_str());
+    return OK;
+}
+
+DBStatus RelationalStoreDelegateImpl::SetSubscribeCursor(const DBSubscribeCursor &cursorIn)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate] Invalid connection for SetSubscribeCursor!");
+        return DB_ERROR;
+    }
+
+    int errCode = conn_->SetSubscribeCursor(cursorIn);
+    if (errCode != E_OK) {
+        LOGE("[RelationalStore Delegate] SetSubscribeCursor failed:%d", errCode);
+        return TransferDBErrno(errCode);
+    }
+
+    LOGI("[RelationalStore Delegate] SetSubscribeCursor success, queryType=%d, cursor=%llu",
+        static_cast<int>(cursorIn.queryType), cursorIn.cursor);
+    return OK;
+}
+
+DBStatus RelationalStoreDelegateImpl::SetSubscribeSchema(const SubscribeSchema &schema)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate][SetSubscribeSchema] Invalid connection");
+        return DB_ERROR;
+    }
+
+    int errCode = conn_->SetSubscribeSchema(schema);
+    LOGI("[RelationalStore Delegate] Set subscribe schema res: %d", errCode);
+    return TransferDBErrno(errCode);
+}
+
+DBStatus RelationalStoreDelegateImpl::SetTrackerMatrixInfo(const MatrixFileInfo &info)
+{
+    if (conn_ == nullptr) {
+        LOGE("[RelationalStore Delegate][SetTrackerMatrixInfo] Invalid connection");
+        return DB_ERROR;
+    }
+
+    int errCode = conn_->SetTrackerMatrixInfo(info);
+    LOGI("[RelationalStore Delegate] Set tracker matrix info res: %d", errCode);
+    return TransferDBErrno(errCode);
+}
 } // namespace DistributedDB
 #endif

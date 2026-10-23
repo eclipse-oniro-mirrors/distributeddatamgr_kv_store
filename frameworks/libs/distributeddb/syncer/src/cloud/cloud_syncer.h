@@ -23,11 +23,11 @@
 #include "cloud/cloud_db_proxy.h"
 #include "cloud/cloud_store_types.h"
 #include "cloud/cloud_sync_state_machine.h"
-#include "cloud/cloud_sync_strategy.h"
 #include "cloud/icloud_db.h"
 #include "cloud/icloud_syncer.h"
 #include "cloud/process_notifier.h"
 #include "cloud/process_recorder.h"
+#include "cloud/strategy_proxy.h"
 #include "cloud_locker.h"
 #include "data_transformer.h"
 #include "db_common.h"
@@ -62,9 +62,7 @@ public:
 
     int ClearCloudWatermark(const std::vector<std::string> &tableNameList);
 
-    int StopSyncTask(const std::function<int(void)> &removeFunc);
-
-    int StopTaskBeforeSetReference(std::function<int(void)> &setReferenceFunc);
+    int StopSyncTask(const std::function<int(void)> &removeFunc, int errCode = -E_CLOUD_ERROR);
 
     int CleanWaterMarkInMemory(const std::set<std::string> &tableNameList);
 
@@ -97,26 +95,27 @@ public:
     SyncProcess GetCloudTaskStatus(uint64_t taskId) const;
 
     int ClearCloudWatermark(std::function<int(void)> &clearFunc);
+
+    void SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler);
 protected:
     struct TaskContext {
         TaskId currentTaskId = 0u;
-        std::string tableName;
-        std::shared_ptr<ProcessNotifier> notifier;
-        std::shared_ptr<CloudSyncStrategy> strategy;
-        std::shared_ptr<ProcessRecorder> processRecorder;
-        std::map<TableName, std::vector<Field>> assetFields;
-        // should be cleared after each Download
-        DownloadList assetDownloadList;
-        // store GID and assets, using in upload procedure
-        std::map<TableName, std::map<std::string, std::map<std::string, Assets>>> assetsInfo;
-        // struct: <currentUserIndex, <tableName, waterMark>>
-        std::map<int, std::map<TableName, std::string>> cloudWaterMarks;
-        std::shared_ptr<CloudLocker> locker;
         bool isNeedUpload = false;  // whether the current task need to do upload
         bool isRealNeedUpload = false;
         bool isFirstDownload = false;
         int currentUserIndex = 0;
         int repeatCount = 0;
+        std::string tableName;
+        std::shared_ptr<ProcessNotifier> notifier;
+        std::shared_ptr<ProcessRecorder> processRecorder;
+        std::map<TableName, std::vector<Field>> assetFields;
+        // store GID and assets, using in upload procedure
+        std::map<TableName, std::map<std::string, std::map<std::string, Assets>>> assetsInfo;
+        // struct: <currentUserIndex, <tableName, waterMark>>
+        std::map<int, std::map<TableName, std::string>> cloudWaterMarks;
+        std::shared_ptr<CloudLocker> locker;
+        // should be cleared after each Download
+        DownloadList assetDownloadList;
     };
     struct UploadParam {
         int64_t count = 0;
@@ -157,6 +156,9 @@ protected:
 
     int DoSync(TaskId taskId);
 
+    std::pair<int, bool> DoFirstDownload(TaskId taskId, const CloudTaskInfo &taskInfo, bool needUpload,
+        bool &isFirstDownload);
+
     int PrepareAndUpload(const CloudTaskInfo &taskInfo, size_t index);
 
     int DoSyncInner(const CloudTaskInfo &taskInfo);
@@ -170,7 +172,7 @@ protected:
 
     void UpdateProcessInfoWithoutUpload(CloudSyncer::TaskId taskId, const std::string &tableName, bool needNotify);
 
-    virtual int DoDownloadInNeed(const CloudTaskInfo &taskInfo, const bool needUpload, bool isFirstDownload);
+    virtual int DoDownloadInNeed(const CloudTaskInfo &taskInfo, bool needUpload, bool isFirstDownload);
 
     void SetNeedUpload(bool isNeedUpload);
 
@@ -215,7 +217,7 @@ protected:
     int PreHandleData(VBucket &datum, const std::vector<std::string> &pkColNames);
 
     int QueryCloudData(TaskId taskId, const std::string &tableName, std::string &cloudWaterMark,
-        DownloadData &downloadData);
+        DownloadData &downloadData, bool &needCheckWaterMark);
 
     size_t GetCurrentCommonTaskNum();
 
@@ -241,7 +243,9 @@ protected:
 
     void HeartBeatFailed(TaskId taskId, int errCode);
 
-    void SetTaskFailed(TaskId taskId, int errCode);
+    void SetTaskFailed(TaskId taskId, int errCode, const std::string &errorMessage = "");
+
+    void SetTaskErrorInfo(CloudTaskInfo &taskInfo, int errCode, const std::string &errorMessage) const;
 
     int SaveDatum(SyncParam &param, size_t idx, std::vector<std::pair<Key, size_t>> &deletedList,
         std::map<std::string, LogInfo> &localLogInfoCache, std::vector<VBucket> &localInfo);
@@ -273,6 +277,9 @@ protected:
     int TagDownloadAssets(const Key &hashKey, size_t idx, SyncParam &param, const DataInfo &dataInfo,
         VBucket &localAssetInfo);
 
+    int TagDownloadAssetsWithPolicy(const Key &hashKey, size_t idx, SyncParam &param, const DataInfo &dataInfo,
+        VBucket &localAssetInfo);
+
     int TagDownloadAssetsForAssetOnly(
         const Key &hashKey, size_t idx, SyncParam &param, const DataInfo &dataInfo, VBucket &localAssetInfo);
 
@@ -286,6 +293,8 @@ protected:
     int HandleDownloadResultForAsyncDownload(const DownloadItem &downloadItem, InnerProcessInfo &info,
     DownloadCommitList &commitList, uint32_t &successCount);
 
+    QueryMode GetQueryMode(TaskId taskId);
+
     int FillDownloadExtend(TaskId taskId, const std::string &tableName, const std::string &cloudWaterMark,
         VBucket &extend);
 
@@ -295,7 +304,7 @@ protected:
         TaskId taskId, const std::string &tableName, QuerySyncObject &obj, std::vector<std::string> &cloudGid);
 
     int DownloadAssets(InnerProcessInfo &info, const std::vector<std::string> &pKColNames,
-        const std::set<Key> &dupHashKeySet, ChangedData &changedAssets);
+        const std::set<Key> &dupHashKeySet, ChangedData &changedAssets, bool isNeedDownloadAssets);
 
     int CloudDbDownloadAssets(TaskId taskId, InnerProcessInfo &info, const DownloadList &downloadList,
         const std::set<Key> &dupHashKeySet, ChangedData &changedAssets);
@@ -312,8 +321,6 @@ protected:
 
     void UpdateCloudWaterMark(TaskId taskId, const SyncParam &param);
 
-    int TagStatusByStrategy(bool isExist, SyncParam &param, DataInfo &dataInfo, OpType &strategyOpResult);
-
     int CommitDownloadResult(const DownloadItem &downloadItem, InnerProcessInfo &info,
         DownloadCommitList &commitList, int errCode);
 
@@ -324,7 +331,7 @@ protected:
 
     void MarkCurrentTaskPausedIfNeed(const CloudTaskInfo &taskInfo);
 
-    void SetCurrentTaskFailedWithoutLock(int errCode);
+    void SetCurrentTaskFailedWithoutLock(int errCode, const std::string &errorMessage = "");
 
     int LockCloudIfNeed(TaskId taskId);
 
@@ -339,6 +346,8 @@ protected:
     int DownloadOneAssetRecord(const std::set<Key> &dupHashKeySet, const DownloadList &downloadList,
         DownloadItem &downloadItem, InnerProcessInfo &info, ChangedData &changedAssets);
 
+    bool IsForcePullAsset(const TaskId taskId, QuerySyncObject queryObject);
+
     int GetSyncParamForDownload(TaskId taskId, SyncParam &param);
 
     bool IsCurrentTaskResume(TaskId taskId);
@@ -346,6 +355,8 @@ protected:
     bool IsCurrentTableResume(TaskId taskId, bool upload);
 
     int DownloadDataFromCloud(TaskId taskId, SyncParam &param, bool isFirstDownload);
+
+    void HandleEmptyDownloadData(TaskId taskId, SyncParam &param, bool isFirstDownload, int ret);
 
     size_t GetDownloadAssetIndex(TaskId taskId);
 
@@ -452,13 +463,13 @@ protected:
 
     int UploadVersionRecordIfNeed(const UploadParam &uploadParam);
 
-    std::vector<CloudTaskInfo> CopyAndClearTaskInfos();
+    std::vector<CloudTaskInfo> CopyAndClearTaskInfos(const std::optional<TaskId> taskId = {});
 
-    void WaitCurTaskFinished();
+    void IfNeedWaitCurTaskFinished(bool needWaitFinish);
 
     bool IsLockInDownload();
 
-    CloudSyncEvent SetCurrentTaskFailedInMachine(int errCode);
+    CloudSyncEvent SetCurrentTaskFailedInMachine(int errCode, const std::string &errorMessage = "");
 
     CloudSyncEvent SyncMachineDoRepeatCheck();
 
@@ -509,13 +520,16 @@ protected:
 
     void CancelDownloadListener();
 
-    void DoBackgroundDownloadAssets();
+    int DoBackgroundDownloadAssets(bool isAsync);
+
+    int DoFullDownloadAssetsInSync();
 
     void CancelBackgroundDownloadAssetsTaskIfNeed();
 
     void CancelBackgroundDownloadAssetsTask(bool cancelDownload = true);
 
-    int BackgroundDownloadAssetsByTable(const std::string &table, std::map<std::string, int64_t> &downloadBeginTime);
+    int BackgroundDownloadAssetsByTable(bool ignoredToDownload, const std::string &table,
+        std::map<std::string, int64_t> &downloadBeginTime);
 
     int CheckCloudQueryAssetsOnlyIfNeed(TaskId taskId, SyncParam &param);
 
@@ -564,7 +578,11 @@ protected:
 
     void ExecuteHeartBeatTask(TaskId taskId);
 
-    void SetCurrentTmpError(int errCode);
+    int WaitAsyncGenLogTaskFinished(TaskId triggerTaskId);
+
+    void RetainCurrentTaskInfo(TaskId taskId);
+
+    void SetCurrentTmpError(int errCode, const std::string &errorMessage = "");
 
     int DoUpdateExpiredCursor(TaskId taskId, const std::string &table, std::string &newCursor);
 
@@ -584,6 +602,35 @@ protected:
 
     int DropTempTable(const std::string &tableName);
 
+    int GetTableNameAndCheck(const std::string &tableName, std::string &table);
+
+    bool IsCurrentSkipDownloadAssets();
+
+    std::vector<Field> GetCurrentAssetFields();
+
+    AssetConflictPolicy GetAssetConflictPolicy(bool isCheckTask = true);
+
+    int UpdateAssetStatus(const std::string &table, std::vector<VBucket> &assetInfo);
+
+    int IsNeedDownload(const std::string &tableName, const std::string &previousCloudWaterMark,
+        bool &isNeedDownload);
+
+    bool IsUploadOnlyTask(TaskId taskId);
+
+    bool IsCurrentPushOnlyTask();
+
+    bool IsCurrentMergeDataTask();
+
+    int ResetCloudWaterMarkIfNeed(bool isFirstDownload);
+
+    int ResetUploadStatusIfNeed();
+
+    bool IsCurrentNeedReset(bool isDownload);
+    bool IsCurrentDownloadResetFinish() const;
+    bool IsCurrentUploadResetFinish() const;
+    void MarkCurrentDownloadResetFinish();
+    void MarkCurrentUploadResetFinish();
+
     mutable std::mutex dataLock_;
     TaskId lastTaskId_;
     std::multimap<int, TaskId, std::greater<int>> taskQueue_;
@@ -595,6 +642,7 @@ protected:
     std::mutex syncMutex_;  // Clean Cloud Data and Sync are mutually exclusive
 
     CloudDBProxy cloudDB_;
+    StrategyProxy strategyProxy_;
 
     std::shared_ptr<StorageProxy> storageProxy_;
     std::atomic<int32_t> queuedManualSyncLimit_;

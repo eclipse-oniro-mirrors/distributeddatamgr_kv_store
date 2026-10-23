@@ -29,20 +29,24 @@ public:
     using TaskId = uint64_t;
     struct CloudTaskInfo {
         bool priorityTask = false;
-        int32_t priorityLevel = 0;
         bool compensatedTask = false;
         bool isAssetsOnly = false;
         bool pause = false;
         bool resume = false;
         bool merge = false;
         bool asyncDownloadAssets = false;
+        bool fullSync = false; // reset download and upload mark when sync
         int errCode = 0;
         int tempErrCode = 0;
+        int32_t priorityLevel = 0;
+        QueryMode queryMode = QueryMode::UPLOAD_AND_DOWNLOAD;
         SyncMode mode = SyncMode::SYNC_MODE_PUSH_ONLY;
+        SyncFlowType syncFlowType = SyncFlowType::NORMAL;
         ProcessStatus status = ProcessStatus::PREPARED;
         LockAction lockAction = LockAction::INSERT;
         TaskId taskId = 0u;
         int64_t timeout = 0;
+        uint32_t groupNum = 0;
         SyncProcessCallback callback;
         std::vector<std::string> table;
         std::vector<std::string> devices;
@@ -50,8 +54,8 @@ public:
         std::vector<std::string> users;
         std::string storeId;
         std::string prepareTraceId;
-        uint32_t groupNum = 0;
         AssetsGroupMap assetsGroupMap;
+        std::string errorMessage;
     };
 
     struct UploadRetryInfo {
@@ -66,6 +70,7 @@ public:
         Info upLoadInfo;
         UploadRetryInfo retryInfo;
         bool isAsyncDownload = false;
+        CloudErrorInfo innerCloudErrorInfo;
     };
 
     struct WithoutRowIdData {
@@ -81,6 +86,7 @@ public:
         DownloadList assetsDownloadList;
         std::string cloudWaterMark;
         std::vector<std::string> pkColNames;
+        std::vector<std::string> dupLocalPkNames;
         std::set<Key> deletePrimaryKeySet;
         std::set<Key> dupHashKeySet;
         std::string tableName;
@@ -95,6 +101,7 @@ public:
         std::string cloudWaterMarkForAssetsOnly;
         std::map<std::string, AssetsMap> gidAssetsMap; // only used for assets only.
         bool isForcePullAseets = false;
+        bool needCheckWaterMark = true;
     };
 
     struct DataInfo {

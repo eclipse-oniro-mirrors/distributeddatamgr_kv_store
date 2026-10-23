@@ -690,6 +690,7 @@ DistributedSchema SQLiteRelationalUtils::FilterRepeatDefine(const DistributedSch
 {
     DistributedSchema res;
     res.version = schema.version;
+    res.tableSyncPolicies = schema.tableSyncPolicies;
     std::set<std::string> tableName;
     std::list<DistributedTable> tableList;
     for (auto it = schema.tables.rbegin();it != schema.tables.rend(); it++) {
@@ -1027,6 +1028,186 @@ const std::string SQLiteRelationalUtils::GetTempUpdateLogCursorTriggerSql(const 
     return sql;
 }
 
+int SQLiteRelationalUtils::GetLocalDataByRowid(sqlite3 *db, const TableInfo &table, const TableSchema &tableSchema,
+    DataInfoWithLog &dataInfoWithLog)
+{
+    if (db == nullptr) {
+        LOGE("[RDBUtils] Get local data by rowid without db");
+        return -E_INVALID_ARGS;
+    }
+    if (!table.IsValid()) {
+        LOGE("[RDBUtils] Get local data by rowid without valid table");
+        return -E_INVALID_ARGS;
+    }
+    sqlite3_stmt *stmt = nullptr;
+    int errCode = SQLiteUtils::GetStatement(db, GetQueryLocalDataSQL(table, dataInfoWithLog.logInfo.dataKey), stmt);
+    if (errCode != E_OK) {
+        LOGE("[RDBUtils] Get statement failed %d when get local data", errCode);
+        return errCode;
+    }
+    ResFinalizer finalizer([stmt]() {
+        sqlite3_stmt *releaseStmt = stmt;
+        int errCode = E_OK;
+        SQLiteUtils::ResetStatement(releaseStmt, true, errCode);
+    });
+    errCode = SQLiteUtils::StepNext(stmt);
+    if (errCode != E_OK) {
+        LOGE("[RDBUtils] Step statement failed %d when get local data", errCode);
+        return errCode;
+    }
+    auto fieldInfos = MergeFieldFromSchema(tableSchema.fields, table.GetFieldInfos());
+    for (int i = 0; i < static_cast<int>(fieldInfos.size()); ++i) {
+        Type cloudValue;
+        errCode = GetCloudValueByType(stmt, fieldInfos[i].type, i, cloudValue);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        dataInfoWithLog.localData.insert({fieldInfos[i].colName, cloudValue});
+    }
+    dataInfoWithLog.localData.insert({CloudDbConstant::MODIFY_FIELD,
+        static_cast<int64_t>(dataInfoWithLog.logInfo.timestamp)});
+    dataInfoWithLog.localData.insert({CloudDbConstant::CREATE_FIELD,
+        static_cast<int64_t>(dataInfoWithLog.logInfo.wTimestamp)});
+    dataInfoWithLog.localData.insert({CloudDbConstant::VERSION_FIELD, dataInfoWithLog.logInfo.version});
+    return E_OK;
+}
+
+std::string SQLiteRelationalUtils::GetQueryLocalDataSQL(const TableInfo &table, int64_t dataKey)
+{
+    std::string sql = "SELECT ";
+    auto fieldInfos = table.GetFieldInfos();
+    for (size_t i = 0; i < fieldInfos.size(); ++i) {
+        if (i != 0) {
+            sql.append(",");
+        }
+        sql.append(fieldInfos[i].GetFieldName());
+    }
+    sql.append(" FROM ").append(table.GetTableName()).append(" WHERE _rowid_=")
+        .append(std::to_string(dataKey));
+    return sql;
+}
+
+int SQLiteRelationalUtils::PutVBucketByType(VBucket &vBucket, const Field &field, Type &cloudValue)
+{
+    if (field.type == TYPE_INDEX<Asset> && cloudValue.index() == TYPE_INDEX<Bytes>) {
+        Asset asset;
+        int errCode = RuntimeContext::GetInstance()->BlobToAsset(std::get<Bytes>(cloudValue), asset);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        if (!CloudStorageUtils::CheckAssetStatus({asset})) {
+            return -E_CLOUD_ERROR;
+        }
+        vBucket.insert_or_assign(field.colName, asset);
+    } else if (field.type == TYPE_INDEX<Assets> && cloudValue.index() == TYPE_INDEX<Bytes>) {
+        Assets assets;
+        int errCode = RuntimeContext::GetInstance()->BlobToAssets(std::get<Bytes>(cloudValue), assets);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        if (CloudStorageUtils::IsAssetsContainDuplicateAsset(assets) || !CloudStorageUtils::CheckAssetStatus(assets)) {
+            return -E_CLOUD_ERROR;
+        }
+        vBucket.insert_or_assign(field.colName, assets);
+    } else {
+        vBucket.insert_or_assign(field.colName, cloudValue);
+    }
+    return E_OK;
+}
+
+std::vector<Field> SQLiteRelationalUtils::MergeFieldFromSchema(const std::vector<Field> &originFields,
+    const std::vector<FieldInfo> &targetFields)
+{
+    std::vector<Field> res;
+    std::map<std::string, Field, CaseInsensitiveComparator> fields;
+    for (const auto &item : originFields) {
+        fields[item.colName] = item;
+    }
+    for (const auto &item : targetFields) {
+        auto iter = fields.find(item.GetFieldName());
+        if (iter != fields.end()) {
+            res.push_back(iter->second);
+            continue;
+        }
+        res.push_back(ConvertToField(item));
+    }
+    return res;
+}
+
+Field SQLiteRelationalUtils::ConvertToField(const FieldInfo &fieldInfo)
+{
+    Field field;
+    field.colName = fieldInfo.GetFieldName();
+    field.nullable = !fieldInfo.IsNotNull();
+    field.type = ConvertToType(fieldInfo.GetStorageType());
+    return field;
+}
+
+int32_t SQLiteRelationalUtils::ConvertToType(StorageType storageType)
+{
+    switch (storageType) {
+        case StorageType::STORAGE_TYPE_TEXT:
+            return TYPE_INDEX<std::string>;
+        case StorageType::STORAGE_TYPE_INTEGER:
+            return TYPE_INDEX<int64_t>;
+        case StorageType::STORAGE_TYPE_REAL:
+            return TYPE_INDEX<double>;
+        case StorageType::STORAGE_TYPE_BLOB:
+            return TYPE_INDEX<Bytes>;
+        case StorageType::STORAGE_TYPE_NULL:
+        case StorageType::STORAGE_TYPE_NONE:
+        default:
+            return TYPE_INDEX<Nil>;
+    }
+}
+
+std::vector<Field> SQLiteRelationalUtils::GetUserUpdateField(const VBucket &vBucket, const TableSchema &tableSchema)
+{
+    std::vector<Field> fields;
+    std::set<std::string> useFields;
+    for (const auto &field : vBucket) {
+        if (field.first.empty() || field.first[0] == '#') {
+            continue;
+        }
+        useFields.insert(field.first);
+    }
+    for (const auto &field : tableSchema.fields) {
+        if (useFields.find(field.colName) == useFields.end()) {
+            continue;
+        }
+        fields.push_back(field);
+    }
+    return fields;
+}
+
+std::vector<Field> SQLiteRelationalUtils::GetSaveSyncField(const VBucket &vBucket, const TableSchema &tableSchema,
+    bool isContainDupCheck)
+{
+    std::vector<Field> fields;
+    std::map<std::string, Field, CaseInsensitiveComparator> colFields;
+    std::for_each(tableSchema.fields.begin(), tableSchema.fields.end(), [isContainDupCheck, &colFields, &fields]
+        (const Field &field) {
+        colFields.insert({field.colName, field});
+        if (isContainDupCheck || !field.dupCheckCol) {
+            fields.push_back(field);
+        }
+    });
+    for (const auto &[colName, val] : vBucket) {
+        if (colName.empty() || colName[0] == '#') {
+            continue;
+        }
+        auto iter = colFields.find(colName);
+        if (iter != colFields.end()) {
+            continue;
+        }
+        Field field;
+        field.colName = colName;
+        field.type = static_cast<int32_t>(val.index());
+        fields.push_back(field);
+    }
+    return fields;
+}
+
 std::pair<int, TableInfo> SQLiteRelationalUtils::AnalyzeTable(sqlite3 *db, const std::string &tableName)
 {
     std::pair<int, TableInfo> res;
@@ -1035,7 +1216,80 @@ std::pair<int, TableInfo> SQLiteRelationalUtils::AnalyzeTable(sqlite3 *db, const
     return res;
 }
 
+void SQLiteRelationalUtils::FilterTableSchema(const TableInfo &tableInfo, TableSchema &table)
+{
+    FieldInfoMap localFields = tableInfo.GetFields();
+    // remove the fields that are not found in local schema from cloud schema
+    for (auto it = table.fields.begin(); it != table.fields.end();) {
+        if (localFields.find((*it).colName) == localFields.end()) {
+            LOGW("Column mismatch, colName: %s, length: %zu", DBCommon::StringMiddleMasking((*it).colName).c_str(),
+                (*it).colName.length());
+            it = table.fields.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void SQLiteRelationalUtils::InitDataBaseOption(const RelationalDBProperties &properties, OpenDbProperties &option)
+{
+    option.uri = properties.GetStringProp(DBProperties::DATA_DIR, "");
+    option.createIfNecessary = properties.GetBoolProp(DBProperties::CREATE_IF_NECESSARY, false);
+    if (properties.IsEncrypted()) {
+        option.cipherType = properties.GetCipherType();
+        option.passwd = properties.GetPasswd();
+        option.iterTimes = properties.GetIterTimes();
+    }
+}
+
+int SQLiteRelationalUtils::ChkTable(const TableInfo &table)
+{
+    if (table.IsNoPkTable() || table.GetSharedTableMark()) {
+        LOGE("[RelationalStore][ChkTable] not support table without pk or with tablemark");
+        return -E_NOT_SUPPORT;
+    }
+    if (table.GetTableName().empty() || (table.GetTableSyncType() != TableSyncType::CLOUD_COOPERATION)) {
+        return -E_NOT_FOUND;
+    }
+    return E_OK;
+}
+
 #ifdef USE_DISTRIBUTEDDB_CLOUD
+void SQLiteRelationalUtils::FillSyncInfo(const CloudSyncOption &option, const SyncProcessCallback &onProcess,
+    ICloudSyncer::CloudTaskInfo &info)
+{
+    auto syncObject = QuerySyncObject::GetQuerySyncObject(option.query);
+    if (syncObject.empty()) {
+        QuerySyncObject querySyncObject(option.query);
+        info.table = querySyncObject.GetRelationTableNames();
+        for (const auto &item : info.table) {
+            QuerySyncObject object(Query::Select());
+            object.SetTableName(item);
+            info.queryList.push_back(object);
+        }
+    } else {
+        for (auto &item : syncObject) {
+            info.table.push_back(item.GetRelationTableName());
+            info.queryList.push_back(std::move(item));
+        }
+    }
+    info.devices = option.devices;
+    info.mode = option.mode;
+    info.syncFlowType = option.syncFlowType;
+    info.callback = onProcess;
+    info.timeout = option.waitTime;
+    info.priorityTask = option.priorityTask;
+    info.compensatedTask = option.compensatedSyncOnly;
+    info.priorityLevel = option.priorityLevel;
+    info.users.emplace_back("");
+    info.lockAction = option.lockAction;
+    info.merge = option.merge;
+    info.prepareTraceId = option.prepareTraceId;
+    info.asyncDownloadAssets = option.asyncDownloadAssets;
+    info.queryMode = option.queryMode;
+    info.fullSync = option.isFullSync;
+}
+
 int SQLiteRelationalUtils::PutCloudGid(sqlite3 *db, const std::string &tableName, std::vector<VBucket> &data)
 {
     // create tmp table if table not exists
@@ -1307,10 +1561,23 @@ int SQLiteRelationalUtils::GetGidRecordCount(sqlite3 *db, const std::string &tab
     }
     return errCode;
 }
+
+int SQLiteRelationalUtils::ResetUploadStatus(sqlite3 *db, const std::string &tableName)
+{
+    std::string sql = "UPDATE " + DBCommon::GetLogTableName(tableName) + " SET flag=flag&~" +
+        DBCommon::FlagToStr(LogInfoFlag::FLAG_UPLOAD_FINISHED) + " WHERE flag&" +
+        DBCommon::FlagToStr(LogInfoFlag::FLAG_LOCAL) + "!=0";
+    int errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
+    if (errCode == E_OK) {
+        LOGI("[SQLiteRDBUtils] Reset table[%s] upload status[%d]",
+            DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), sqlite3_changes(db));
+    }
+    return errCode;
+}
 #endif
 
 int SQLiteRelationalUtils::BindAndStepDevicesToStatement(sqlite3_stmt *stmt,
-    const std::vector<std::string> &keepDevices)
+    const std::vector<std::string> &keepDevices, int64_t &changedRows)
 {
     if (stmt == nullptr) {
         return -E_INVALID_ARGS;
@@ -1332,13 +1599,13 @@ int SQLiteRelationalUtils::BindAndStepDevicesToStatement(sqlite3_stmt *stmt,
     errCode = SQLiteUtils::StepWithRetry(stmt);
     if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
         errCode = E_OK;
-        (void) SQLiteUtils::PrintChangeRows(stmt);
+        (void) SQLiteUtils::PrintChangeRows(stmt, changedRows);
     }
     return errCode;
 }
 
 int SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(sqlite3 *db, const std::string &removedTable,
-    const std::vector<std::string> &keepDevices)
+    const std::vector<std::string> &keepDevices, int64_t &changedRows)
 {
     if (keepDevices.empty()) {
         return -E_INVALID_ARGS;
@@ -1367,7 +1634,7 @@ int SQLiteRelationalUtils::DeleteDistributedExceptDeviceTable(sqlite3 *db, const
             LOGW("[SqliteCloudKvExecutorUtils] Reset stmt failed %d when delete data", ret);
         }
     });
-    errCode = BindAndStepDevicesToStatement(stmt, keepDevices);
+    errCode = BindAndStepDevicesToStatement(stmt, keepDevices, changedRows);
     if (errCode != E_OK) {
         LOGE("[DeleteDistributedExceptDeviceTable] delete table failed, %s, %d",
             DBCommon::StringMiddleMaskingWithLen(removedTable).c_str(), errCode);
@@ -1404,7 +1671,8 @@ int SQLiteRelationalUtils::DeleteDistributedExceptDeviceTableLog(sqlite3 *db, co
             LOGW("[SqliteCloudKvExecutorUtils] Reset stmt failed %d when delete log data", ret);
         }
     });
-    errCode = BindAndStepDevicesToStatement(stmt, keepDevices);
+    int64_t changeRows;
+    errCode = BindAndStepDevicesToStatement(stmt, keepDevices, changeRows);
     if (errCode != E_OK) {
         LOGE("[DeleteDistributedExceptDeviceTableLog] delete log table failed, %s, %d",
             DBCommon::StringMiddleMaskingWithLen(DBCommon::GetLogTableName(removedTable)).c_str(), errCode);
@@ -1419,7 +1687,7 @@ int SQLiteRelationalUtils::UpdateTrackerTableSyncDelete(sqlite3 *db, const std::
         return -E_INVALID_ARGS;
     }
     std::string deleteSql = "UPDATE " + DBCommon::GetLogTableName(removedTable) +
-        " SET flag = 0x01 WHERE ori_device NOT IN (";
+        " SET data_key=-1, flag = 0x01, timestamp=0 WHERE ori_device NOT IN (";
     for (size_t i = 0; i < keepDevices.size(); i++) {
         deleteSql += "?";
         if (i + 1 < keepDevices.size()) {
@@ -1441,7 +1709,8 @@ int SQLiteRelationalUtils::UpdateTrackerTableSyncDelete(sqlite3 *db, const std::
             LOGW("[SqliteCloudKvExecutorUtils] Reset stmt failed %d when update tracker data", ret);
         }
     });
-    errCode = BindAndStepDevicesToStatement(stmt, keepDevices);
+    int64_t changeRows;
+    errCode = BindAndStepDevicesToStatement(stmt, keepDevices, changeRows);
     if (errCode != E_OK) {
         LOGE("[UpdateTrackerTableSyncDelete] delete log table failed, %s, %d",
             DBCommon::StringMiddleMaskingWithLen(DBCommon::GetLogTableName(removedTable)).c_str(), errCode);
@@ -1509,6 +1778,45 @@ int SQLiteRelationalUtils::UpdateHashKey(sqlite3 *db, const std::string &tableNa
             LOGW("[SQLiteRDBUtils] update hashKey with new primary key");
         }
     }
+    return errCode;
+}
+
+std::vector<std::string> SQLiteRelationalUtils::GetLocalPkNames(const TableInfo &tableInfo)
+{
+    std::vector<std::string> localPkNames;
+    std::map<int, FieldName> primaryKey = tableInfo.GetPrimaryKey();
+    if (tableInfo.IsNoPkTable()) {
+        localPkNames.push_back(DBConstant::ROWID);
+    } else if (tableInfo.IsMultiPkTable()) {
+        localPkNames.push_back(DBConstant::ROWID);
+        std::transform(primaryKey.begin(), primaryKey.end(), std::back_inserter(localPkNames),
+            [](const auto &pk) { return pk.second; });
+    } else if (!primaryKey.empty()) {
+        localPkNames.push_back(primaryKey.at(0));
+    }
+    return localPkNames;
+}
+
+int SQLiteRelationalUtils::SqliteStepReturningValues(const std::vector<std::string> &localPkNames,
+    sqlite3_stmt *&stmt, VBucket &vBucket)
+{
+    int errCode = SQLiteUtils::StepWithRetry(stmt, false);
+    while (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_ROW)) {
+        if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
+            break;
+        }
+        int index = 0;
+        for (const auto &pkName : localPkNames) {
+            Type pkVal;
+            int ret = SQLiteRelationalUtils::GetTypeValByStatement(stmt, index++, pkVal);
+            if (ret != E_OK) {
+                LOGE("GetTypeValByStatement failed, %d", ret);
+                return ret;
+            }
+            vBucket.insert({pkName, pkVal});
+        }
+        errCode = SQLiteUtils::StepWithRetry(stmt, false);
+    };
     return errCode;
 }
 } // namespace DistributedDB

@@ -164,7 +164,7 @@ public:
 
     int SetCloudDbSchema(const DataBaseSchema &schema) override;
 
-    int GetCloudDbSchema(std::shared_ptr<DataBaseSchema> &cloudSchema) override;
+    std::shared_ptr<DataBaseSchema> GetCloudDbSchema() override;
 
     int GetCloudTableSchema(const TableName &tableName, TableSchema &tableSchema) override;
 
@@ -210,6 +210,8 @@ public:
     std::map<std::string, std::string> GetSharedTableOriginNames();
 
     void SetLogicDelete(bool logicDelete);
+    
+    void SetDeviceSyncLogicDelete(bool logicDelete);
 
     std::pair<int, uint32_t> GetAssetsByGidOrHashKey(const TableSchema &tableSchema, const std::string &gid,
         const Bytes &hashKey, VBucket &assets) override;
@@ -251,6 +253,8 @@ public:
 
     bool IsCurrentLogicDelete() const override;
 
+    bool IsCurrentDeviceSyncLogicDelete() const override;
+
     int GetLocalDataCount(const std::string &tableName, int &dataCount, int &logicDeleteDataCount) override;
 
     std::pair<int, std::vector<std::string>> GetDownloadAssetTable() override;
@@ -278,12 +282,24 @@ public:
 
     int ConvertLogToLocal(const std::string &tableName, const std::vector<std::string> &gids) override;
 
+    int WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables) override;
+
+    int ResetGenLogTaskStatus();
+
     int PutCloudGid(const std::string &tableName, std::vector<VBucket> &data) override;
+
+    bool IsSkipDownloadAssets() const override;
+
+    std::vector<std::string> GetLocalPkNames(const std::string &tableName) override;
+
+    AssetConflictPolicy GetAssetConflictPolicy() const override;
 
 #ifdef USE_DISTRIBUTEDDB_CLOUD
     int DropTempTable(const std::string &tableName) override;
 
     int DeleteCloudNoneExistRecord(const std::string &tableName, std::pair<bool, bool> isNeedDeleted) override;
+
+    int ResetUploadStatus(const std::string &table) override;
 #endif
 protected:
     int FillReferenceData(CloudSyncData &syncData);
@@ -308,6 +324,7 @@ protected:
 
     bool IsSetDistributedSchema(const std::string &tableName, RelationalSchemaObject &schemaObj);
 
+    int GetCloudTableWithoutShared(std::vector<TableSchema> &tables);
 private:
     SQLiteSingleVerRelationalStorageExecutor *GetHandle(bool isWrite, int &errCode,
         OperatePerm perm = OperatePerm::NORMAL_PERM) const;
@@ -340,8 +357,6 @@ private:
 
     int UpsertDataInTransaction(SQLiteSingleVerRelationalStorageExecutor *handle, const std::string &tableName,
         const std::vector<VBucket> &records);
-
-    int GetCloudTableWithoutShared(std::vector<TableSchema> &tables);
 
     int GetCompensatedSyncQueryInner(SQLiteSingleVerRelationalStorageExecutor *handle,
         const std::vector<TableSchema> &tables, std::vector<QuerySyncObject> &syncQuery, bool isQueryDownloadRecords);
@@ -410,6 +425,7 @@ private:
     std::shared_ptr<SyncAbleEngine> syncAbleEngine_ = nullptr;
 
     std::atomic<bool> logicDelete_ = false;
+    std::atomic<bool> deviceSyncLogicDelete_ = false;
 
     std::function<void (void)> syncFinishFunc_;
     std::function<void (void)> uploadStartFunc_;

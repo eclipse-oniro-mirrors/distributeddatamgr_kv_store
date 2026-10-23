@@ -16,7 +16,6 @@
 #include "single_store_impl.h"
 
 #include <cerrno>
-#include "accesstoken_kit.h"
 #include "acl.h"
 #include "auto_sync_timer.h"
 #include "backup_manager.h"
@@ -25,6 +24,7 @@
 #include "ipc_skeleton.h"
 #include "kvdb_service_client.h"
 #include "log_print.h"
+#include "security_manager.h"
 #include "store_result_set.h"
 #include "store_util.h"
 #include "task_executor.h"
@@ -33,7 +33,6 @@
 namespace OHOS::DistributedKv {
 using namespace OHOS::DistributedDataDfx;
 using namespace std::chrono;
-using namespace Security::AccessToken;
 using namespace DATABASE_UTILS;
 SingleStoreImpl::SingleStoreImpl(
     std::shared_ptr<DBStore> dbStore, const AppId &appId, const Options &options, const Convertor &cvt)
@@ -58,14 +57,7 @@ SingleStoreImpl::SingleStoreImpl(
     autoBackup_ = options.backup;
     isSchemaStore_ = !options.schema.empty();
     isCustomDir_ = options.isCustomDir;
-    uint32_t tokenId = IPCSkeleton::GetSelfTokenID();
-    if (AccessTokenKit::GetTokenTypeFlag(tokenId) == TOKEN_HAP) {
-        isApplication_ = true;
-        apiVersion_ = options.apiVersion;
-    }
-    if (!isApplication_) {
-        isCheckIntegrity_ = true;
-    }
+    isApplication_ = options.isApplication;
     if (syncable_ || autoBackup_) {
         SetAcl(storeId_, path);
         if (autoBackup_) {
@@ -398,23 +390,6 @@ void SingleStoreImpl::GetEntries(const Key &prefix, const std::string &networkId
     std::vector<Entry> entries;
     auto status = GetEntries(prefix, entries);
     onResult(status, std::move(entries));
-}
-
-bool SingleStoreImpl::IsRemoteChanged(const std::string &deviceId)
-{
-    auto clientUuid = DevManager::GetInstance().ToUUID(deviceId);
-    if (clientUuid.empty()) {
-        return true;
-    }
-    auto service = KVDBServiceClient::GetInstance();
-    if (service == nullptr) {
-        return true;
-    }
-    auto serviceAgent = service->GetServiceAgent({ appId_ });
-    if (serviceAgent == nullptr) {
-        return true;
-    }
-    return serviceAgent->IsChanged(clientUuid, static_cast<DataType>(dataType_));
 }
 
 Status SingleStoreImpl::GetEntries(const Key &prefix, std::vector<Entry> &entries) const
@@ -796,7 +771,7 @@ Status SingleStoreImpl::Backup(const std::string &file, const std::string &baseD
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
     BackupInfo info = { .name = file, .baseDir = baseDir, .storeId = storeId_,
-        .isCheckIntegrity = isCheckIntegrity_  };
+        .isCheckIntegrity = isApplication_  };
     auto status = BackupManager::GetInstance().Backup(info, dbStore_);
     if (status != SUCCESS) {
         ZLOGE("status:0x%{public}x storeId:%{public}s backup:%{public}s ", status,
@@ -813,7 +788,7 @@ Status SingleStoreImpl::Restore(const std::string &file, const std::string &base
         service->Close({ appId_ }, { storeId_ }, subUser_);
     }
     BackupInfo info = { .name = file, .baseDir = baseDir, .appId = appId_, .storeId = storeId_,
-        .encrypt = encrypt_, .isCheckIntegrity = isCheckIntegrity_, .subUser = subUser_, .isCustomDir = isCustomDir_ };
+        .encrypt = encrypt_, .isCheckIntegrity = isApplication_, .subUser = subUser_, .isCustomDir = isCustomDir_ };
     auto status = BackupManager::GetInstance().Restore(info, dbStore_);
     if (status != SUCCESS) {
         ZLOGE("status:0x%{public}x storeId:%{public}s backup:%{public}s ", status,
@@ -842,6 +817,63 @@ Status SingleStoreImpl::DeleteBackup(const std::vector<std::string> &files, cons
         ZLOGE("status:0x%{public}x storeId:%{public}s", status, StoreUtil::Anonymous(storeId_).c_str());
     }
     return status;
+}
+
+Status SingleStoreImpl::Rekey()
+{
+    DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
+    if (dbStore_ == nullptr) {
+        ZLOGE("db:%{public}s already closed!", StoreUtil::Anonymous(storeId_).c_str());
+        return ALREADY_CLOSED;
+    }
+
+    if (!encrypt_) {
+        ZLOGE("store is not encrypted, db:%{public}s", StoreUtil::Anonymous(storeId_).c_str());
+        return CRYPT_ERROR;
+    }
+
+    std::string rekeyPath = path_ + "/rekey";
+    std::string rekeyName = rekeyPath + "/key/" + storeId_ + ".new.key_v1";
+    if (!StoreUtil::InitPath(rekeyPath)) {
+        ZLOGE("Init keyPath:%{public}s failed", StoreUtil::Anonymous(rekeyPath).c_str());
+        return CRYPT_ERROR;
+    }
+
+    auto newDbPassword = SecurityManager::GetInstance().GetDBPassword(storeId_ + ".new", rekeyPath, true);
+    if (!newDbPassword.IsValid()) {
+        ZLOGE("Failed to generate new key.");
+        newDbPassword.Clear();
+        StoreUtil::Remove(rekeyName);
+        return CRYPT_ERROR;
+    }
+
+    auto dbStatus = dbStore_->Rekey(newDbPassword.password);
+    auto status = StoreUtil::ConvertStatus(dbStatus);
+    if (status != SUCCESS) {
+        ZLOGE("Failed to rekey the database, status:0x%{public}x", status);
+        StoreUtil::Remove(rekeyName);
+        newDbPassword.Clear();
+        return status;
+    }
+
+    if (!SecurityManager::GetInstance().SaveDBPassword(storeId_, path_, newDbPassword.password)) {
+        ZLOGE("Save new password failed");
+        auto oldPassword = SecurityManager::GetInstance().GetDBPassword(storeId_, path_, false);
+        if (oldPassword.IsValid()) {
+            dbStore_->Rekey(oldPassword.password);
+        }
+        StoreUtil::Remove(rekeyName);
+        oldPassword.Clear();
+        newDbPassword.Clear();
+        return CRYPT_ERROR;
+    }
+
+    newDbPassword.Clear();
+    StoreUtil::Remove(rekeyName);
+
+    ZLOGI("Rekey completed successfully for store:%{public}s", StoreUtil::Anonymous(storeId_).c_str());
+    return SUCCESS;
 }
 
 std::shared_ptr<ObserverBridge> SingleStoreImpl::PutIn(uint32_t &realType, std::shared_ptr<Observer> observer)
@@ -970,10 +1002,6 @@ Status SingleStoreImpl::DoSync(SyncInfo &syncInfo, std::shared_ptr<SyncCallback>
         return DoClientSync(syncInfo, observer);
     }
 
-    if (isCustomDir_) {
-        ZLOGE("sync is not supported in custom dir mode.");
-        return NOT_SUPPORT;
-    }
     auto service = KVDBServiceClient::GetInstance();
     if (service == nullptr) {
         return SERVER_UNAVAILABLE;
@@ -1040,8 +1068,8 @@ void SingleStoreImpl::DoAutoSync()
 
 void SingleStoreImpl::OnRemoteDied()
 {
-    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
-    if (taskId_ > 0) {
+    uint64_t expect = 0;
+    if (!taskId_.compare_exchange_strong(expect, UINT64_MAX)) {
         return;
     }
     observers_.ForEach([](const auto &, std::pair<uint32_t, std::shared_ptr<ObserverBridge>> &pair) {
@@ -1062,7 +1090,6 @@ void SingleStoreImpl::OnRemoteDied()
 
 void SingleStoreImpl::Register()
 {
-    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
     Status status = SUCCESS;
     observers_.ForEach([&status](const auto &, std::pair<uint32_t, std::shared_ptr<ObserverBridge>> &pair) {
         if ((pair.first & SUBSCRIBE_TYPE_REMOTE) == SUBSCRIBE_TYPE_REMOTE ||

@@ -44,6 +44,14 @@ public:
     virtual DBStatus UnLock() = 0;
     virtual DBStatus HeartBeat() = 0;
     virtual DBStatus Close() = 0;
+    virtual DBStatus StopCloudSync()
+    {
+        return NOT_SUPPORT;
+    }
+    virtual bool HasCloudUpdate(const std::string &tableName, const std::string &localWaterMark)
+    {
+        return true;
+    }
     virtual void SetPrepareTraceId(const std::string &traceId)
     {
         this->prepareTraceId = traceId;

@@ -12,6 +12,7 @@
 # limitations under the License.
 import("//build/ohos.gni")
 import("distributeddb.gni")
+import("//foundation/distributeddatamgr/kv_store/kv_store_deps.gni")
 
 config("distrdb_config") {
   visibility = [ ":*" ]
@@ -114,25 +115,46 @@ ohos_shared_library("distributeddb") {
 
   cflags_cc = [
     "-fvisibility=hidden",
+    "-fvisibility-inlines-hidden",
+    "-fdata-sections",
+    "-ffunction-sections",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
     "-Os",
     "-D_FORTIFY_SOURCE=2",
     "-flto",
+    "-Werror=vla",
   ]
+  include_dirs = []
+  if (is_linux) {
+    cflags_cc += [ "-includefdsan_mock.h" ]
+    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan" ]
+    sources += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan/fdsan_mock.cpp" ]
+  }
+  ldflags = [ "-Wl,--gc-sections" ]
   deps = [ "gaussdb_rd:gaussdb_rd" ]
+  deps += deps_hilog
+  deps += deps_hisysevent
+  deps += deps_hitrace_meter
 
   external_deps = [
     "c_utils:utils",
-    "hilog:libhilog",
-    "hisysevent:libhisysevent",
-    "hitrace:hitrace_meter",
+    "bounds_checking_function:libsec_shared",
     "jsoncpp:jsoncpp",
     "zlib:shared_libz",
-  ]
-
-  public_external_deps = [
     "openssl:libcrypto_shared",
     "sqlite:sqlite",
   ]
+  if (is_ohos && is_standard_system && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.resourceschedule_qos_manager)) {
+    external_deps += [ "qos_manager:pi_mutex" ]
+  } else {
+    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
+  }
+  external_deps += external_deps_hilog
+  external_deps += external_deps_hisysevent
+  external_deps += external_deps_hitrace_meter
 
   subsystem_name = "distributeddatamgr"
   innerapi_tags = [ "platformsdk_indirect" ]
@@ -177,14 +199,18 @@ ohos_shared_library("customtokenizer") {
     "-fvisibility=hidden",
     "-Os",
     "-D_FORTIFY_SOURCE=2",
+    "-Werror=vla",
   ]
+
+  deps = []
+  deps += deps_hilog
 
   external_deps = [
     "c_utils:utils",
-    "hilog:libhilog",
+    "bounds_checking_function:libsec_shared",
+    "sqlite:sqlite",
   ]
-
-  public_external_deps = [ "sqlite:sqlite" ]
+  external_deps += external_deps_hilog
 
   subsystem_name = "distributeddatamgr"
   innerapi_tags = [ "platformsdk_indirect" ]
@@ -238,13 +264,12 @@ config("distributeddb_client_config") {
     "USE_DFX_ABILITY",
     "SQLITE_ENABLE_DROPTABLE_CALLBACK",
     "OPENSSL_SUPPRESS_DEPRECATED",
+    "RDB_CLIENT",
   ]
   if (is_debug) {
     defines += [ "TRACE_SQLITE_EXECUTE" ]
   }
-  if (is_ohos) {
-    defines += [ "RDB_CLIENT" ]
-  }
+  defines += [ "RDB_CLIENT" ]
   if (kv_store_cloud) {
     defines += [ "USE_DISTRIBUTEDDB_CLOUD" ]
   }
@@ -270,22 +295,43 @@ ohos_shared_library("distributeddb_client") {
 
   cflags_cc = [
     "-fvisibility=hidden",
+    "-fvisibility-inlines-hidden",
+    "-fdata-sections",
+    "-ffunction-sections",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
     "-Os",
     "-D_FORTIFY_SOURCE=2",
     "-flto",
+    "-Werror=vla",
   ]
+  include_dirs = []
+  if (is_linux) {
+    cflags_cc += [ "-includefdsan_mock.h" ]
+    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan" ]
+    sources += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan/fdsan_mock.cpp" ]
+  }
+  ldflags = [ "-Wl,--gc-sections,--exclude-libs,ALL" ]
+
+  deps = []
+  deps += deps_hilog
 
   external_deps = [
     "cJSON:cjson",
     "c_utils:utils",
-    "hilog:libhilog",
+    "bounds_checking_function:libsec_shared",
     "jsoncpp:jsoncpp",
-  ]
-
-  public_external_deps = [
     "openssl:libcrypto_shared",
     "sqlite:sqlite",
   ]
+  if (is_ohos && is_standard_system && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.resourceschedule_qos_manager)) {
+    external_deps += [ "qos_manager:pi_mutex" ]
+  } else {
+    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
+  }
+  external_deps += external_deps_hilog
 
   subsystem_name = "distributeddatamgr"
   innerapi_tags = [ "platformsdk_indirect" ]

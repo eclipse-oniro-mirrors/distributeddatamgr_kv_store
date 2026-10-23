@@ -51,7 +51,6 @@ GenericSyncer::GenericSyncer()
       queuedManualSyncLimit_(DBConstant::QUEUED_SYNC_LIMIT_DEFAULT),
       manualSyncEnable_(true),
       closing_(false),
-      engineFinalize_(false),
       timeChangeListenerFinalize_(true),
       timeChangedListener_(nullptr)
 {
@@ -64,9 +63,10 @@ GenericSyncer::~GenericSyncer()
         syncEngine_->OnKill([this]() { this->syncEngine_->Close(); });
         RefObject::KillAndDecObjRef(syncEngine_);
         // waiting all thread exist
-        std::unique_lock<std::mutex> cvLock(engineMutex_);
-        bool engineFinalize = engineFinalizeCv_.wait_for(cvLock, std::chrono::milliseconds(DBConstant::MIN_TIMEOUT),
-            [this]() { return engineFinalize_; });
+        auto &state = engineFinalizeState_;
+        std::unique_lock<std::mutex> cvLock(state->mtx);
+        bool engineFinalize = state->cv.wait_for(cvLock, std::chrono::milliseconds(DBConstant::MIN_TIMEOUT),
+            [&state]() { return state->finalized; });
         if (!engineFinalize) {
             LOGW("syncer finalize before engine finalize!");
         }
@@ -191,7 +191,10 @@ int GenericSyncer::Sync(const SyncParam &param, uint64_t connectionId)
         LOGE("[Syncer] PrepareSync failed when sync called, err %d", errCode);
         return errCode;
     }
-    PerformanceAnalysis::GetInstance()->StepTimeRecordEnd(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+    PerformanceAnalysis *performance = PerformanceAnalysis::GetInstance();
+    if (performance != nullptr) {
+        performance->StepTimeRecordEnd(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+    }
     return E_OK;
 }
 
@@ -244,7 +247,10 @@ int GenericSyncer::PrepareSync(const SyncParam &param, uint32_t syncId, uint64_t
     ISyncEngine *engine = nullptr;
     {
         std::lock_guard<std::mutex> autoLock(syncerLock_);
-        PerformanceAnalysis::GetInstance()->StepTimeRecordStart(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+        PerformanceAnalysis *performance = PerformanceAnalysis::GetInstance();
+        if (performance != nullptr) {
+            performance->StepTimeRecordStart(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+        }
         InitSyncOperation(operation, param);
         LOGI("[Syncer] GenerateSyncId %" PRIu32 ", mode = %d, wait = %d, label = %.3s, devices = %s, comm retry = %d",
             syncId, param.mode, param.wait, label_.c_str(), GetSyncDevicesStr(param.devices).c_str(), param.isRetry);
@@ -253,7 +259,10 @@ int GenericSyncer::PrepareSync(const SyncParam &param, uint32_t syncId, uint64_t
     }
     AddSyncOperation(engine, operation);
     RefObject::DecObjRef(engine);
-    PerformanceAnalysis::GetInstance()->StepTimeRecordEnd(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+    PerformanceAnalysis *performance = PerformanceAnalysis::GetInstance();
+    if (performance != nullptr) {
+        performance->StepTimeRecordEnd(PT_TEST_RECORDS::RECORD_SYNC_TOTAL);
+    }
     if (connectionId != DBConstant::IGNORE_CONNECTION_ID) {
         std::lock_guard<std::mutex> lockGuard(syncIdLock_);
         connectionIdMap_[connectionId].push_back(static_cast<int>(syncId));
@@ -930,13 +939,14 @@ int GenericSyncer::BuildSyncEngine()
     if (syncEngine_ == nullptr) {
         return -E_OUT_OF_MEMORY;
     }
-    syncEngine_->OnLastRef([this]() {
+    auto state = engineFinalizeState_; // keep state alive after syncer destructed
+    syncEngine_->OnLastRef([state]() {
         LOGD("[Syncer] SyncEngine finalized");
         {
-            std::lock_guard<std::mutex> cvLock(engineMutex_);
-            engineFinalize_ = true;
+            std::lock_guard<std::mutex> cvLock(state->mtx);
+            state->finalized = true;
         }
-        engineFinalizeCv_.notify_all();
+        state->cv.notify_all();
     });
     return E_OK;
 }
@@ -1073,7 +1083,6 @@ int GenericSyncer::CloseInner(bool isClosedOperation)
     {
         std::lock_guard<std::mutex> lock(syncerLock_);
         if (!initialized_) {
-            LOGW("[Syncer] CloseInner[%.3s] don't close", label_.c_str());
             return -E_NOT_INIT;
         }
         initialized_ = false;

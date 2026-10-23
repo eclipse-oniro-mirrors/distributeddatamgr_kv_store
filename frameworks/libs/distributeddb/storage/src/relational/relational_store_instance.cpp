@@ -53,10 +53,10 @@ int RelationalStoreInstance::ReleaseDataBaseConnection(RelationalStoreConnection
     if (manager == nullptr) {
         return -E_OUT_OF_MEMORY;
     }
-    std::string identifier = connection->GetIdentifier();
-    manager->EnterDBOpenCloseProcess(identifier);
+    std::string dir = connection->GetDataDir();
+    manager->EnterDBOpenCloseProcess(dir);
     int errCode = connection->Close();
-    manager->ExitDBOpenCloseProcess(identifier);
+    manager->ExitDBOpenCloseProcess(dir);
 
     if (errCode != E_OK) {
         LOGE("Release db connection failed. %d", errCode);
@@ -112,7 +112,7 @@ IRelationalStore *RelationalStoreInstance::OpenDatabase(const RelationalDBProper
     }
 
     db->OnClose([this, properties]() {
-        LOGI("Remove from the cache");
+        LOGD("Remove from the cache");
         this->RemoveKvDBFromCache(properties);
     });
 
@@ -202,6 +202,15 @@ int CheckCompatibility(const RelationalDBProperties &prop, const RelationalDBPro
             return -E_INVALID_ARGS;
         }
     }
+
+    bool skipMetaTableUser = prop.GetBoolProp(RelationalDBProperties::SKIP_METADATA_TABLE, false);
+    bool skipMetaTableGet = existedProp.GetBoolProp(RelationalDBProperties::SKIP_METADATA_TABLE, false);
+    if (skipMetaTableUser != skipMetaTableGet) {
+        LOGE("Failed to check skip metadata table option, the input %d not match with cached %d.",
+            skipMetaTableUser, skipMetaTableGet);
+        return -E_INVALID_ARGS;
+    }
+
     return E_OK;
 }
 }
@@ -216,7 +225,8 @@ RelationalStoreConnection *RelationalStoreInstance::GetDatabaseConnection(const 
         errCode = -E_OUT_OF_MEMORY;
         return nullptr;
     }
-    manager->EnterDBOpenCloseProcess(properties.GetStringProp(DBProperties::IDENTIFIER_DATA, ""));
+    auto dir = properties.GetStringProp(DBProperties::DATA_DIR, "");
+    manager->EnterDBOpenCloseProcess(dir);
     RelationalStoreConnection *connection = nullptr;
     IRelationalStore *db = GetDataBase(properties, errCode, isNeedIfOpened);
     if (db == nullptr) {
@@ -242,7 +252,7 @@ RelationalStoreConnection *RelationalStoreInstance::GetDatabaseConnection(const 
 
 END:
     RefObject::DecObjRef(db); // restore the reference increased by the cache.
-    manager->ExitDBOpenCloseProcess(properties.GetStringProp(DBProperties::IDENTIFIER_DATA, ""));
+    manager->ExitDBOpenCloseProcess(dir);
     return connection;
 }
 
@@ -269,6 +279,29 @@ void RelationalStoreInstance::Dump(int fd)
         RefObject::IncObjRef(entry.second);
         entry.second->Dump(fd);
         RefObject::DecObjRef(entry.second);
+    }
+}
+
+void RelationalStoreInstance::DeleteInstance()
+{
+    {
+        std::lock_guard<std::mutex> lockGuard(storeLock_);
+        for (auto &entry : dbs_) {
+            if (entry.second != nullptr) {
+                RefObject::KillAndDecObjRef(entry.second);
+            }
+        }
+        dbs_.clear();
+    }
+
+    RelationalStoreInstance *inst = nullptr;
+    {
+        std::lock_guard<std::mutex> lockGuard(instanceLock_);
+        inst = instance_;
+        instance_ = nullptr;
+    }
+    if (inst != nullptr) {
+        delete inst;
     }
 }
 } // namespace DistributedDB

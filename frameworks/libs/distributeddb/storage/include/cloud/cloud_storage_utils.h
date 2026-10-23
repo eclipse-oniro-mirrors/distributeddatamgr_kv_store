@@ -31,12 +31,9 @@ public:
     static int BindDouble(int index, const VBucket &vBucket, const Field &field, sqlite3_stmt *upsertStmt);
     static int BindText(int index, const VBucket &vBucket, const Field &field, sqlite3_stmt *upsertStmt);
     static int BindBlob(int index, const VBucket &vBucket, const Field &field, sqlite3_stmt *upsertStmt);
+    static int GetBlobFromVBucket(const VBucket &vBucket, const Field &field, bool isNilType, Bytes &val);
     static int BindAsset(int index, const VBucket &vBucket, const Field &field, sqlite3_stmt *upsertStmt);
-
-    static inline bool IsFieldValid(const Field &field, int errCode)
-    {
-        return (errCode == E_OK || (field.nullable && errCode == -E_NOT_FOUND));
-    }
+    static int BindNil(int index, const VBucket &vBucket, const Field &field, sqlite3_stmt *upsertStmt);
 
     static int Int64ToVector(const VBucket &vBucket, const Field &field, CollateType collateType,
         std::vector<uint8_t> &value);
@@ -50,12 +47,13 @@ public:
         std::vector<uint8_t> &value);
 
     static std::set<std::string> GetCloudPrimaryKey(const TableSchema &tableSchema);
-    static std::vector<Field> GetCloudPrimaryKeyField(const TableSchema &tableSchema, bool sortByName = false);
+    static std::vector<Field> GetCloudPrimaryKeyField(const TableSchema &tableSchema);
+    static std::vector<Field> GetCloudPrimaryKeyField(const TableSchema &tableSchema, bool sortByName);
     static std::map<std::string, Field> GetCloudPrimaryKeyFieldMap(const TableSchema &tableSchema,
         bool sortByUpper = false);
     static bool IsContainsPrimaryKey(const TableSchema &tableSchema);
     static std::vector<Field> GetCloudAsset(const TableSchema &tableSchema);
-    static int GetAssetFieldsFromSchema(const TableSchema &tableSchema, const VBucket &vBucket,
+    static void GetAssetFieldsFromSchema(const TableSchema &tableSchema, const VBucket &vBucket,
         std::vector<Field> &fields);
     static void ObtainAssetFromVBucket(const VBucket &vBucket, VBucket &asset);
     static AssetOpType StatusToFlag(AssetStatus status);
@@ -99,7 +97,7 @@ public:
     static bool IsVbucketContainsAllPK(const VBucket &vBucket, const std::set<std::string> &pkSet);
     static bool CheckAssetStatus(const Assets &assets);
 
-    static int ConstraintsCheckForCloud(const TableInfo &table, const std::string &trimmedSql);
+    static int ConstraintsCheckForCloud(const TableInfo &table);
     static std::string GetTableRefUpdateSql(const TableInfo &table, OpType opType);
     static std::string GetLeftJoinLogSql(const std::string &tableName, bool logAsTableA = true);
     static std::string GetUpdateLockChangedSql();
@@ -107,7 +105,7 @@ public:
     static void AddUpdateColForShare(const TableSchema &tableSchema, std::string &updateLogSql,
         std::vector<std::string> &updateColName);
     static std::string GetSelectIncCursorSql(const std::string &tableName);
-    static std::string GetCursorIncSql(const std::string &tableName);
+    static std::string GetCursorIncSql(const std::string &tableName, int64_t count = 1);
     static std::string GetCursorIncSqlWhenAllow(const std::string &tableName);
     static std::string GetCursorUpgradeSql(const std::string &tableName);
     static std::string GetUpdateUploadFinishedSql(const std::string &tableName, bool isExistAssetsDownload);
@@ -225,6 +223,10 @@ public:
     static bool IsNeedMarkUploadFinishedWithErr(const VBucket &record);
 
     static bool IsDownloadDataContainsPrimaryKey(const VBucket &vBucket, const std::map<std::string, Field> &pkMap);
+
+    static bool IsAssetContainsTempStatus(uint32_t status);
+
+    static bool IsAssetCannotUpload(uint32_t status);
 private:
     static int IdentifyCloudTypeInner(CloudSyncData &cloudSyncData, VBucket &data, VBucket &log, VBucket &flags);
 
@@ -234,10 +236,14 @@ private:
     static void PutSyncPkVec(const std::string &col, std::map<std::string, std::vector<Type>> &syncPk,
         std::vector<std::map<std::string, std::vector<Type>>> &syncPkVec);
 
-    static bool IsAssetNotDownload(const uint32_t &status);
+    static bool IsAssetLocalNotExist(uint32_t status);
 
     static void CheckAbnormalDataInner(const bool isAsyncDownloading, VBucket &data, bool &isSyncAssetAbnormal,
         bool &isAsyncAssetAbnormal);
+
+    static bool CheckIsNilType(const VBucket &vBucket, const Field &field, int errCode);
+
+    static bool IsNeedResetCloudInfoInUpload(const VBucket &uploadExtend, const CloudWaterType &type);
 };
 }
 #endif // CLOUD_STORAGE_UTILS_H

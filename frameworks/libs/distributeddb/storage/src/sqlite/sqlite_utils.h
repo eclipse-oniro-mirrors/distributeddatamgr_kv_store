@@ -29,6 +29,14 @@
 #ifdef RELATIONAL_STORE
 #include "relational_schema_object.h"
 #endif
+#if !defined(OS_TYPE_WINDOWS) && !defined(OS_TYPE_MAC)
+#include "pi_mutex.h"
+template<typename Mutex = std::mutex>
+using PiMutex = OHOS::PiMutex::PiMutex<Mutex>;
+#else
+template<typename Mutex>
+using PiMutex = Mutex;
+#endif
 
 namespace DistributedDB {
 enum class TransactType {
@@ -215,9 +223,12 @@ public:
 
     static int GetCountBySql(sqlite3 *db, const std::string &sql, int &count);
 
+    static int GetCountBySql(sqlite3 *db, const std::string &sql, int64_t &count);
+
     static bool IsStmtReadOnly(sqlite3_stmt *statement);
 
-    static int UpdateLocalDataModifyTime(sqlite3 *db, const std::string &virtualTime, const std::string &modifyTime);
+    static int UpdateLocalDataModifyTime(
+        sqlite3 *db, const std::string &virtualTime, const std::string &modifyTime);
 
     static int UpdateLocalDataCloudFlag(sqlite3 *db);
 
@@ -225,9 +236,15 @@ public:
 
     static void DumpSqliteHeader(sqlite3 *db);
 
-    static int PrintChangeRows(sqlite3_stmt *statement);
+    static int PrintChangeRows(sqlite3_stmt *statement, int64_t &changedRows);
 
     static int BindType(sqlite3_stmt *statement, const Type &type, int cid);
+
+    static int SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &binlogDirPath = "");
+
+    static int TransactionProcess(sqlite3 *db, TransactType type, const std::function<int()> &func);
+
+    static int ExecuteRawSQL(sqlite3 *db, const std::vector<std::pair<std::string, std::function<void()>>> &sql);
 private:
 
     static int CreateDataBase(const OpenDbProperties &properties, sqlite3 *&dbTemp, bool setWal);
@@ -275,6 +292,10 @@ private:
         uint32_t iterTimes);
 
     static std::string Anonymous(const std::string &name);
+
+    static int SetSlaveInvalid(const std::string &dbPath);
+
+    static bool IsSlaveInvalid(const std::string &dbPath);
 
     static std::mutex logMutex_;
     static std::string lastErrorMsg_;

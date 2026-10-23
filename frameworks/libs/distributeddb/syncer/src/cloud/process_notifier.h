@@ -59,6 +59,8 @@ protected:
     std::string user_;
     std::map<std::string, uint32_t> processRetryInfo_;
 private:
+    void FillProcessInfo(const ICloudSyncer::CloudTaskInfo &taskInfo, const ICloudSyncer::InnerProcessInfo &process);
+
     static void InitSyncProcess(const std::vector<std::string> &tableName, SyncProcess &syncProcess);
     bool IsMultiUser() const;
 
@@ -66,6 +68,8 @@ private:
     void UpdateUploadInfoIfNeeded(const ICloudSyncer::InnerProcessInfo &process);
 
     void UpdateTableInfoFinally(std::map<std::string, TableProcessInfo> &processInfo);
+
+    static void UpdateErrorInfoIfNeed(CloudErrorInfo source, CloudErrorInfo &target);
 };
 }
 #endif // PROCESS_NOTIFIER_H

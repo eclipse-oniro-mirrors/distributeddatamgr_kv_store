@@ -18,10 +18,12 @@
 
 #include <vector>
 #include "cloud/cloud_store_types.h"
+#include "cloud/icloud_syncer.h"
 #include "data_value.h"
 #include "sqlite_import.h"
 #include "sqlite_single_ver_relational_storage_executor.h"
 #include "table_info.h"
+#include "relationaldb_properties.h"
 
 namespace DistributedDB {
 using BindParamFunc = std::function<int(sqlite3_stmt *, int)>;
@@ -78,17 +80,25 @@ public:
     static int InitCursorToMeta(sqlite3 *db, bool isMemory, const std::string &tableName);
     static int InitKnowledgeTableTypeToMeta(sqlite3 *db, bool isMemory, const std::string &tableName);
     static int SetLogTriggerStatus(sqlite3 *db, bool status);
+    static std::string GetLogTriggerStatusSQL(bool status);
 
+    static constexpr const uint32_t BATCH_GEN_LOG_SIZE = 1000;
     struct GenLogParam {
         sqlite3 *db = nullptr;
         bool isMemory = false;
         bool isTrackerTable = false;
+        uint32_t batchLimit = 0;
     };
 
     static int GeneTimeStrForLog(const TableInfo &tableInfo, GenLogParam &param, std::string &timeStr);
 
     static int GeneLogInfoForExistedData(const std::string &identity, const TableInfo &tableInfo,
         std::unique_ptr<SqliteLogTableManager> &logMgrPtr, GenLogParam &param);
+
+    static int GeneMismatchLogInfo(const std::string &identity, const TableInfo &tableInfo,
+        std::unique_ptr<SqliteLogTableManager> &logMgrPtr, GenLogParam &param);
+
+    static int UpdateExistCursor(const TableInfo &tableInfo, const GenLogParam &param);
 
     static int GetExistedDataTimeOffset(sqlite3 *db, const std::string &tableName, bool isMem, int64_t &timeOffset);
 
@@ -127,9 +137,32 @@ public:
 
     static const std::string GetTempUpdateLogCursorTriggerSql(const std::string &tableName);
 
+    static int GetLocalDataByRowid(sqlite3 *db, const TableInfo &table, const TableSchema &tableSchema,
+        DataInfoWithLog &dataInfoWithLog);
+
+    static int PutVBucketByType(VBucket &vBucket, const Field &field, Type &cloudValue);
+
+    static Field ConvertToField(const FieldInfo &fieldInfo);
+
+    static int32_t ConvertToType(StorageType storageType);
+
+    static std::vector<Field> GetUserUpdateField(const VBucket &vBucket, const TableSchema &tableSchema);
+
+    static std::vector<Field> GetSaveSyncField(const VBucket &vBucket, const TableSchema &tableSchema,
+        bool isContainDupCheck);
+
     static std::pair<int, TableInfo> AnalyzeTable(sqlite3 *db, const std::string &tableName);
 
+    static void FilterTableSchema(const TableInfo &tableInfo, TableSchema &table);
+
+    static void InitDataBaseOption(const RelationalDBProperties &properties, OpenDbProperties &option);
+
+    static int ChkTable(const TableInfo &table);
+
 #ifdef USE_DISTRIBUTEDDB_CLOUD
+    static void FillSyncInfo(const CloudSyncOption &option, const SyncProcessCallback &onProcess,
+        ICloudSyncer::CloudTaskInfo &info);
+
     static int PutCloudGid(sqlite3 *db, const std::string &tableName, std::vector<VBucket> &data);
 
     struct CloudNotExistRecord {
@@ -158,19 +191,26 @@ public:
     static std::map<int32_t, std::string> GetCloudFieldDataType();
 
     static int GetGidRecordCount(sqlite3 *db, const std::string &tableName, uint64_t &count);
+
+    static int ResetUploadStatus(sqlite3 *db, const std::string &tableName);
 #endif
 
     static int UpdateHashKey(sqlite3 *db, const std::string &tableName,
         const Key &existDataHashKey, const Key &hashPrimaryKey);
 
     static int DeleteDistributedExceptDeviceTable(sqlite3 *db, const std::string &removedTable,
-        const std::vector<std::string> &keepDevices);
+        const std::vector<std::string> &keepDevices, int64_t &changedRows);
 
     static int DeleteDistributedExceptDeviceTableLog(sqlite3 *db, const std::string &removedTable,
         const std::vector<std::string> &keepDevices);
 
     static int UpdateTrackerTableSyncDelete(sqlite3 *db, const std::string &removedTable,
         const std::vector<std::string> &keepDevices);
+
+    static std::vector<std::string> GetLocalPkNames(const TableInfo &tableInfo);
+
+    static int SqliteStepReturningValues(const std::vector<std::string> &localPkNames,
+        sqlite3_stmt *&stmt, VBucket &vBucket);
 private:
     static int BindMultipleParams(sqlite3_stmt *stmt, const std::vector<BindParamFunc> &bindFuncs);
 
@@ -181,7 +221,14 @@ private:
 
     static int UpdateLocalDataModifyTime(sqlite3 *db, const std::string &table, const std::string &modifyTime);
 
-    static int BindAndStepDevicesToStatement(sqlite3_stmt *stmt, const std::vector<std::string> &keepDevices);
+    static int BindAndStepDevicesToStatement(
+        sqlite3_stmt *stmt, const std::vector<std::string> &keepDevices, int64_t &changedRows);
+
+    static std::vector<Field> MergeFieldFromSchema(const std::vector<Field> &originFields,
+        const std::vector<FieldInfo> &targetFields);
+
+    static std::string GetQueryLocalDataSQL(const TableInfo &table, int64_t dataKey);
+
 #ifdef USE_DISTRIBUTEDDB_CLOUD
     static int CheckUserCreateSharedTableInner(const TableSchema &oriTable, const TableInfo &sharedTableInfo);
 

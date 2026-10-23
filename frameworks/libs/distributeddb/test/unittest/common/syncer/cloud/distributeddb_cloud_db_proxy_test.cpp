@@ -517,7 +517,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest010, TestSize.Level0)
 }
 
 /**
- * @tc.name: CloudDBProxyTest008
+ * @tc.name: CloudDBProxyTest011
  * @tc.desc: Verify cloud db heartbeat with diff status.
  * @tc.type: FUNC
  * @tc.require:
@@ -700,7 +700,6 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncQueue001, TestSize.Level2)
      */
     int callCount = 0;
     EXPECT_EQ(Sync(cloudSyncer, callCount), OK);
-    RuntimeContext::GetInstance()->StopTaskPool();
     EXPECT_EQ(callCount, 1);
     RefObject::KillAndDecObjRef(cloudSyncer);
 }
@@ -727,11 +726,11 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncQueue002, TestSize.Level2)
     ASSERT_NE(cloudSyncer, nullptr);
     cloudSyncer->SetCloudDB(virtualCloudDb_);
     cloudSyncer->SetSyncAction(true, false);
-    std::atomic<bool> close = false;
-    cloudSyncer->SetDownloadFunc([cloudSyncer, &close]() {
+    std::shared_ptr<std::atomic<bool>> close = std::make_shared<std::atomic<bool>>(false);
+    cloudSyncer->SetDownloadFunc([cloudSyncer, close]() {
         std::this_thread::sleep_for(std::chrono::seconds(2)); // sleep 2s
         cloudSyncer->PauseCurrentTask();
-        EXPECT_TRUE(close);
+        EXPECT_TRUE(*close);
         return -E_TASK_PAUSED;
     });
     /**
@@ -739,9 +738,8 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncQueue002, TestSize.Level2)
      */
     EXPECT_EQ(cloudSyncer->Sync({ "cloud" }, SyncMode::SYNC_MODE_CLOUD_MERGE, { TABLE_NAME }, nullptr, 0), E_OK);
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    close = true;
+    *close = true;
     cloudSyncer->Close();
-    RuntimeContext::GetInstance()->StopTaskPool();
     RefObject::KillAndDecObjRef(cloudSyncer);
 }
 
@@ -890,6 +888,11 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest013, TestSize.Level0)
     EXPECT_EQ(res.first, -E_CLOUD_ERROR);
     std::pair<int, std::string> cursor = proxy.GetEmptyCursor(tableName);
     EXPECT_EQ(cursor.first, -E_CLOUD_ERROR);
+    ret = proxy.StopCloudSync();
+    EXPECT_EQ(ret, -E_CLOUD_ERROR);
+    bool hasCloudUpdate = false;
+    ret = proxy.HasCloudUpdate("", "", hasCloudUpdate);
+    EXPECT_EQ(ret, -E_CLOUD_ERROR);
 
     /**
      * @tc.steps: step2. call CloudDBProxy interfaces when para is err.
@@ -1039,7 +1042,8 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncUtilsTest, TestSize.Level0)
      */
     const std::vector<DeviceID> devices = {"test"};
     int mode = 10; // set metaMode to 10 not in enum class MetaMode
-    int ret = utilsObj.CheckParamValid(devices, static_cast<SyncMode>(mode));
+    int ret = utilsObj.CheckParamValid(devices, static_cast<SyncMode>(mode),
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false);
     EXPECT_EQ(ret, -E_INVALID_ARGS);
     VBucket record;
     const std::vector<std::string> pkColNames;
@@ -1072,6 +1076,37 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncUtilsTest, TestSize.Level0)
     EXPECT_EQ(utilsObj.IsChangeDataEmpty(changedData), true);
     changedData.primaryData[OP_DELETE] = {{}};
     EXPECT_EQ(utilsObj.IsChangeDataEmpty(changedData), false);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest017
+ * @tc.desc: Test WaitAsyncGenLogTaskFinished
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: liaoyonghuang
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest017, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. Wait async gen log task finished when storage proxy is nullptr
+     * @tc.expected: step1. -E_INVALID_DB.
+     */
+    auto cloudSyncer1 = new(std::nothrow) VirtualCloudSyncer(nullptr);
+    ASSERT_NE(cloudSyncer1, nullptr);
+    EXPECT_EQ(cloudSyncer1->WaitAsyncGenLogTaskFinished(0u), -E_INVALID_DB);
+    delete cloudSyncer1;
+    /**
+     * @tc.steps: step2. Wait async gen log task finished when task id is invalid
+     * @tc.expected: step2. -E_INVALID_DB.
+     */
+    auto iCloud = std::make_shared<MockICloudSyncStorageInterface>();
+    EXPECT_CALL(*iCloud, StartTransaction).WillRepeatedly(testing::Return(E_OK));
+    EXPECT_CALL(*iCloud, Commit).WillRepeatedly(testing::Return(E_OK));
+    EXPECT_CALL(*iCloud, GetIdentify).WillRepeatedly(testing::Return("CloudSyncerTest001"));
+    auto cloudSyncer2 = new(std::nothrow) VirtualCloudSyncer(StorageProxy::GetCloudDb(iCloud.get()));
+    ASSERT_NE(cloudSyncer2, nullptr);
+    EXPECT_EQ(cloudSyncer2->WaitAsyncGenLogTaskFinished(0u), -E_INVALID_DB);
+    delete cloudSyncer2;
 }
 
 /**
@@ -1161,5 +1196,39 @@ HWTEST_F(DistributedDBCloudDBProxyTest, StorageProxy002, TestSize.Level0)
     });
     EXPECT_EQ(proxy->GetCloudGidCursor("", cursor), E_OK);
     EXPECT_EQ(proxy->GetBackupCloudCursor("", cursor), E_OK);
+}
+
+/**
+ * @tc.name: FillCloudErrorActionTest001
+ * @tc.desc: Test fill cloud error action
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, FillCloudErrorActionTest001, TestSize.Level0)
+{
+    std::vector<VBucket> extend1 = {
+        {
+            {CloudDbConstant::CLOUD_ERROR_ACTION_FIELD, static_cast<int64_t>(-1)}
+        }
+    };
+    ICloudSyncer::InnerProcessInfo info;
+    CloudSyncUtils::FillCloudErrorActionFromExtend(extend1, info);
+    EXPECT_EQ(info.innerCloudErrorInfo.cloudAction, CloudErrorAction::ACTION_DEFAULT);
+
+    std::vector<VBucket> extend2 = {
+        {
+            {CloudDbConstant::CLOUD_ERROR_ACTION_FIELD, static_cast<int64_t>(CloudErrorAction::ACTION_BUTT)}
+        }
+    };
+    CloudSyncUtils::FillCloudErrorActionFromExtend(extend2, info);
+    EXPECT_EQ(info.innerCloudErrorInfo.cloudAction, CloudErrorAction::ACTION_DEFAULT);
+
+    std::vector<VBucket> extend3 = {
+        {
+            {CloudDbConstant::CLOUD_ERROR_ACTION_FIELD, static_cast<int64_t>(CloudErrorAction::ACTION_RETRY_SYNC_TASK)}
+        }
+    };
+    CloudSyncUtils::FillCloudErrorActionFromExtend(extend3, info);
+    EXPECT_EQ(info.innerCloudErrorInfo.cloudAction, CloudErrorAction::ACTION_RETRY_SYNC_TASK);
 }
 }

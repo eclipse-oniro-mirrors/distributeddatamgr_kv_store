@@ -206,7 +206,7 @@ int SyncAbleKvDB::StartSyncerWithNoLock(bool isCheckSyncActive, bool isNeedActiv
         // active to non_active
         userChangeListener_ = RuntimeContext::GetInstance()->RegisterUserChangedListener(
             [this](void *) { ChangeUserListener(); }, UserChangeMonitor::USER_ACTIVE_TO_NON_ACTIVE_EVENT);
-        LOGI("[KVDB] [StartSyncerWithNoLock] [%.3s]", label.c_str());
+        LOGD("[KVDB] [StartSyncerWithNoLock] [%.3s]", label.c_str());
     } else if (isSyncDualTupleMode && (userChangeListener_ == nullptr)) {
         EventType event = isNeedActive ?
             UserChangeMonitor::USER_ACTIVE_EVENT : UserChangeMonitor::USER_NON_ACTIVE_EVENT;
@@ -635,10 +635,7 @@ std::map<std::string, DataBaseSchema> SyncAbleKvDB::GetDataBaseSchemas()
 void SyncAbleKvDB::FillSyncInfo(const CloudSyncOption &option, const SyncProcessCallback &onProcess,
     CloudSyncer::CloudTaskInfo &info)
 {
-    QuerySyncObject query(Query::Select());
-    query.SetTableName(CloudDbConstant::CLOUD_KV_TABLE_NAME);
-    info.queryList.push_back(query);
-    info.table.push_back(CloudDbConstant::CLOUD_KV_TABLE_NAME);
+    info.table.emplace_back(CloudDbConstant::CLOUD_KV_TABLE_NAME);
     info.callback = onProcess;
     info.devices = option.devices;
     info.mode = option.mode;
@@ -648,6 +645,16 @@ void SyncAbleKvDB::FillSyncInfo(const CloudSyncOption &option, const SyncProcess
     info.storeId = MyProp().GetStringProp(DBProperties::STORE_ID, "");
     info.merge = option.merge;
     info.prepareTraceId = option.prepareTraceId;
+    info.queryMode = option.queryMode;
+    if (option.queryMode == QueryMode::UPLOAD_ONLY) {
+        QuerySyncObject query(option.query);
+        query.SetTableName(CloudDbConstant::CLOUD_KV_TABLE_NAME);
+        info.queryList.push_back(query);
+    } else {
+        QuerySyncObject query(Query::Select());
+        query.SetTableName(CloudDbConstant::CLOUD_KV_TABLE_NAME);
+        info.queryList.push_back(query);
+    }
 }
 
 int SyncAbleKvDB::CheckSyncOption(const CloudSyncOption &option, const CloudSyncer &syncer)
@@ -682,6 +689,16 @@ int SyncAbleKvDB::CheckSyncOption(const CloudSyncOption &option, const CloudSync
     }
     if (!CheckSchemaSupportForCloudSync()) {
         return -E_NOT_SUPPORT;
+    }
+    if (option.queryMode == QueryMode::UPLOAD_ONLY) {
+        if (QueryObject::IsUseFrom(option.query) || QueryObject::IsUseFromTables(option.query)) {
+            LOGE("[SyncAbleKvDB][Sync] sync with invalid from or from tables");
+            return -E_INVALID_ARGS;
+        }
+        if (QueryObject::IsContainOtherNodes(option.query, {QueryObjType::QUERY_BY_KEY_PREFIX})) {
+            LOGE("[SyncAbleKvDB][Sync] sync with not support query");
+            return -E_NOT_SUPPORT;
+        }
     }
     return E_OK;
 }

@@ -17,10 +17,12 @@
 #ifdef RELATIONAL_STORE
 
 #include <atomic>
+#include <unordered_set>
 #include "cloud/asset_operation_utils.h"
 #include "cloud/cloud_db_constant.h"
 #include "cloud/cloud_store_types.h"
 #include "cloud/cloud_upload_recorder.h"
+#include "data_donation_utils.h"
 #include "data_transformer.h"
 #include "db_types.h"
 #include "icloud_sync_storage_interface.h"
@@ -52,22 +54,31 @@ public:
         uint64_t cursor;
     };
 
+    struct GetAllQueryResult {
+        std::vector<VBucket> dataOut;
+        std::string mainTable;
+        std::string dbPath;
+        std::vector<std::pair<std::string, int64_t>> cursorValues;
+        std::vector<std::pair<std::string, int64_t>> maxRowids;
+        uint64_t sessionCursor = 0;
+    };
+
     SQLiteSingleVerRelationalStorageExecutor(sqlite3 *dbHandle, bool writable, DistributedTableMode mode);
     ~SQLiteSingleVerRelationalStorageExecutor() override;
 
     // Delete the copy and assign constructors
     DISABLE_COPY_ASSIGN_MOVE(SQLiteSingleVerRelationalStorageExecutor);
 
-    int ResetLogStatus(std::string &tableName);
+    int ResetLogStatus(const std::string &tableName);
 
     int CreateRelationalLogTable(DistributedTableMode mode, bool isUpgraded, const std::string &identity,
-        TableInfo &table);
+        TableInfo &table, bool isAsync);
 
     // The parameter "identity" is a hash string that identifies a device
     int CreateDistributedTable(DistributedTableMode mode, bool isUpgraded, const std::string &identity,
-        TableInfo &table);
+        TableInfo &table, bool isAsync);
 
-    int UpgradeDistributedTable(const std::string &tableName, DistributedTableMode mode, bool &schemaChanged,
+    int UpgradeDistributedTable(const TableInfo &localTableInfo, DistributedTableMode mode, bool &schemaChanged,
         RelationalSchemaObject &schema, TableSyncType syncType);
 
     int StartTransaction(TransactType type);
@@ -163,6 +174,11 @@ public:
     int CreateTrackerTable(const TrackerTable &trackerTable, const TableInfo &table, bool checkData);
     int GetOrInitTrackerSchemaFromMeta(RelationalSchemaObject &schema);
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records);
+    int QuerySubscribeOutputWithCursor(const DataDonationSchema::DdRelationsPath &path,
+        const std::vector<std::pair<std::string, int64_t>> &inputCursorValues,
+        const std::vector<std::pair<std::string, int64_t>> &inputMaxRowids,
+        GetAllQueryResult &result);
+    int QuerySubscribeOutput(DataDonationSchema &schema, std::vector<DdData> &dataOut);
 
     int GetClearWaterMarkTables(const std::vector<TableReferenceProperty> &tableReferenceProperty,
         const RelationalSchemaObject &schema, std::set<std::string> &clearWaterMarkTables);
@@ -187,6 +203,7 @@ public:
 #endif
 
     void SetLogicDelete(bool isLogicDelete);
+    void SetDeviceSyncLogicDelete(bool isDeviceSyncLogicDelete);
     int RenewTableTrigger(DistributedTableMode mode, const TableInfo &tableInfo, TableSyncType syncType,
         const std::string &localIdentity = "");
 
@@ -262,10 +279,6 @@ public:
 
     int CleanDownloadingFlagByGid(const std::string &tableName, const std::string &gid, VBucket dbAssets);
 
-    void CheckAndCreateTrigger(const TableInfo &table);
-
-    bool CheckNullExtendLog(const TrackerTable &table);
-
     int GetLockStatusByGid(const std::string &tableName, const std::string &gid, LockStatus &status);
 
     int CompareSchemaTableColumns(const std::string &tableName);
@@ -286,6 +299,14 @@ public:
 
     int ConvertLogToLocal(const std::string &tableName, const std::vector<std::string> &gids);
 
+    int UpdateTrackerTable(sqlite3 *db, const std::string &identity, const TableInfo &tableInfo,
+        std::unique_ptr<SqliteLogTableManager> &logMgrPtr, bool isTimestampOnly);
+
+    int GetLocalDataByRowid(const TableInfo &table, const TableSchema &tableSchema,
+        DataInfoWithLog &dataInfoWithLog) const;
+
+    std::pair<int, TableInfo> AnalyzeTable(const std::string &tableName) const;
+
 #ifdef USE_DISTRIBUTEDDB_CLOUD
     int PutCloudGid(const std::string &tableName, std::vector<VBucket> &data) const;
 
@@ -298,15 +319,29 @@ public:
     int DropTempTable(const std::string &tableName) const;
 
     int GetGidRecordCount(const std::string &tableName, uint64_t &count) const;
+
+    int ResetUploadStatus(const std::string &table) const;
 #endif
     int DeleteDistributedExceptDeviceTable(const std::string &removedTable,
-        const std::vector<std::string> &keepDevices) const;
+        const std::vector<std::string> &keepDevices, int64_t &changedRows) const;
     
     int DeleteDistributedExceptDeviceTableLog(const std::string &removedTable,
         const std::vector<std::string> &keepDevices, const TrackerTable &trackerTable) const;
 
-    int CheckTableExists(const std::string &tableName, bool &isCreated);
+    int CheckTableExists(const std::string &tableName, bool &isCreated) const;
+
+    int SetTrackerMatrixInfo(const MatrixFileInfo &info) const;
+
+    int GetMaxRowid(const std::string &tableName, int64_t &maxRowid);
 private:
+    void FillAllKeyOutPks(const BinlogChangedData &changedData,
+        std::vector<DataDonationSchema::DdKeyOut> keyOut, VBucket &deletedBucket) const;
+    int GetQuerySubscribeSql(const DataDonationSchema::DdRelationsPath &path,
+        const std::vector<std::pair<std::string, int64_t>> &cursorValues,
+        const std::vector<std::pair<std::string, int64_t>> &maxRowids, std::string &sql) const;
+    void ExtractAndRemoveRowid(const std::vector<std::string> &tableNames, std::vector<VBucket> &dataOut,
+        std::vector<std::pair<std::string, int64_t>> &cursorValues) const;
+
     int UpdateHashKeyWithOutPk(DistributedTableMode mode, const TableInfo &tableInfo, TableSyncType syncType,
         const std::string &localIdentity);
 
@@ -315,7 +350,7 @@ private:
     int DoCleanLogAndData(const std::vector<std::string> &tableNameList,
         const RelationalSchemaObject &localSchema, std::vector<Asset> &assets);
 
-    int CleanCloudDataOnLogTable(const std::string &logTableName, ClearMode mode);
+    int CleanCloudDataOnLogTable(const std::string &logTableName, const TrackerTable &tracker, ClearMode mode);
 
     int ClearVersionOnLogTable(const std::string &logTableName);
 
@@ -342,7 +377,7 @@ private:
         const std::vector<int64_t> &dataKeys, std::vector<Asset> &assets);
 
     int GetAssetOnTable(const std::string &tableName, const std::string &fieldName,
-        const std::vector<int64_t> &dataKeys, std::vector<Asset> &assets);
+        const std::vector<int64_t> &dataKeys, std::vector<int64_t> &dataKeysOut, std::vector<Asset> &assets);
 
     int GetCloudAssetsOnTable(const std::string &tableName, const std::string &fieldName,
         const std::vector<int64_t> &dataKeys, std::vector<Asset> &assets);
@@ -379,14 +414,12 @@ private:
     int GetCloudDataForSync(const CloudUploadRecorder &uploadRecorder, sqlite3_stmt *statement,
         CloudSyncData &cloudDataResult, uint32_t &stepNum, uint32_t &totalSize);
 
-    int PutVBucketByType(VBucket &vBucket, const Field &field, Type &cloudValue);
-
     int GetDownloadAsset(std::vector<VBucket> &assetsV, const Field &field, Type &cloudValue);
 
     int ExecutePutCloudData(const std::string &tableName, const TableSchema &tableSchema,
         const TrackerTable &trackerTable, DownloadData &downloadData, std::map<int, int> &statisticMap);
 
-    std::string GetInsertSqlForCloudSync(const TableSchema &tableSchema);
+    std::string GetInsertSqlForCloudSync(const std::vector<Field> &insertFields, const TableSchema &tableSchema);
 
     int GetPrimaryKeyHashValue(const VBucket &vBucket, const TableSchema &tableSchema, std::vector<uint8_t> &hashValue,
         bool allowEmpty = false);
@@ -394,11 +427,10 @@ private:
     int GetQueryLogStatement(const TableSchema &tableSchema, const VBucket &vBucket, const std::string &querySql,
         const Key &hashKey, sqlite3_stmt *&selectStmt);
 
-    int GetQueryLogSql(const std::string &tableName, const VBucket &vBucket, const std::set<std::string> &pkSet,
-        std::string &querySql);
+    int GetQueryLogSql(const std::string &tableName, const VBucket &vBucket, std::string &querySql);
 
-    int GetQueryInfoSql(const std::string &tableName, const VBucket &vBucket, std::set<std::string> &pkSet,
-        std::vector<Field> &assetFields, std::string &querySql);
+    int GetQueryInfoSql(const std::string &tableName, const VBucket &vBucket,
+        const std::map<std::string, Field> &pkMap, std::vector<Field> &assetFields, std::string &querySql);
 
     int GetFillDownloadAssetStatement(const std::string &tableName, const VBucket &vBucket,
         const std::vector<Field> &fields, sqlite3_stmt *&statement);
@@ -431,6 +463,9 @@ private:
     int BindValueToInsertLogStatement(VBucket &vBucket, const TableSchema &tableSchema,
         const TrackerTable &trackerTable, sqlite3_stmt *insertLogStmt);
 
+    std::string BuildWhereClauseForCloudSync(const std::string &gidStr, const std::set<std::string> &pkSet,
+        const std::string &tableName, bool queryByPk) const;
+
     std::string GetWhereConditionForDataTable(const std::string &gidStr, const std::set<std::string> &pkSet,
         const std::string &tableName, bool queryByPk = true);
 
@@ -439,7 +474,7 @@ private:
 
     int GetUpdateDataTableStatement(const VBucket &vBucket, const TableSchema &tableSchema, sqlite3_stmt *&updateStmt);
 
-    int UpdateCloudData(VBucket &vBucket, const TableSchema &tableSchema);
+    int UpdateCloudData(OpType op, const TableSchema &tableSchema, VBucket &vBucket);
 
     int GetUpdateLogRecordStatement(const TableSchema &tableSchema, const VBucket &vBucket, OpType opType,
         std::vector<std::string> &updateColName, sqlite3_stmt *&updateLogStmt);
@@ -451,13 +486,10 @@ private:
     int BindValueToUpdateLogStatement(const VBucket &vBucket, const TableSchema &tableSchema,
         const std::vector<std::string> &colNames, bool allowPrimaryKeyEmpty, sqlite3_stmt *updateLogStmt);
 
-    int GetDeleteStatementForCloudSync(const TableSchema &tableSchema, const std::set<std::string> &pkSet,
-        const VBucket &vBucket, sqlite3_stmt *&deleteStmt);
+    int GetStatementForCloudSyncDelete(const TableSchema &tableSchema, const std::set<std::string> &pkSet,
+        const VBucket &vBucket, sqlite3_stmt *&stmt);
 
-    int UpdateTrackerTable(sqlite3 *db, const std::string &identity, const TableInfo &tableInfo,
-        std::unique_ptr<SqliteLogTableManager> &logMgrPtr, bool isTimestampOnly);
-
-    int DeleteCloudData(const std::string &tableName, const VBucket &vBucket, const TableSchema &tableSchema,
+    int DeleteCloudData(const std::string &tableName, VBucket &vBucket, const TableSchema &tableSchema,
         const TrackerTable &trackerTable);
 
     int OnlyUpdateLogTable(const VBucket &vBucket, const TableSchema &tableSchema, OpType opType);
@@ -546,7 +578,7 @@ private:
 
     int64_t GetDataFlag();
 
-    std::string GetUpdateDataFlagSql(const VBucket &data);
+    std::string GetUpdateDataFlagSql(OpType opType, const VBucket &data);
 
     std::string GetDev();
 
@@ -560,14 +592,13 @@ private:
 
     int GetUploadCountInner(const Timestamp &timestamp, SqliteQueryHelper &helper, std::string &sql, int64_t &count);
 
-    int LogicDeleteCloudData(const std::string &tableName, const VBucket &vBucket,
-        const TableSchema &tableSchema, const TrackerTable &trackerTable);
-
     bool AbortGetDownloadAssetGidIfNeed(const TableSchema &tableSchema, const std::string &gid, bool abortWithLimit,
         uint32_t &count);
 
     int RecoverNullExtendLogInner(const std::string &tableName,
         const std::set<std::string> &extendColNames, const std::string &sql);
+
+    std::vector<Field> GetInsertFields(const VBucket &vBucket, const TableSchema &tableSchema) const;
 
     int CleanTableTmpMsg(const std::vector<std::string> &tableNameList);
 
@@ -578,6 +609,12 @@ private:
 
     int CalculateAndCompareHashKey(const VBucket &vBucket, const TableSchema &tableSchema,
         const Key &hashKey, Key &hashPrimaryKey, bool &isNeedUpdateHashKey);
+
+    int ExecuteTableQuery(const std::string &sql, std::vector<VBucket> &queryResult);
+    void SupplementUnmatchedDeletedRecords(const BinlogChangedData &changedData,
+        const std::unordered_set<std::string> &matchedPks, std::vector<DataDonationSchema::DdKeyOut> keyOut,
+        std::vector<DdData> &dataOut) const;
+    void FilterEmptyData(std::vector<DdData> &dataRows) const;
 
     static constexpr const char *CONSISTENT_FLAG = "0x20";
     static constexpr const char *UPDATE_FLAG_CLOUD = "flag = 0";
@@ -598,6 +635,7 @@ private:
     std::map<int32_t, std::function<int(const VBucket &, const Field &, std::vector<uint8_t> &)>> toVectorFuncMap_;
 
     std::atomic<bool> isLogicDelete_;
+    std::atomic<bool> isDeviceSyncLogicDelete_;
     std::shared_ptr<IAssetLoader> assetLoader_;
 
     PutDataMode putDataMode_;
@@ -605,6 +643,8 @@ private:
 
     std::atomic<int32_t> maxUploadCount_;
     std::atomic<int32_t> maxUploadSize_;
+
+    std::atomic<bool> isGenLogStop_ = false;
 };
 } // namespace DistributedDB
 #endif
