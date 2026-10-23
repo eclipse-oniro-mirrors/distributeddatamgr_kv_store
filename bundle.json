@@ -138,9 +138,7 @@
         },
         {
           "name": "//foundation/distributeddatamgr/kv_store/frameworks/common:datamgr_common",
-          "visibility": [
-            "datamgr_service"
-          ],
+          "visibility": [ "datamgr_service" ],
           "header": {
             "header_files": [
               "executor.h",
@@ -169,9 +167,7 @@
         },
         {
           "name": "//foundation/distributeddatamgr/kv_store/interfaces/innerkits/distributeddata:kvdb_inner_lite",
-          "visibility": [
-            "datamgr_service"
-          ],
+          "visibility": [ "datamgr_service" ],
           "header": {
             "header_files": [
               "ikvdb_notifier.h",
@@ -182,9 +178,7 @@
         },
         {
           "name": "//foundation/distributeddatamgr/kv_store/interfaces/innerkits/distributeddata:kvdb_inner_lite",
-          "visibility": [
-            "datamgr_service"
-          ],
+          "visibility": [ "datamgr_service" ],
           "header": {
             "header_files": [
               "distributeddata_kvdb_ipc_interface_code.h",
@@ -196,9 +190,7 @@
         },
         {
           "name": "//foundation/distributeddatamgr/kv_store/interfaces/innerkits/distributeddata:kvdb_inner_lite",
-          "visibility": [
-            "datamgr_service"
-          ],
+          "visibility": [ "datamgr_service" ],
           "header": {
             "header_files": [
               "kvstore_sync_callback.h",
