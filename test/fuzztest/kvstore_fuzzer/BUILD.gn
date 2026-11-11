@@ -39,8 +39,15 @@ ohos_fuzztest("KvStoreFuzzTest") {
     "-Wno-c99-designator",
   ]
 
+  # The fuzzer exercises CJ FFI implementation classes (CJSingleKVStore,
+  # CJDeviceKVStore, CJKVManager, CQuery, CKvStoreResultSet). Their symbols are
+  # hidden by the version script of libcj_distributed_kv_store_ffi.z.so (only
+  # Ffi* is exported), so the implementation sources must be compiled directly
+  # into the fuzzer to satisfy the linker.
   sources = [
     "kvstore_fuzzer.cpp",
+    "../../../frameworks/cj/src/distributed_kv_store_impl.cpp",
+    "../../../frameworks/cj/src/distributed_kv_store_utils.cpp",
   ]
 
   external_deps = [
@@ -53,6 +60,7 @@ ohos_fuzztest("KvStoreFuzzTest") {
     "ability_runtime:data_ability_helper",
     "ability_runtime:napi_base_context",
     "access_token:libaccesstoken_sdk",
+    "bounds_checking_function:libsec_shared",
     "c_utils:utils",
     "data_share:datashare_common",
     "data_share:datashare_consumer",
@@ -64,9 +72,6 @@ ohos_fuzztest("KvStoreFuzzTest") {
     "napi:ace_napi",
     "napi:cj_bind_ffi",
     "napi:cj_bind_native",
-  ]
-  deps = [
-    "//foundation/distributeddatamgr/kv_store/interfaces/cj:cj_distributed_kv_store_ffi",
   ]
 }
 
