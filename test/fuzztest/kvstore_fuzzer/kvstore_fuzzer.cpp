@@ -241,6 +241,10 @@ static CArrStr MakeRandomCArrStr(FuzzedDataProvider &provider, int64_t maxCount,
 {
     CArrStr arr {};
     int64_t count = provider.ConsumeIntegralInRange<int64_t>(minCount, maxCount);
+    if (count <= 0) {
+        arr.size = 0;
+        return arr;
+    }
     arr.size = count;
     arr.head = static_cast<char **>(malloc(sizeof(char *) * count));
     if (arr.head == nullptr) {
@@ -256,6 +260,9 @@ static CArrStr MakeRandomCArrStr(FuzzedDataProvider &provider, int64_t maxCount,
 
 static int32_t *MakeRandomIntList(FuzzedDataProvider &provider, int64_t size)
 {
+    if (size <= 0) {
+        return nullptr;
+    }
     int32_t *list = static_cast<int32_t *>(malloc(sizeof(int32_t) * size));
     if (list == nullptr) {
         return nullptr;
@@ -268,6 +275,9 @@ static int32_t *MakeRandomIntList(FuzzedDataProvider &provider, int64_t size)
 
 static float *MakeRandomFloatList(FuzzedDataProvider &provider, int64_t size)
 {
+    if (size <= 0) {
+        return nullptr;
+    }
     float *list = static_cast<float *>(malloc(sizeof(float) * size));
     if (list == nullptr) {
         return nullptr;
@@ -280,6 +290,9 @@ static float *MakeRandomFloatList(FuzzedDataProvider &provider, int64_t size)
 
 static double *MakeRandomDoubleList(FuzzedDataProvider &provider, int64_t size)
 {
+    if (size <= 0) {
+        return nullptr;
+    }
     double *list = static_cast<double *>(malloc(sizeof(double) * size));
     if (list == nullptr) {
         return nullptr;
