@@ -46,7 +46,8 @@ void FrameRetainer::Initialize()
         PeriodicalSurveillance();
         return E_OK;
     };
-    int errCode = context->SetTimer(RETAIN_SURVAIL_PERIOD_IN_MILLISECOND, action, nullptr, timerId_);
+    int errCode = context->SetTimer(RETAIN_SURVAIL_PERIOD_IN_MILLISECOND, action, nullptr,
+        "FrameRetainerSurveillance", timerId_);
     if (errCode != E_OK) {
         LOGE("[Retainer][Init] Set timer fail, errCode=%d.", errCode);
         return;

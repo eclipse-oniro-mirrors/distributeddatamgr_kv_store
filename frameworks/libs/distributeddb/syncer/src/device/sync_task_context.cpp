@@ -327,7 +327,7 @@ int SyncTaskContext::StartTimer()
                 LOGE("[SyncTaskContext] timer finalizer ScheduleTask, errCode %d", ret);
                 RefObject::DecObjRef(this);
             }
-        }, timerId);
+        }, "SyncTaskContextWatchdog", timerId);
     if (errCode != E_OK) {
         RefObject::DecObjRef(this);
         return errCode;

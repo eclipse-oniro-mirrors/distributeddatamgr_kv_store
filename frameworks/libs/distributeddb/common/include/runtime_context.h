@@ -64,8 +64,10 @@ public:
     virtual int GetLocalIdentity(std::string &outTarget) = 0;
 
     // Timer interfaces.
+    // timerTag identifies the registration owner for forensic logging when the timer storage
+    // is detected corrupted.
     virtual int SetTimer(int milliSeconds, const TimerAction &action,
-        const TimerFinalizer &finalizer, TimerId &timerId) = 0;
+        const TimerFinalizer &finalizer, const std::string &timerTag, TimerId &timerId) = 0;
     virtual int ModifyTimer(TimerId timerId, int milliSeconds) = 0;
     virtual void RemoveTimer(TimerId timerId, bool wait = false) = 0;
 

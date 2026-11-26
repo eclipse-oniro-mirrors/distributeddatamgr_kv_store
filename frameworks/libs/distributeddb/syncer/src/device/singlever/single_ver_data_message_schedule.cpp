@@ -237,7 +237,7 @@ void SingleVerDataMessageSchedule::StartTimer(SingleVerSyncTaskContext *context)
             if (errCode != E_OK) {
                 LOGE("[DataMsgSchedule] timer finalizer ScheduleTask,errCode=%d", errCode);
             }
-        }, timerId);
+        }, "SingleVerDataMsgSchedule", timerId);
     if (errCode != E_OK) {
         RefObject::DecObjRef(context);
         LOGE("[DataMsgSchedule] timer ScheduleTask, errCode=%d", errCode);

@@ -125,7 +125,8 @@ int32_t StorageEngine::StartDelayedReleaseTimer()
     };
     TimerId timerId = 0;
     int32_t errCode = RuntimeContext::GetInstance()->SetTimer(delayMs,
-        [this](TimerId id) -> int32_t { return DelayedReleaseTimerCallback(id); }, finalizer, timerId);
+        [this](TimerId id) -> int32_t { return DelayedReleaseTimerCallback(id); }, finalizer,
+        "StorageEngineDelayRelease", timerId);
     if (errCode != E_OK) {
         LOGW("[StorageEngine] Set delayed release timer failed, errCode[%d]", errCode);
         RefObject::DecObjRef(this);

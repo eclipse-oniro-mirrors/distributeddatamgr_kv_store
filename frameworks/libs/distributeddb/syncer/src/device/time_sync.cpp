@@ -202,7 +202,8 @@ int TimeSync::Initialize(ICommunicator *communicator, const std::shared_ptr<Meta
     }
     dbId_ = storage->GetIdentifier();
     driverCallback_ = [this](TimerId timerId) { return TimeSyncDriver(timerId); };
-    errCode = RuntimeContext::GetInstance()->SetTimer(TIME_SYNC_INTERVAL, driverCallback_, nullptr, driverTimerId_);
+    errCode = RuntimeContext::GetInstance()->SetTimer(TIME_SYNC_INTERVAL, driverCallback_, nullptr,
+        "TimeSyncDriver", driverTimerId_);
     if (errCode != E_OK) {
         return errCode;
     }
@@ -607,7 +608,7 @@ void TimeSync::ResetTimer()
     }
     RuntimeContext::GetInstance()->RemoveTimer(timerId, true);
     int errCode = RuntimeContext::GetInstance()->SetTimer(
-        TIME_SYNC_INTERVAL, driverCallback_, nullptr, timerId);
+        TIME_SYNC_INTERVAL, driverCallback_, nullptr, "TimeSyncDriver", timerId);
     if (errCode != E_OK) {
         LOGW("[TimeSync] Reset TimeSync timer failed err :%d", errCode);
     } else {

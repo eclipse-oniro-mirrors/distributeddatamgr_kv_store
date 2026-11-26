@@ -75,7 +75,7 @@ int SingleVerSyncEngine::StartAutoSubscribeTimer(const ISyncInterface &syncInter
     TimerId timerId = 0;
     TimerAction timeOutCallback = [this](TimerId id) { return SubscribeTimeOut(id); };
     int errCode = RuntimeContext::GetInstance()->SetTimer(SUBSCRIBE_TRIGGER_TIME_OUT, timeOutCallback, nullptr,
-        timerId);
+        "SingleVerAutoSubscribe", timerId);
     if (errCode != E_OK) {
         return errCode;
     }

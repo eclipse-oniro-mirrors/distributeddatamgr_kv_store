@@ -801,7 +801,7 @@ int SQLiteRelationalStore::StartLifeCycleTimer(const DatabaseLifeCycleNotifier &
                 RefObject::DecObjRef(this);
             }
         },
-        timerId);
+        "RelationalLifeCycle", timerId);
     if (errCode != E_OK) {
         lifeTimerId_ = 0;
         LOGE("SetTimer failed:%d", errCode);

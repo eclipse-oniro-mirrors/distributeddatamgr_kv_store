@@ -16,6 +16,8 @@
 #ifndef RUNTIME_CONTEXT_IMPL_H
 #define RUNTIME_CONTEXT_IMPL_H
 
+#include <chrono>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -31,6 +33,30 @@
 #include "user_change_monitor.h"
 
 namespace DistributedDB {
+// Sentinel-wrapped storage for timer finalizers. Detects in-place corruption of the heap node
+// holding the box and prints a DFX log (tag/timerId/magics). On detected corruption the original
+// flow is kept: the finalizer is still copied/destroyed/invoked as before, crashing exactly where
+// the pre-patch code crashed — the DFX log is the only added behavior.
+struct FinalizerBox {
+    static constexpr uint64_t MAGIC_HEAD = 0x5AF1EAD5C3B2A197ULL;
+    static constexpr uint64_t MAGIC_TAIL = 0x791A2B3C5DA0F1E5ULL;
+    static constexpr size_t TAG_MAX_LEN = 32; // 31 usable chars + terminal NUL
+
+    // Tag sits beside head so that backward underflow stomps (which hit the node tail first)
+    // leave it intact for the forensic log.
+    uint64_t head_ = MAGIC_HEAD;
+    char tag_[TAG_MAX_LEN] = {0};
+    TimerFinalizer finalizer_;
+    uint64_t tail_ = MAGIC_TAIL;
+
+    FinalizerBox() = default;
+
+    bool Intact() const
+    {
+        return head_ == MAGIC_HEAD && tail_ == MAGIC_TAIL;
+    }
+};
+
 class RuntimeContextImpl final : public RuntimeContext {
 public:
     RuntimeContextImpl();
@@ -45,7 +71,7 @@ public:
     int GetLocalIdentity(std::string &outTarget) override;
     // Add and start a timer.
     int SetTimer(int milliSeconds, const TimerAction &action,
-        const TimerFinalizer &finalizer, TimerId &timerId) override;
+        const TimerFinalizer &finalizer, const std::string &timerTag, TimerId &timerId) override;
 
     // Modify the interval of the timer.
     int ModifyTimer(TimerId timerId, int milliSeconds) override;
@@ -199,6 +225,15 @@ public:
     void ClearOnlineLabel() override;
 
     int SetDataFlowCheckCallback(const DataFlowCheckCallback &callback) override;
+#ifdef RUNNING_ON_TESTCASE
+    // Test-only helpers to simulate in-place corruption of the finalizer storage.
+    void CorruptFinalizerBoxForTest(TimerId timerId);
+
+    void SweepFinalizerBoxesForTest();
+
+    std::string GetTimerTagForTest(TimerId timerId) const;
+#endif
+
 private:
     int PrepareLoop(IEventLoop *&loop);
     int AllocTimerId(IEvent *evTimer, TimerId &timerId);
@@ -206,7 +241,18 @@ private:
     std::shared_ptr<SubscribeRecorder> GetSubscribeRecorder();
 
     int SetTimerByThreadPool(int milliSeconds, const TimerAction &action,
-        const TimerFinalizer &finalizer, bool allocTimerId, TimerId &timerId);
+        const TimerFinalizer &finalizer, const std::string &timerTag, TimerId &timerId);
+
+    // Re-arm an existing timer after its action ran. The finalizer box is left in place:
+    // no erase/reinsert of the map node and no copy of the finalizer on the periodic hot path.
+    int ReArmTimerByThreadPool(int milliSeconds, const TimerAction &action, TimerId timerId);
+
+    // The three methods below require timerTaskLock_ to be held by the caller.
+    void StoreFinalizerLocked(TimerId timerId, const TimerFinalizer &finalizer, const std::string &timerTag);
+
+    TimerFinalizer TakeFinalizerLocked(TimerId timerId);
+
+    void SweepFinalizerBoxesLocked();
 
     int ModifyTimerByThreadPool(TimerId timerId, int milliSeconds);
 
@@ -283,7 +329,8 @@ private:
 
     mutable std::mutex timerTaskLock_;
     std::map<TimerId, TaskId> taskIds_;
-    std::map<TimerId, TimerFinalizer> timerFinalizers_;
+    std::map<TimerId, FinalizerBox> timerFinalizers_;
+    std::chrono::steady_clock::time_point nextFinalizerSweepTime_; // guarded by timerTaskLock_
 
     mutable std::shared_mutex dataTranslateLock_;
     std::shared_ptr<ICloudDataTranslate> dataTranslate_;

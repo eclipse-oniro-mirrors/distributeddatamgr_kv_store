@@ -22,6 +22,7 @@
 #include "kv_store_errno.h"
 #include "log_print.h"
 #include "network_adapter.h"
+#include "securec.h"
 #include "thread_pool_stub.h"
 
 namespace DistributedDB {
@@ -192,13 +193,13 @@ int RuntimeContextImpl::GetLocalIdentity(std::string &outTarget)
 
 // Add and start a timer.
 int RuntimeContextImpl::SetTimer(int milliSeconds, const TimerAction &action,
-    const TimerFinalizer &finalizer, TimerId &timerId)
+    const TimerFinalizer &finalizer, const std::string &timerTag, TimerId &timerId)
 {
     timerId = 0;
     if ((milliSeconds < 0) || !action) {
         return -E_INVALID_ARGS;
     }
-    int errCode = SetTimerByThreadPool(milliSeconds, action, finalizer, true, timerId);
+    int errCode = SetTimerByThreadPool(milliSeconds, action, finalizer, timerTag, timerId);
     if (errCode != -E_NOT_SUPPORT) {
         return errCode;
     }
@@ -1033,32 +1034,138 @@ std::shared_ptr<IThreadPool> RuntimeContextImpl::GetThreadPool() const
     return ThreadPoolStub::GetInstance().GetThreadPool();
 }
 
+namespace {
+constexpr int FINALIZER_SWEEP_INTERVAL_SECONDS = 5;
+}
+
+void RuntimeContextImpl::StoreFinalizerLocked(TimerId timerId, const TimerFinalizer &finalizer,
+    const std::string &timerTag)
+{
+    auto [iter, inserted] = timerFinalizers_.try_emplace(timerId);
+    FinalizerBox &box = iter->second;
+    if (!inserted && !box.Intact()) {
+        LOGE("[TimerRegistry] overwritten box corrupted, keep original flow, timerId=%" PRIu64
+            ", tag=%.31s, head=%" PRIx64 ", tail=%" PRIx64, timerId, box.tag_, box.head_, box.tail_);
+    }
+    box.head_ = FinalizerBox::MAGIC_HEAD;
+    box.tail_ = FinalizerBox::MAGIC_TAIL;
+    (void)strncpy_s(box.tag_, FinalizerBox::TAG_MAX_LEN, timerTag.c_str(), FinalizerBox::TAG_MAX_LEN - 1);
+    // Original assignment semantics: destroys the old value first, exactly as the pre-patch
+    // code did (a truly corrupted old value crashes right after the DFX log above).
+    box.finalizer_ = finalizer;
+}
+
+TimerFinalizer RuntimeContextImpl::TakeFinalizerLocked(TimerId timerId)
+{
+    auto iter = timerFinalizers_.find(timerId);
+    if (iter == timerFinalizers_.end()) {
+        return nullptr;
+    }
+    TimerFinalizer finalizer = nullptr;
+    if (iter->second.Intact()) {
+        // Healthy path: move out; no copy construction, no node churn on the periodic hot path.
+        finalizer = std::move(iter->second.finalizer_);
+    } else {
+        LOGE("[TimerRegistry] box corrupted, keep original flow, timerId=%" PRIu64 ", tag=%.31s, head=%" PRIx64
+            ", tail=%" PRIx64 ", boxCount=%zu",
+            iter->first, iter->second.tag_, iter->second.head_, iter->second.tail_, timerFinalizers_.size());
+        // Keep the original flow: copy the (possibly corrupted) finalizer out exactly as the
+        // pre-patch code did — a truly corrupted value crashes here, right after the DFX log.
+        finalizer = iter->second.finalizer_;
+    }
+    timerFinalizers_.erase(iter);
+    return finalizer;
+}
+
+void RuntimeContextImpl::SweepFinalizerBoxesLocked()
+{
+    auto now = std::chrono::steady_clock::now();
+    if (now < nextFinalizerSweepTime_) {
+        return;
+    }
+    nextFinalizerSweepTime_ = now + std::chrono::seconds(FINALIZER_SWEEP_INTERVAL_SECONDS);
+    int detectedCount = 0;
+    for (const auto &entry : timerFinalizers_) { // const: the sweep only detects and reports
+        if (!entry.second.Intact()) {
+            LOGE("[TimerRegistry] sweep found corrupted box, timerId=%" PRIu64 ", tag=%.31s, head=%" PRIx64
+                ", tail=%" PRIx64 ", boxCount=%zu, detectedCount=%d",
+                entry.first, entry.second.tag_, entry.second.head_, entry.second.tail_,
+                timerFinalizers_.size(), detectedCount);
+            detectedCount++;
+        }
+    }
+    if (detectedCount > 0) {
+        LOGE("[TimerRegistry] sweep detected %d corrupted finalizer box(es)", detectedCount);
+    }
+}
+
+#ifdef RUNNING_ON_TESTCASE
+void RuntimeContextImpl::CorruptFinalizerBoxForTest(TimerId timerId)
+{
+    std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+    auto iter = timerFinalizers_.find(timerId);
+    if (iter != timerFinalizers_.end()) {
+        iter->second.head_ = 0; // simulate the observed stomp: value area zeroed
+        iter->second.tail_ = 0;
+    }
+}
+
+void RuntimeContextImpl::SweepFinalizerBoxesForTest()
+{
+    std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+    nextFinalizerSweepTime_ = std::chrono::steady_clock::time_point();
+    SweepFinalizerBoxesLocked();
+}
+
+std::string RuntimeContextImpl::GetTimerTagForTest(TimerId timerId) const
+{
+    std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+    auto iter = timerFinalizers_.find(timerId);
+    if (iter == timerFinalizers_.end()) {
+        return "";
+    }
+    return std::string(iter->second.tag_);
+}
+#endif
+
 int RuntimeContextImpl::SetTimerByThreadPool(int milliSeconds, const TimerAction &action,
-    const TimerFinalizer &finalizer, bool allocTimerId, TimerId &timerId)
+    const TimerFinalizer &finalizer, const std::string &timerTag, TimerId &timerId)
 {
     std::shared_ptr<IThreadPool> threadPool = GetThreadPool();
     if (threadPool == nullptr) {
         return -E_NOT_SUPPORT;
     }
-    int errCode = E_OK;
-    if (allocTimerId) {
-        errCode = AllocTimerId(nullptr, timerId);
-    } else {
-        std::lock_guard<std::mutex> autoLock(timerTaskLock_);
-        if (taskIds_.find(timerId) == taskIds_.end()) {
-            LOGD("timer has been remove");
-            return -E_NO_SUCH_ENTRY;
-        }
-    }
+    int errCode = AllocTimerId(nullptr, timerId);
     if (errCode != E_OK) {
         return errCode;
     }
     std::lock_guard<std::mutex> autoLock(timerTaskLock_);
-    if (!allocTimerId && taskIds_.find(timerId) == taskIds_.end()) {
-        LOGD("timer has been remove again");
+    SweepFinalizerBoxesLocked();
+    StoreFinalizerLocked(timerId, finalizer, timerTag);
+    Duration duration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::milliseconds(milliSeconds));
+    TaskId taskId = threadPool->Execute([milliSeconds, action, timerId, this]() {
+        ThreadPoolTimerAction(milliSeconds, action, timerId);
+    }, duration);
+    taskIds_[timerId] = taskId;
+    return E_OK;
+}
+
+int RuntimeContextImpl::ReArmTimerByThreadPool(int milliSeconds, const TimerAction &action, TimerId timerId)
+{
+    std::shared_ptr<IThreadPool> threadPool = GetThreadPool();
+    if (threadPool == nullptr) {
+        return -E_NOT_SUPPORT;
+    }
+    std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+    if (taskIds_.find(timerId) == taskIds_.end()) {
+        LOGD("timer has been removed");
         return -E_NO_SUCH_ENTRY;
     }
-    timerFinalizers_[timerId] = finalizer;
+    if (timerFinalizers_.find(timerId) == timerFinalizers_.end()) {
+        LOGD("timer has been finalized");
+        return -E_NO_SUCH_ENTRY;
+    }
     Duration duration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::milliseconds(milliSeconds));
     TaskId taskId = threadPool->Execute([milliSeconds, action, timerId, this]() {
@@ -1110,8 +1217,8 @@ void RuntimeContextImpl::RemoveTimerByThreadPool(TimerId timerId, bool wait)
     TimerFinalizer timerFinalizer = nullptr;
     if (removeBeforeExecute) {
         std::lock_guard<std::mutex> autoLock(timerTaskLock_);
-        timerFinalizer = timerFinalizers_[timerId];
-        timerFinalizers_.erase(timerId);
+        SweepFinalizerBoxesLocked();
+        timerFinalizer = TakeFinalizerLocked(timerId);
     }
     if (timerFinalizer) {
         timerFinalizer();
@@ -1124,24 +1231,27 @@ void RuntimeContextImpl::ThreadPoolTimerAction(int milliSeconds, const TimerActi
     bool timerExist = true;
     {
         std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+        SweepFinalizerBoxesLocked();
         if (timerFinalizers_.find(timerId) == timerFinalizers_.end()) {
             LOGD("Timer has been finalize");
             return;
         }
-        timerFinalizer = timerFinalizers_[timerId];
-        timerFinalizers_.erase(timerId);
         if (taskIds_.find(timerId) == taskIds_.end()) {
             LOGD("Timer has been removed");
             timerExist = false;
+            // Finalize path only: move the finalizer out; never copy it.
+            timerFinalizer = TakeFinalizerLocked(timerId);
         }
+        // Re-arm path: the box stays in place, so the periodic path does not churn the map node
+        // and does not copy (nor invoke) the stored std::function.
     }
-    if (timerExist && action(timerId) == E_OK) {
-        // schedule task again
-        int errCode = SetTimerByThreadPool(milliSeconds, action, timerFinalizer, false, timerId);
-        if (errCode == E_OK) {
+    if (timerExist) {
+        if (action(timerId) == E_OK && ReArmTimerByThreadPool(milliSeconds, action, timerId) == E_OK) {
             return;
         }
-        LOGW("[RuntimeContext] create timer failed %d", errCode);
+        // Timer was removed concurrently or the pool is gone: take the finalizer out now.
+        std::lock_guard<std::mutex> autoLock(timerTaskLock_);
+        timerFinalizer = TakeFinalizerLocked(timerId);
     }
     if (timerFinalizer) {
         timerFinalizer();

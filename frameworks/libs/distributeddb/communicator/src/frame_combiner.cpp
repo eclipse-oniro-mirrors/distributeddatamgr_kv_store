@@ -33,7 +33,8 @@ void FrameCombiner::Initialize()
     TimerFinalizer finalizer = [this]() {
         timerRemovedIndicator_.SendSemaphore();
     };
-    int errCode = context->SetTimer(COMBINER_SURVAIL_PERIOD_IN_MILLISECOND, action, finalizer, timerId_);
+    int errCode = context->SetTimer(COMBINER_SURVAIL_PERIOD_IN_MILLISECOND, action, finalizer,
+        "FrameCombinerSurveillance", timerId_);
     if (errCode != E_OK) {
         LOGE("[Combiner][Init] Set timer fail, errCode=%d.", errCode);
         return;

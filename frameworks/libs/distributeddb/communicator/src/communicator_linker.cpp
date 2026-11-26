@@ -233,7 +233,7 @@ void CommunicatorLinker::SuspendByOnceTimer(const std::function<void(void)> &inA
         // Note: inAction should be captured by value (must not by reference)
         inAction();
         return -E_END_TIMER;
-    }, nullptr, thisTimerId);
+    }, nullptr, "CommunicatorLinkerSuspend", thisTimerId);
     if (errCode == E_OK) {
         return;
     }

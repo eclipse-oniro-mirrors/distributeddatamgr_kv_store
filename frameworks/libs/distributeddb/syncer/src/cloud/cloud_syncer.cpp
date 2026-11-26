@@ -1591,7 +1591,7 @@ int CloudSyncer::StartHeartBeatTimer(int period, TaskId taskId)
     int errCode = RuntimeContext::GetInstance()->SetTimer(period, [this, taskId](TimerId timerId) {
         HeartBeat(timerId, taskId);
         return E_OK;
-    }, nullptr, timerId);
+    }, nullptr, "CloudSyncerHeartBeat", timerId);
     if (errCode != E_OK) {
         LOGE("[CloudSyncer] HeartBeat timer start failed %d", errCode);
         // roll back the counters, no callback can be in flight since the timer never started
