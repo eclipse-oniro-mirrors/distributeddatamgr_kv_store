@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright (c) 2022 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -535,5 +535,307 @@ HWTEST_F(TypesUtilTest, BackupInfoSerialization010, TestSize.Level0)
     ASSERT_EQ(backupIn.encrypt, backupOut.encrypt);
     ASSERT_EQ(backupIn.isCheckIntegrity, backupOut.isCheckIntegrity);
     ASSERT_EQ(backupIn.subUser, backupOut.subUser);
+}
+
+// ASSERT_* would return from this helper instead of the test, so use EXPECT_*.
+static void ExpectOptionsEqual(const Options &expected, const Options &actual)
+{
+    EXPECT_EQ(expected.createIfMissing, actual.createIfMissing);
+    EXPECT_EQ(expected.encrypt, actual.encrypt);
+    EXPECT_EQ(expected.persistent, actual.persistent);
+    EXPECT_EQ(expected.backup, actual.backup);
+    EXPECT_EQ(expected.autoSync, actual.autoSync);
+    EXPECT_EQ(expected.syncable, actual.syncable);
+    EXPECT_EQ(expected.securityLevel, actual.securityLevel);
+    EXPECT_EQ(expected.area, actual.area);
+    EXPECT_EQ(expected.kvStoreType, actual.kvStoreType);
+    EXPECT_EQ(expected.dataType, actual.dataType);
+    EXPECT_EQ(expected.isNeedCompress, actual.isNeedCompress);
+    EXPECT_EQ(expected.isPublic, actual.isPublic);
+    EXPECT_EQ(expected.subUser, actual.subUser);
+    EXPECT_EQ(expected.isCustomDir, actual.isCustomDir);
+    EXPECT_EQ(expected.dumpStackOnFileDeletion, actual.dumpStackOnFileDeletion);
+    EXPECT_EQ(expected.schema, actual.schema);
+    EXPECT_EQ(expected.hapName, actual.hapName);
+    EXPECT_EQ(expected.baseDir, actual.baseDir);
+    EXPECT_EQ(expected.cloudConfig.enableCloud, actual.cloudConfig.enableCloud);
+    EXPECT_EQ(expected.cloudConfig.autoSync, actual.cloudConfig.autoSync);
+    EXPECT_EQ(expected.cloudConfig.filterMode, actual.cloudConfig.filterMode);
+    EXPECT_EQ(expected.authType, actual.authType);
+}
+
+/**
+ * @tc.name: OptionsSerialization001
+ * @tc.desc: test Options serialization round-trip with default values
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsSerialization001, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options optionsIn;
+    ASSERT_TRUE(ITypesUtil::Marshal(parcel, optionsIn));
+    Options optionsOut;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, optionsOut));
+    ExpectOptionsEqual(optionsIn, optionsOut);
+}
+
+/**
+ * @tc.name: OptionsSerialization002
+ * @tc.desc: test Options serialization round-trip with all fields set
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsSerialization002, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options optionsIn;
+    optionsIn.createIfMissing = false;
+    optionsIn.encrypt = true;
+    optionsIn.persistent = false;
+    optionsIn.backup = false;
+    optionsIn.autoSync = true;
+    optionsIn.syncable = false;
+    optionsIn.securityLevel = SecurityLevel::S3;
+    optionsIn.area = Area::EL2;
+    optionsIn.kvStoreType = KvStoreType::SINGLE_VERSION;
+    optionsIn.isNeedCompress = false;
+    optionsIn.dataType = DataType::TYPE_STATICS;
+    optionsIn.isPublic = true;
+    optionsIn.subUser = 100;
+    optionsIn.isCustomDir = true;
+    optionsIn.dumpStackOnFileDeletion = true;
+    optionsIn.schema = "test_schema";
+    optionsIn.hapName = "com.example.app";
+    optionsIn.baseDir = "/data/test/base";
+    optionsIn.cloudConfig.enableCloud = true;
+    optionsIn.cloudConfig.autoSync = true;
+    optionsIn.cloudConfig.filterMode = 1;
+    optionsIn.authType = AuthType::IDENTICAL_ACCOUNT;
+    ASSERT_TRUE(ITypesUtil::Marshal(parcel, optionsIn));
+    Options optionsOut;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, optionsOut));
+    ExpectOptionsEqual(optionsIn, optionsOut);
+}
+
+/**
+ * @tc.name: OptionsSerialization003
+ * @tc.desc: test Options serialization with low boundary enum values
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsSerialization003, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options optionsIn;
+    optionsIn.securityLevel = SecurityLevel::INVALID_LABEL;
+    optionsIn.area = Area::EL0;
+    optionsIn.kvStoreType = KvStoreType::DEVICE_COLLABORATION;
+    optionsIn.dataType = DataType::TYPE_STATICS;
+    ASSERT_TRUE(ITypesUtil::Marshal(parcel, optionsIn));
+    Options optionsOut;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, optionsOut));
+    ASSERT_EQ(optionsOut.securityLevel, SecurityLevel::INVALID_LABEL);
+    ASSERT_EQ(optionsOut.area, Area::EL0);
+    ASSERT_EQ(optionsOut.kvStoreType, KvStoreType::DEVICE_COLLABORATION);
+    ASSERT_EQ(optionsOut.dataType, DataType::TYPE_STATICS);
+}
+
+/**
+ * @tc.name: OptionsSerialization004
+ * @tc.desc: test Options serialization with high boundary enum values
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsSerialization004, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options optionsIn;
+    optionsIn.securityLevel = SecurityLevel::S4;
+    optionsIn.area = Area::EL4;
+    optionsIn.kvStoreType = KvStoreType::INVALID_TYPE;
+    optionsIn.dataType = DataType::TYPE_DYNAMICAL;
+    ASSERT_TRUE(ITypesUtil::Marshal(parcel, optionsIn));
+    Options optionsOut;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, optionsOut));
+    ASSERT_EQ(optionsOut.securityLevel, SecurityLevel::S4);
+    ASSERT_EQ(optionsOut.area, Area::EL4);
+    ASSERT_EQ(optionsOut.kvStoreType, KvStoreType::INVALID_TYPE);
+    ASSERT_EQ(optionsOut.dataType, DataType::TYPE_DYNAMICAL);
+}
+
+static bool MarshalOptionsWithEnums(MessageParcel &parcel, const Options &opt,
+    int32_t securityLevel, int32_t area, int32_t kvStoreType, uint32_t dataType)
+{
+    return ITypesUtil::Marshal(parcel, opt.schema, opt.hapName, opt.policies,
+        opt.cloudConfig.enableCloud, opt.cloudConfig.autoSync,
+        opt.cloudConfig.filterMode, opt.authType, opt.baseDir,
+        opt.createIfMissing, opt.encrypt, opt.persistent, opt.backup,
+        opt.autoSync, opt.syncable, securityLevel, area,
+        kvStoreType, opt.isNeedCompress,
+        dataType, opt.isPublic, opt.subUser, opt.isCustomDir, opt.dumpStackOnFileDeletion);
+}
+
+/**
+ * @tc.name: OptionsValidation001
+ * @tc.desc: test Options unmarshalling rejects securityLevel above S4
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation001, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        static_cast<int32_t>(SecurityLevel::S4) + 1, opt.area,
+        static_cast<int32_t>(opt.kvStoreType), static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation002
+ * @tc.desc: test Options unmarshalling rejects securityLevel below INVALID_LABEL
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation002, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        static_cast<int32_t>(SecurityLevel::INVALID_LABEL) - 1, opt.area,
+        static_cast<int32_t>(opt.kvStoreType), static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation003
+ * @tc.desc: test Options unmarshalling accepts area EL4+1 (el5 store for EL4 app)
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation003, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        opt.securityLevel, static_cast<int32_t>(Area::EL4) + 1,
+        static_cast<int32_t>(opt.kvStoreType), static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, output));
+    ASSERT_EQ(output.area, static_cast<int32_t>(Area::EL4) + 1);
+}
+
+/**
+ * @tc.name: OptionsValidation004
+ * @tc.desc: test Options unmarshalling passes area through without range check
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation004, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        opt.securityLevel, static_cast<int32_t>(Area::EL0) - 1,
+        static_cast<int32_t>(opt.kvStoreType), static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_TRUE(ITypesUtil::Unmarshal(parcel, output));
+    ASSERT_EQ(output.area, static_cast<int32_t>(Area::EL0) - 1);
+}
+
+/**
+ * @tc.name: OptionsValidation005
+ * @tc.desc: test Options unmarshalling rejects kvStoreType above INVALID_TYPE
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation005, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        opt.securityLevel, opt.area,
+        static_cast<int32_t>(KvStoreType::INVALID_TYPE) + 1,
+        static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation006
+ * @tc.desc: test Options unmarshalling rejects kvStoreType below DEVICE_COLLABORATION
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation006, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        opt.securityLevel, opt.area,
+        static_cast<int32_t>(KvStoreType::DEVICE_COLLABORATION) - 1,
+        static_cast<uint32_t>(opt.dataType)));
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation007
+ * @tc.desc: test Options unmarshalling rejects dataType above TYPE_DYNAMICAL
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation007, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options opt;
+    ASSERT_TRUE(MarshalOptionsWithEnums(parcel, opt,
+        opt.securityLevel, opt.area,
+        static_cast<int32_t>(opt.kvStoreType),
+        static_cast<uint32_t>(DataType::TYPE_DYNAMICAL) + 1));
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation008
+ * @tc.desc: test Options unmarshalling fails on empty parcel
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation008, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: OptionsValidation009
+ * @tc.desc: test Options unmarshalling fails on partial parcel (only schema written)
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, OptionsValidation009, TestSize.Level1)
+{
+    MessageParcel parcel;
+    parcel.WriteString("partial_data");
+    Options output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: BackupInfoSerialization011
+ * @tc.desc: test BackupInfo unmarshalling fails on empty parcel
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, BackupInfoSerialization011, TestSize.Level1)
+{
+    MessageParcel parcel;
+    BackupInfo output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
+}
+
+/**
+ * @tc.name: BackupInfoSerialization012
+ * @tc.desc: test BackupInfo unmarshalling fails on partial parcel (only name written)
+ * @tc.type: FUNC
+ */
+HWTEST_F(TypesUtilTest, BackupInfoSerialization012, TestSize.Level1)
+{
+    MessageParcel parcel;
+    parcel.WriteString("partial_name");
+    BackupInfo output;
+    ASSERT_FALSE(ITypesUtil::Unmarshal(parcel, output));
 }
 }
