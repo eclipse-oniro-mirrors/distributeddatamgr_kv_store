@@ -161,7 +161,7 @@ void EventLoopEpoll::EpollWokenUp()
                 continue;
             }
             if (errCode != -EAGAIN) {
-                LOGE("Clear loop wake up data failed, err:'%d'", errCode);
+                LOGE("loop wake up data failed, err:'%d'", errCode);
             }
         }
         break;
@@ -276,7 +276,7 @@ int EventLoopEpoll::ModifyEvent(EventImpl *event, bool isAdd, EventsMask events)
 
     int errCode = EpollCtl(EPOLL_CTL_MOD, event, newEvents);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("Modify fd in epoll set failed, err:'%d'", errCode);
+        LOGE("fd in epoll set failed, err:'%d'", errCode);
         return errCode;
     }
     return E_OK;

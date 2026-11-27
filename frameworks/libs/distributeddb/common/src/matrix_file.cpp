@@ -19,7 +19,6 @@
 #include <filesystem>
 #include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #ifndef _WIN32
 #include <sys/mman.h>
 #endif
@@ -29,6 +28,7 @@
 #include "log_print.h"
 #include "platform_specific.h"
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 namespace DistributedDB {
 
 MatrixFile::MatrixFile()
@@ -37,7 +37,7 @@ MatrixFile::MatrixFile()
 MatrixFile::~MatrixFile()
 {
     if (fd_ >= 0) {
-        (void)fdsan_close_with_tag(fd_, FDSAN_TAG_DISTRIBUTEDDB);
+        OS::CloseFileWithTag(fd_);
         fd_ = -1;
     }
 
@@ -54,18 +54,19 @@ int MatrixFile::AcquireWithRetry(const std::string &path)
     std::string realPath;
     int errCode = GetAndCheckRealPath(path, realPath);
     if (errCode != E_OK) {
-        LOGE("[AcquireWithRetry] Get real path err: %d, %s", errCode,
+        LOGE("Get real path err: %d, %s", errCode,
             DBCommon::StringMiddleMaskingWithLen(path).c_str());
         return errCode;
     }
 
     int fd = open(realPath.c_str(), O_RDWR);
     if (fd < 0) {
-        LOGE("[AcquireWithRetry] Open matrix file err: %d, %s", errno,
+        LOGE("Open matrix file err: %d, %s", errno,
             DBCommon::StringMiddleMaskingWithLen(path).c_str());
         return -E_INVALID_FILE;
     }
-    fdsan_exchange_owner_tag(fd, 0, FDSAN_TAG_DISTRIBUTEDDB);
+    uint64_t ownerTag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
+    fdsan_exchange_owner_tag(fd, 0, ownerTag);
     fd_ = fd;
     return E_OK;
 }
@@ -84,7 +85,7 @@ int MatrixFile::WriteMatrixFile(const std::vector<uint64_t> &indexes) const
 
 #ifndef _WIN32
     if (msync(filePtr_, MATRIX_FILE_SIZE, MS_SYNC) != 0) {
-        LOGE("[WriteMatrixFile] msync err: %d", errno);
+        LOGE("msync err: %d", errno);
         return -E_SYSTEM_API_FAIL;
     }
 #endif
@@ -102,13 +103,13 @@ int MatrixFile::MapMatrixFile()
 #ifndef _WIN32
     void *statusData = mmap(nullptr, MATRIX_FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
     if (statusData == MAP_FAILED) {
-        LOGE("[MapMatrixFile] mmap err: %d, size: %zu", errno, MATRIX_FILE_SIZE);
+        LOGE("mmap err: %d, size: %zu", errno, MATRIX_FILE_SIZE);
         return -E_SYSTEM_API_FAIL;
     }
 
     int errCode = madvise(statusData, MATRIX_FILE_SIZE, MADV_RANDOM);
     if (errCode != 0) {
-        LOGE("[MapMatrixFile] madvise err: %d", errno);
+        LOGE("madvise err: %d", errno);
         munmap(statusData, MATRIX_FILE_SIZE);
         return -E_SYSTEM_API_FAIL;
     }
@@ -116,7 +117,7 @@ int MatrixFile::MapMatrixFile()
     filePtr_ = static_cast<uint64_t *>(statusData);
     return E_OK;
 #else
-    LOGE("[MapMatrixFile] mmap is not supported on windows");
+    LOGE("mmap is not supported on windows");
     return -E_NOT_SUPPORT;
 #endif
 }
@@ -133,20 +134,21 @@ int MatrixFile::GetAndCheckRealPath(const std::string &src, std::string &out) co
 {
     int errCode = OS::GetRealPath(src, out);
     if (errCode != E_OK) {
-        LOGE("[GetAndCheckRealPath] File path is wrong, errCode: %d", errCode);
+        LOGE("File path is wrong, errCode: %d", errCode);
         return -E_INVALID_FILE;
     }
 
     struct stat st;
     if (stat(out.c_str(), &st) == -1) {
-        LOGE("[GetAndCheckRealPath] Check file stat err: %d", errno);
+        LOGE("Check file stat err: %d", errno);
         return -E_INVALID_FILE;
     }
 
     if (st.st_size != static_cast<int64_t>(MATRIX_FILE_SIZE)) {
-        LOGE("[GetAndCheckRealPath] File size err, expected: %zu, actual: %ld", MATRIX_FILE_SIZE, st.st_size);
+        LOGE("File size err, expected: %zu, actual: %ld", MATRIX_FILE_SIZE, st.st_size);
         return -E_INVALID_FILE;
     }
     return E_OK;
 }
 }   // DistributedDB
+#endif  // USE_DISTRIBUTEDDB_CLOUD

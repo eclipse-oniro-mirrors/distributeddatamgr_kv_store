@@ -170,23 +170,23 @@ int ParamCheckUtils::CheckAndTransferAutoLaunchParam(const AutoLaunchParam &para
 {
     if ((param.option.notifier && !ParamCheckUtils::CheckConflictNotifierType(param.option.conflictType)) ||
         (!param.option.notifier && param.option.conflictType != 0)) {
-        LOGE("[AutoLaunch] CheckConflictNotifierType is invalid.");
+        LOGE("[AutoLaunch] conflict notifier type is invalid.");
         return -E_INVALID_ARGS;
     }
     if (!ParamCheckUtils::CheckStoreParameter(param.storeId, param.appId, param.userId, false, param.subUser)) {
-        LOGE("[AutoLaunch] CheckStoreParameter is invalid.");
+        LOGE("[AutoLaunch] check store parameter is invalid in param check.");
         return -E_INVALID_ARGS;
     }
 
     const AutoLaunchOption &option = param.option;
     if (!ParamCheckUtils::CheckSecOption(option.secOption)) {
-        LOGE("[AutoLaunch] CheckSecOption is invalid.");
+        LOGE("[AutoLaunch] sec option is invalid.");
         return -E_INVALID_ARGS;
     }
 
     if (option.isEncryptedDb) {
         if (!ParamCheckUtils::CheckEncryptedParameter(option.cipher, option.passwd)) {
-            LOGE("[AutoLaunch] CheckEncryptedParameter is invalid.");
+            LOGE("[AutoLaunch] encrypted parameter is invalid.");
             return -E_INVALID_ARGS;
         }
     }
@@ -194,7 +194,7 @@ int ParamCheckUtils::CheckAndTransferAutoLaunchParam(const AutoLaunchParam &para
     if (!param.option.schema.empty()) {
         schemaObject.ParseFromSchemaString(param.option.schema);
         if (!schemaObject.IsSchemaValid()) {
-            LOGE("[AutoLaunch] ParseFromSchemaString is invalid.");
+            LOGE("[AutoLaunch] schema string is invalid.");
             return -E_INVALID_SCHEMA;
         }
     }
@@ -205,7 +205,7 @@ int ParamCheckUtils::CheckAndTransferAutoLaunchParam(const AutoLaunchParam &para
     }
 
     if (!ParamCheckUtils::CheckDataDir(param.option.dataDir, canonicalDir)) {
-        LOGE("[AutoLaunch] CheckDataDir is invalid.");
+        LOGE("[AutoLaunch] data dir is invalid.");
         return -E_INVALID_ARGS;
     }
     return E_OK;
@@ -224,7 +224,7 @@ uint8_t ParamCheckUtils::GetValidCompressionRate(uint8_t compressionRate)
 bool ParamCheckUtils::CheckTableReference(const std::vector<TableReferenceProperty> &tableReferenceProperty)
 {
     if (tableReferenceProperty.empty()) {
-        LOGD("[CheckTableReference] empty");
+        LOGD("table reference is empty");
         return true;
     }
 
@@ -233,7 +233,7 @@ bool ParamCheckUtils::CheckTableReference(const std::vector<TableReferenceProper
     int index = 0;
     for (const auto &item : tableReferenceProperty) {
         if (item.sourceTableName.empty() || item.targetTableName.empty() || item.columns.empty()) {
-            LOGE("[CheckTableReference] table name or column is empty");
+            LOGE("table name or column is empty");
             return false;
         }
         std::vector<int> vec;
@@ -247,14 +247,14 @@ bool ParamCheckUtils::CheckTableReference(const std::vector<TableReferenceProper
             }
         }
         if (std::find(dependency.begin(), dependency.end(), vec) != dependency.end()) {
-            LOGE("[CheckTableReference] set multiple reference for two tables is not support.");
+            LOGE("set multiple reference for two tables is not support.");
             return false;
         }
         dependency.emplace_back(vec);
     }
 
     if (DBCommon::IsCircularDependency(index, dependency)) {
-        LOGE("[CheckTableReference] circular reference is not support.");
+        LOGE("circular reference is not support.");
         return false;
     }
     return true;
@@ -271,14 +271,14 @@ bool ParamCheckUtils::CheckSharedTableName(const DataBaseSchema &schema)
             continue;
         }
         if (tableSchema.sharedTableName == tableSchema.name) {
-            LOGE("[CheckSharedTableName] Shared table name and table name are same.");
+            LOGE("Shared table name and table name are same.");
             return false;
         }
         if (sharedTableNames.find(tableSchema.sharedTableName) != sharedTableNames.end() ||
             sharedTableNames.find(tableSchema.name) != sharedTableNames.end() ||
             tableNames.find(tableSchema.sharedTableName) != tableNames.end() ||
             tableNames.find(tableSchema.name) != tableNames.end()) {
-            LOGE("[CheckSharedTableName] Shared table names or table names are duplicate.");
+            LOGE("Shared table names or table names are duplicate.");
             return false;
         }
         if (!CheckRelationalTableName(tableSchema.sharedTableName)) {
@@ -290,7 +290,7 @@ bool ParamCheckUtils::CheckSharedTableName(const DataBaseSchema &schema)
         for (const auto &field : tableSchema.fields) {
             if (fields.find(field.colName) != fields.end() || field.colName == CloudDbConstant::CLOUD_OWNER ||
                 field.colName == CloudDbConstant::CLOUD_PRIVILEGE) {
-                LOGE("[CheckSharedTableName] fields are duplicate.");
+                LOGE("fields are duplicate.");
                 return false;
             }
             fields.insert(field.colName);
@@ -323,6 +323,33 @@ bool ParamCheckUtils::IsSchemaTablesEmpty(const DistributedSchema &schema)
     }
     return false;
 }
+
+namespace {
+bool IsTablePolicyInvalid(const TableSyncPolicy &policy)
+{
+    if (policy.tableName.empty()) {
+        LOGE("Table name in tableSyncPolicies is empty.");
+        return true;
+    }
+    for (const auto &field : policy.fieldSyncPolicies) {
+        if (field.colName.empty()) {
+            LOGE("Field name in tableSyncPolicies is empty.");
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+bool ParamCheckUtils::IsSchemaSyncPoliciesInvalid(const DistributedSchema &schema)
+{
+    for (const auto &policy : schema.tableSyncPolicies) {
+        if (IsTablePolicyInvalid(policy)) {
+            return true;
+        }
+    }
+    return false;
+}
     
 int ParamCheckUtils::FilterTableRemoveMap(std::map<std::string, std::vector<std::string>> &filterTableMap)
 {
@@ -330,7 +357,7 @@ int ParamCheckUtils::FilterTableRemoveMap(std::map<std::string, std::vector<std:
         const std::string &tableName = iter.first;
         std::vector<std::string> &keepDevices = iter.second;
         if (tableName.empty() || !ParamCheckUtils::CheckRelationalTableName(tableName)) {
-            LOGE("[CheckClearMap] invalid tableName, %s",
+            LOGE("filter table map invalid tableName, %s",
                 DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
             return -E_INVALID_ARGS;
         }
@@ -348,13 +375,13 @@ int ParamCheckUtils::CheckDevices(std::vector<std::string> &devices)
     std::string localDeviceId;
     int errCode = RuntimeContext::GetInstance()->GetLocalIdentity(localDeviceId);
     if (errCode != E_OK) {
-        LOGE("[CheckDevices] get local identity failed %d", errCode);
+        LOGE("get local identity failed %d", errCode);
         return errCode;
     }
     bool hasLocalDeviceId = false;
     for (auto &device : devices) {
         if (device.empty() || device.length() > DBConstant::MAX_DEV_LENGTH) {
-            LOGE("[CheckDevices] invalid devices item, %s",
+            LOGE("invalid devices item, %s",
                 DBCommon::StringMiddleMaskingWithLen(device).c_str());
             return -E_INVALID_ARGS;
         }

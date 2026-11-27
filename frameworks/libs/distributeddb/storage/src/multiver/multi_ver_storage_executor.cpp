@@ -1165,7 +1165,7 @@ int MultiVerStorageExecutor::AllocNewCommitId(CommitID &commitId) const
 {
     // Only for allocate for temporary.
     commitId.resize(COMMIT_ID_LENGTH);
-    int errCode = CRYPT_EAL_RandBytes(commitId.data(), COMMIT_ID_LENGTH);
+    int errCode = CRYPT_EAL_Randbytes(commitId.data(), COMMIT_ID_LENGTH);
     if (errCode != E_OK) {
         return errCode;
     }

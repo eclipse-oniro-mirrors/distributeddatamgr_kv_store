@@ -59,6 +59,7 @@ public:
 
     bool IsAssetType() const;
     bool IsAssetsType() const;
+    bool IsBoolType() const;
 
     CollateType GetCollateType() const;
     void SetCollateType(CollateType collateType);
@@ -93,6 +94,7 @@ public:
     const FieldInfoMap &GetFields() const; // <colName, colAttr>
     const IndexInfoMap &GetIndexDefine() const;
     const std::map<int, FieldName> &GetPrimaryKey() const;
+    const CompositeFields GetPrimaryKeyDefine() const;
     bool IsPrimaryKey(const FieldName &fieldName) const;
     bool IsUniqueField(const std::string &colName) const;
     const std::vector<CompositeFields> &GetUniqueDefine() const;

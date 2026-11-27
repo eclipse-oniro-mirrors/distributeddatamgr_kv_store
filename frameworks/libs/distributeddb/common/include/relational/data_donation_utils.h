@@ -15,7 +15,7 @@
 #ifndef DATA_DONATION_UTILS_H
 #define DATA_DONATION_UTILS_H
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #include <unordered_set>
 
 #include "cloud/cloud_store_types.h"
@@ -36,6 +36,8 @@ struct DonateDataField {
     std::vector<int> colType;
     std::vector<uint32_t> opType;
     std::pair<int, uint64_t> binlogCursor;
+    // Foreign key value extracted from binlog DELETE records (old row value), empty for other operations.
+    std::string foreignValue;
 };
 
 struct BinlogChangedData {
@@ -151,7 +153,9 @@ private:
     static BinlogChangedData *EnsureTableInChangedDatas(DataDonationSchema &schema,
         std::unordered_map<std::string, BinlogChangedData> &changedDatas, const std::string &tableName);
 
-    static void ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &pkColumn,
+    static std::string GetChildForeignKeyColumn(DataDonationSchema &schema, const std::string &tableName);
+
+    static void ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &fkColumn,
         uint32_t cloudOpType, const std::pair<int, uint64_t> &batchCursor, BinlogChangedData &changedData);
 
     static int GetTableAndColumnName(const JsonObject &jsonValue, std::string &tableName, std::string &columnName);
@@ -202,6 +206,6 @@ private:
 };
 
 }
-#endif  // RELATIONAL_STORE
+#endif  // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #endif  // DATA_DONATION_UTILS_H
 

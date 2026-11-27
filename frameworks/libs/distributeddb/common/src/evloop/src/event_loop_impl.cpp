@@ -224,7 +224,7 @@ int EventLoopImpl::Modify(EventImpl *event, bool isAdd, EventsMask events)
         EventRequest::MOD_EVENTS_REMOVE;
     int errCode = QueueRequest(type, event, events);
     if (errCode != E_OK) {
-        LOGE("Modify loop ev events failed. err: '%d'.", errCode);
+        LOGE("loop ev events failed. err: '%d'.", errCode);
     }
     return errCode;
 }
@@ -334,11 +334,11 @@ int EventLoopImpl::AddEventObject(EventImpl *event, EventTime now)
         return -E_INVALID_ARGS;
     }
     if (EventObjectExists(event)) {
-        LOGE("Add event object failed. ev already exists.");
+        LOGE("Add event failed. ev already exists.");
         return -EEXIST;
     }
     if (EventFdExists(event)) {
-        LOGE("Add event object failed. ev fd already exists.");
+        LOGE("Add event failed. ev fd already exists.");
         return -EEXIST;
     }
 
@@ -404,7 +404,7 @@ int EventLoopImpl::ModifyEventObject(EventImpl *event, bool isAdd, EventsMask ev
     if (errCode == E_OK) {
         event->SetEvents(isAdd, events);
     } else {
-        LOGE("Modify event' failed. err: '%d'.", errCode);
+        LOGE("event' failed. err: '%d'.", errCode);
     }
     return errCode;
 }

@@ -352,11 +352,11 @@ int TrackerTable::ReBuildTempTrigger(sqlite3 *db, TriggerMode::TriggerModeEnum m
     int ret = E_OK;
     SQLiteUtils::ResetStatement(stmt, true, ret);
     if (errCode != SQLiteUtils::MapSQLiteErrno(SQLITE_ROW) && errCode != SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
-        LOGE("Select temp trigger step mode:%d err:%d", mode, errCode);
+        LOGE("temp trigger step mode:%d err:%d", mode, errCode);
         return errCode;
     }
     if (ret != E_OK) {
-        LOGE("Reset stmt failed when select temp trigger mode: %d", ret);
+        LOGE("stmt failed when select temp trigger mode: %d", ret);
         return ret;
     }
     errCode = SQLiteUtils::ExecuteRawSQL(db, GetDropTempTriggerSql(mode));

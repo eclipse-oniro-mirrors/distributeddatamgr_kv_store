@@ -47,8 +47,10 @@ public:
 
     int SetTrackerTable(const TrackerSchema &schema) override;
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records) override;
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
         DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut) override;
+#endif
     int CleanTrackerData(const std::string &tableName, int64_t cursor) override;
 
     int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty) override;
@@ -108,15 +110,19 @@ public:
 
     int SetProperty(const Property &property) override;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "") override;
 
     int SetSubscribeCursor(const DBSubscribeCursor &cursorIn) override;
+#endif
 
     int StopTask(TaskType type) override;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetSubscribeSchema(const SubscribeSchema &schema) override;
 
     int SetTrackerMatrixInfo(const MatrixFileInfo &info) override;
+#endif
 protected:
 
     int Pragma(int cmd, void *parameter) override;

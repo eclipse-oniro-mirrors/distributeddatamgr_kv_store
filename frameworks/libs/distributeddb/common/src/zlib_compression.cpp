@@ -45,7 +45,7 @@ int ZlibCompression::Compress(const std::vector<uint8_t> &srcData, std::vector<u
     // Compress.
     int errCode = compress(destData.data(), &destLen, srcData.data(), srcLen);
     if (errCode != Z_OK) {
-        LOGE("Compress parcel failed, errCode = %d", errCode);
+        LOGE("compress parcel failed, errCode = %d", errCode);
         return -E_SYSTEM_API_FAIL;
     }
 
@@ -70,7 +70,7 @@ int ZlibCompression::Uncompress(const std::vector<uint8_t> &srcData, std::vector
     uLongf destDataLen = destLen;
     int errCode = uncompress(destData.data(), &destDataLen, srcData.data(), srcData.size());
     if (errCode != Z_OK) {
-        LOGE("Uncompress failed, errCode = %d", errCode);
+        LOGE("uncompress failed, errCode = %d", errCode);
         return -E_SYSTEM_API_FAIL;
     }
 

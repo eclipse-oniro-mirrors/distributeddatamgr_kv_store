@@ -16,11 +16,14 @@
 #include "sqlite_single_ver_relational_storage_executor.h"
 
 #include "cloud/cloud_storage_utils.h"
-#include "data_donation_sql_generator.h"
-#include "data_donation_utils.h"
 #include "db_common.h"
 #include "sqlite_relational_utils.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+#include "data_donation_sql_generator.h"
+#include "data_donation_utils.h"
+#endif
 namespace DistributedDB {
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleVerRelationalStorageExecutor::QuerySubscribeOutputWithCursor(
     const DataDonationSchema::DdRelationsPath &path,
     const std::vector<std::pair<std::string, int64_t>> &inputCursorValues,
@@ -150,6 +153,7 @@ int SQLiteSingleVerRelationalStorageExecutor::QuerySubscribeOutput(DataDonationS
             dataOut.emplace_back(dataRow);
         }
         SupplementUnmatchedDeletedRecords(it->second, matchedPks, keyOut, dataOut);
+        RecoverMainTableRecords(schema, it->second, keyOut, dataOut);
     }
     FilterEmptyData(dataOut);
     return errCode;
@@ -215,6 +219,143 @@ void SQLiteSingleVerRelationalStorageExecutor::FillAllKeyOutPks(const BinlogChan
     }
 }
 
+void SQLiteSingleVerRelationalStorageExecutor::RecoverMainTableRecords(DataDonationSchema &schema,
+    const BinlogChangedData &changedData, const std::vector<DataDonationSchema::DdKeyOut> &keyOut,
+    std::vector<DdData> &dataOut)
+{
+    // The keyOut table donates its own OP_DELETE records, so no main table recovery is needed.
+    if (DataDonationUtils::IsTableInKeyOut(changedData.tableName, keyOut)) {
+        return;
+    }
+    DataDonationSchema::DdRelationsPath &path = schema.GetRelationPath(changedData.tableName);
+    if (path.relations.empty() || path.relations.front().key.localField.table != changedData.tableName ||
+        path.relations.front().key.foreignField.table == changedData.tableName) {
+        return;
+    }
+    std::unordered_map<std::string, std::pair<int, uint64_t>> fkCursors;
+    CollectDeletedForeignValues(changedData, fkCursors);
+    if (fkCursors.empty()) {
+        return;
+    }
+
+    const DataDonationSchema::DdField &parentPkField = path.relations.front().key.foreignField;
+    std::string sql = BuildParentRecoverSql(path.relations, keyOut, fkCursors);
+    if (sql.empty()) {
+        return;
+    }
+    std::vector<VBucket> queryResult;
+    if (ExecuteTableQuery(sql, queryResult) != E_OK) {
+        return;
+    }
+    EmitRecoveredParentRows(parentPkField, keyOut, fkCursors, queryResult, dataOut);
+}
+
+void SQLiteSingleVerRelationalStorageExecutor::CollectDeletedForeignValues(const BinlogChangedData &changedData,
+    std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors) const
+{
+    for (const auto &dataField : changedData.changedData) {
+        // foreignValue is extracted only from binlog DELETE records of the child table.
+        if (!dataField.foreignValue.empty()) {
+            fkCursors.insert_or_assign(dataField.foreignValue, dataField.binlogCursor);
+        }
+    }
+}
+
+std::string SQLiteSingleVerRelationalStorageExecutor::BuildParentRecoverSql(
+    const std::vector<DataDonationSchema::DdRelation> &relations,
+    const std::vector<DataDonationSchema::DdKeyOut> &keyOut,
+    const std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors) const
+{
+    if (relations.empty()) {
+        return "";
+    }
+    const DataDonationSchema::DdField &parentPkField = relations.front().key.foreignField;
+    std::string parentPkKey = DataDonationUtils::GetFieldName(parentPkField.table, parentPkField.field);
+
+    std::unordered_set<std::string> reachableTables = { parentPkField.table };
+    for (size_t i = 1; i < relations.size(); i++) {
+        reachableTables.insert(relations[i].key.foreignField.table);
+    }
+    std::string selectClause;
+    std::unordered_set<std::string> selectedFields;
+    for (const auto &key : keyOut) {
+        if (reachableTables.find(key.item.table) == reachableTables.end()) {
+            continue;
+        }
+        std::string fieldName = DataDonationUtils::GetFieldName(key.item.table, key.item.field);
+        selectedFields.insert(fieldName);
+        selectClause += fieldName + " AS [" + fieldName + "],";
+    }
+    if (selectClause.empty()) {
+        return "";
+    }
+    if (selectedFields.find(parentPkKey) == selectedFields.end()) {
+        selectClause += parentPkKey + " AS [" + parentPkKey + "],";
+    }
+    selectClause.pop_back();
+    std::string fromClause = "FROM " + parentPkField.table;
+    for (size_t i = 1; i < relations.size(); i++) {
+        const DataDonationSchema::DdForeignKey &key = relations[i].key;
+        fromClause += " LEFT JOIN " + key.foreignField.table + " ON " +
+            DataDonationUtils::GetFieldName(key.localField.table, key.localField.field) + " = " +
+            DataDonationUtils::GetFieldName(key.foreignField.table, key.foreignField.field);
+    }
+    std::string sql = "SELECT " + selectClause + " " + fromClause + " WHERE " + parentPkKey + " IN (";
+    for (const auto &fkValue : fkCursors) {
+        char *quotedValue = sqlite3_mprintf("%Q", fkValue.first.c_str());
+        if (quotedValue == nullptr) {
+            LOGW("Failed to quote foreign key value");
+            continue;
+        }
+        sql += quotedValue;
+        sql += ",";
+        sqlite3_free(quotedValue);
+    }
+    sql.pop_back();
+    sql += ");";
+    return sql;
+}
+
+void SQLiteSingleVerRelationalStorageExecutor::EmitRecoveredParentRows(
+    const DataDonationSchema::DdField &parentPkField, const std::vector<DataDonationSchema::DdKeyOut> &keyOut,
+    const std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors,
+    std::vector<VBucket> &queryResult, std::vector<DdData> &dataOut) const
+{
+    std::string pkKey = DataDonationUtils::GetFieldName(parentPkField.table, parentPkField.field);
+    for (auto &bucket : queryResult) {
+        auto it = bucket.find(pkKey);
+        if (it == bucket.end()) {
+            continue;
+        }
+        std::string pkValueStr;
+        if (it->second.index() == TYPE_INDEX<int64_t>) {
+            pkValueStr = std::to_string(std::get<int64_t>(it->second));
+        } else if (it->second.index() == TYPE_INDEX<std::string>) {
+            pkValueStr = std::get<std::string>(it->second);
+        } else {
+            continue;
+        }
+        auto cursorIt = fkCursors.find(pkValueStr);
+        if (cursorIt == fkCursors.end()) {
+            continue;
+        }
+        DdData dataRow(bucket);
+        dataRow.opType = static_cast<int16_t>(SubDataOpType::OP_UPDATE);
+        dataRow.data.insert_or_assign(CloudDbConstant::SUB_DATA_OP_TYPE,
+            static_cast<int64_t>(SubDataOpType::OP_UPDATE));
+        dataRow.fileIdx = cursorIt->second.first;
+        dataRow.cursor = cursorIt->second.second;
+        DataDonationUtils::FilterNonOutputKeys(dataRow, keyOut);
+        for (const auto &key : keyOut) {
+            std::string fieldName = DataDonationUtils::GetFieldName(key.item.table, key.item.field);
+            if (dataRow.data.find(fieldName) == dataRow.data.end()) {
+                dataRow.data.insert_or_assign(fieldName, Nil{});
+            }
+        }
+        dataOut.emplace_back(std::move(dataRow));
+    }
+}
+
 int SQLiteSingleVerRelationalStorageExecutor::GetQuerySubscribeSql(const DataDonationSchema::DdRelationsPath &path,
     const std::vector<std::pair<std::string, int64_t>> &cursorValues,
     const std::vector<std::pair<std::string, int64_t>> &maxRowids, std::string &sql) const
@@ -266,5 +407,156 @@ void SQLiteSingleVerRelationalStorageExecutor::FilterEmptyData(std::vector<DdDat
         }
     }
 }
+#endif  // USE_DISTRIBUTEDDB_CLOUD
+
+int SQLiteSingleVerRelationalStorageExecutor::ProcessQueryResults(sqlite3_stmt *selectStmt,
+    const std::vector<Field> &assetFields, const std::map<std::string, Field> &pkMap,
+    DataInfoWithLog &dataInfoWithLog, VBucket &assetInfo)
+{
+    bool alreadyFound = false;
+    int errCode = E_OK;
+    do {
+        errCode = SQLiteUtils::StepWithRetry(selectStmt);
+        if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_ROW)) {
+            if (alreadyFound) {
+                LOGE("found more than one records in log table for one primary key or gid.");
+                errCode = -E_CLOUD_ERROR;
+                break;
+            }
+            alreadyFound = true;
+            int stmtIndex = 0;
+            std::tie(errCode, stmtIndex) =
+                GetInfoByStatement(selectStmt, assetFields, pkMap, dataInfoWithLog, assetInfo);
+            if (errCode != E_OK) {
+                LOGE("Get info by statement fail, %d", errCode);
+                break;
+            }
+            errCode = SQLiteRelationalUtils::GetLocalPkByStatement(selectStmt, dataInfoWithLog.dupLocalPkNames,
+                stmtIndex, dataInfoWithLog);
+            if (errCode != E_OK) {
+                LOGE("Get local pk by statement fail, %d", errCode);
+                break;
+            }
+        } else if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
+            errCode = alreadyFound ? E_OK : -E_NOT_FOUND;
+            break;
+        } else {
+            LOGE("SQLite step failed when query log for cloud sync:%d", errCode);
+            break;
+        }
+    } while (errCode == E_OK);
+    return errCode;
+}
+
+std::vector<Field> SQLiteSingleVerRelationalStorageExecutor::GetUpdateFields(const VBucket &vBucket,
+    const TableSchema &tableSchema) const
+{
+    if (putDataMode_ == PutDataMode::SYNC) {
+        return SQLiteRelationalUtils::GetSaveSyncField(vBucket, tableSchema, false);
+    }
+    return {};
+}
+
+std::string SQLiteSingleVerRelationalStorageExecutor::GetInsertSqlForCloudSync(const std::vector<Field> &insertFields,
+    const TableSchema &tableSchema, const std::vector<Field> &updateFields, bool &isUpdateField)
+{
+    std::string sql = "INSERT INTO " + tableSchema.name + "(";
+    for (const auto &field : insertFields) {
+        sql += field.colName + ",";
+    }
+    sql.pop_back();
+    sql += ") VALUES(";
+    for (size_t i = 0; i < insertFields.size(); i++) {
+        sql += "?,";
+    }
+    sql.pop_back();
+    sql += ")";
+    auto tableInfo = localSchema_.GetTable(tableSchema.name);
+    std::vector<std::string> localPkNames =
+        SQLiteRelationalUtils::GetLocalPkNames(tableInfo);
+    if (!updateFields.empty()) {
+        sql += GetInsertConflictSQL(tableInfo, tableSchema, updateFields, isUpdateField);
+    }
+    if (!localPkNames.empty()) {
+        sql += " RETURNING ";
+        for (const auto &pk : localPkNames) {
+            sql += pk + ",";
+        }
+        sql.pop_back();
+    }
+    return sql;
+}
+
+std::string SQLiteSingleVerRelationalStorageExecutor::GetInsertConflictSQL(const TableInfo &tableInfo,
+    const TableSchema &tableSchema, const std::vector<Field> &updateFields, bool &isUpdateField)
+{
+    if (tableInfo.IsNoPkTable()) {
+        isUpdateField = false;
+        return "";
+    }
+    std::vector<std::string> conflictFields;
+    std::vector<std::string> cloudPkFields;
+    std::vector<std::string> cloudDupFields;
+    for (const auto &field : tableSchema.fields) {
+        if (field.primary) {
+            cloudPkFields.push_back(field.colName);
+        }
+        if (field.dupCheckCol) {
+            cloudDupFields.push_back(field.colName);
+        }
+    }
+    for (const auto &def : tableInfo.GetUniqueDefine()) {
+        if (DBCommon::IsSameWithoutOrder(def, cloudDupFields)) {
+            conflictFields = def;
+            break;
+        }
+    }
+    if (conflictFields.empty()) {
+        auto localPkDefine = tableInfo.GetPrimaryKeyDefine();
+        if (DBCommon::IsSameWithoutOrder(localPkDefine, cloudPkFields)) {
+            conflictFields = localPkDefine;
+        }
+    }
+
+    if (conflictFields.empty()) {
+        isUpdateField = false;
+        return "";
+    }
+    std::string sql = " ON CONFLICT(";
+    for (const auto &key : conflictFields) {
+        sql += key + ",";
+    }
+    sql.pop_back();
+    sql += ") DO UPDATE SET ";
+    for (const auto &field : updateFields) {
+        sql += field.colName + "=?,";
+    }
+    sql.pop_back();
+    return sql;
+}
+
+int SQLiteSingleVerRelationalStorageExecutor::DeleteCloudDataLog(const TrackerTable &tracker,
+    const std::string &logTableName, const std::string &condition) const
+{
+    std::string cleanLogSql = "DELETE FROM '" + logTableName + "' WHERE " + condition;
+    if (!tracker.IsTableNameEmpty()) {
+        cleanLogSql += " AND " + tracker.IsEmptyExtendSQL();
+    }
+    auto errCode = SQLiteUtils::ExecuteRawSQL(dbHandle_, cleanLogSql);
+    if (errCode != E_OK) {
+        LOGE("Failed to delete cloud data on log table, %d.", errCode);
+        return errCode;
+    }
+    if (tracker.IsTableNameEmpty()) {
+        return errCode;
+    }
+    cleanLogSql = "UPDATE '" + logTableName + "' SET data_key=-1,flag=" +
+        DBCommon::FlagToStr(LogInfoFlag::FLAG_DELETE) + ",cloud_gid='', version='' WHERE " + condition;
+    errCode = SQLiteUtils::ExecuteRawSQL(dbHandle_, cleanLogSql);
+    if (errCode != E_OK) {
+        LOGE("Failed to delete cloud data on log table, %d.", errCode);
+    }
+    return errCode;
+}
 } // namespace DistributedDB
-#endif
+#endif  // RELATIONAL_STORE

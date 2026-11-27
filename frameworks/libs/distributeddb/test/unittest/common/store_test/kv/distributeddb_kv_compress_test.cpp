@@ -77,7 +77,7 @@ void DistributedDBKVCompressTest::TriggerPutAndSync()
  * @tc.type: FUNC
  * @tc.author: zqq
  */
-HWTEST_F(DistributedDBKVCompressTest, SyncTest001, TestSize.Level0)
+HWTEST_F(DistributedDBKVCompressTest, SyncTest001, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Open store with compress

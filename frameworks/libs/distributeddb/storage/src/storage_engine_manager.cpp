@@ -305,6 +305,7 @@ void StorageEngineManager::ReleaseResources(const std::string &identifier)
 
     if (storageEngine != nullptr) {
         LOGI("[StorageEngineManager] Release storage engine");
+        storageEngine->Close();
         RefObject::KillAndDecObjRef(storageEngine);
     }
 }
@@ -331,7 +332,7 @@ int StorageEngineManager::ReleaseEngine(StorageEngine *releaseEngine)
         LOGE("[StorageEngineManager] cache engine is not equal the input engine");
         return -E_INVALID_ARGS;
     }
-
+    releaseEngine->Close();
     RefObject::KillAndDecObjRef(releaseEngine);
     return E_OK;
 }

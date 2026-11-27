@@ -476,14 +476,23 @@ void CommunicatorAggregator::TaskFinalizer(const SendTask &inTask, int result)
 
 void CommunicatorAggregator::NotifySendableToAllCommunicator()
 {
-    std::lock_guard<std::mutex> commMapLockGuard(commMapMutex_);
-    for (auto &userCommMap : commMap_) {
-        for (auto &entry : userCommMap.second) {
-            // Ignore nonactivated communicator
-            if (entry.second.second) {
-                entry.second.first->OnSendAvailable();
+    std::vector<Communicator *> activatedComms;
+    {
+        std::lock_guard<std::mutex> commMapLockGuard(commMapMutex_);
+        for (auto &userCommMap : commMap_) {
+            for (auto &entry : userCommMap.second) {
+                // Ignore nonactivated communicator
+                if (entry.second.second) {
+                    RefObject::IncObjRef(entry.second.first);
+                    activatedComms.push_back(entry.second.first);
+                }
             }
         }
+    }
+    // Notify outside commMapMutex_ to avoid dead lock if callback re-enters aggregator
+    for (auto *comm : activatedComms) {
+        comm->OnSendAvailable();
+        RefObject::DecObjRef(comm);
     }
 }
 

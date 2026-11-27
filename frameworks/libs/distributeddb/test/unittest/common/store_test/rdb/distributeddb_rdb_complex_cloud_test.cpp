@@ -33,6 +33,7 @@ public:
 protected:
     static constexpr const char *CLOUD_SYNC_TABLE_A = "CLOUD_SYNC_TABLE_A";
     static constexpr const char *CLOUD_SYNC_TABLE_B = "CLOUD_SYNC_TABLE_B";
+    static constexpr const char *CLOUD_SYNC_TABLE_C = "CLOUD_SYNC_TABLE_C";
     static constexpr int DATA_COUNT_PER_OP = 20;
     static constexpr int ASSET_COUNT = 30;
     static constexpr const int64_t BASE_MODIFY_TIME = 12345678L;
@@ -42,12 +43,15 @@ protected:
         const std::string &table = CLOUD_SYNC_TABLE_B);
     void InitSchema(const StoreInfo &info, const std::string &table = CLOUD_SYNC_TABLE_A);
     void InitCompositeSchema(const StoreInfo &info, const std::string &table = CLOUD_SYNC_TABLE_B);
+    void InitDupCheckSchema(const StoreInfo &info, bool isContainPk = true,
+        const std::string &table = CLOUD_SYNC_TABLE_C);
     void InitDistributedTable(const StoreInfo &info1, const StoreInfo &info2,
         const std::vector<std::string> &tables = {CLOUD_SYNC_TABLE_A});
     void ExpireCursorWithEmptyGid(bool isLogicDelete, SyncMode mode = SyncMode::SYNC_MODE_CLOUD_MERGE);
     int GetActualTableColumnCount(const StoreInfo &info, const std::string &table);
     
-    void InsertCloudData(int64_t begin, int64_t count, const std::string &tableName);
+    void InsertCloudData(int64_t begin, int64_t count, const std::string &tableName,
+        const std::function<void(std::vector<VBucket> &record)> &mockBeforeInsFuc = nullptr);
     void UpdateCloudData(int64_t begin, int64_t count, const std::string &tableName);
     void DeleteCloudData(int64_t begin, int64_t count, const std::string &tableName);
     void InsertLocalData(int64_t begin, int64_t count, const StoreInfo &info, const std::string &tableName);
@@ -57,9 +61,18 @@ protected:
         AssetStatus assetStatus = AssetStatus::DOWNLOADING);
     int GetLocalDataCount(const StoreInfo &info, const std::string &tableName);
     int GetCloudDataCount(const std::string &tableName);
-    
+    void DupPkSyncTest001(const std::function<void(std::vector<VBucket> &record)> &mockBeforeInsFuc,
+        SyncFlowType syncFlowType, bool isContainPk);
+    void PrepareOption(CloudSyncOption &option, const Query &query, SyncMode mode, bool merge = false,
+        SyncFlowType flowType = SyncFlowType::NORMAL);
+
     StoreInfo info1_ = {USER_ID, APP_ID, STORE_ID_1};
     StoreInfo info2_ = {USER_ID, APP_ID, STORE_ID_2};
+
+    Asset asset1_ = {
+        .version = 1, .name = "Phone", .assetId = "0", .subpath = "/local/sync", .uri = "/local/sync",
+        .modifyTime = "123456", .createTime = "", .size = "256", .hash = "ASE"
+    };
 };
 
 void DistributedDBRDBComplexCloudTest::SetUp()
@@ -136,6 +149,26 @@ void DistributedDBRDBComplexCloudTest::InitCompositeSchema(const StoreInfo &info
     RDBGeneralUt::SetSchemaInfo(info, schemaInfo);
 }
 
+void DistributedDBRDBComplexCloudTest::InitDupCheckSchema(const StoreInfo &info, bool isContainPk,
+    const std::string &table)
+{
+    std::vector<UtFieldInfo> filedInfo;
+    if (isContainPk) {
+        filedInfo.push_back({{"id", TYPE_INDEX<int64_t>, true, true, true}, false});
+    }
+    filedInfo.push_back({{"intCol", TYPE_INDEX<int64_t>, false, true, true}, false});
+    filedInfo.push_back({{"stringCol1", TYPE_INDEX<std::string>, false, true}, false});
+    filedInfo.push_back({{"stringCol2", TYPE_INDEX<std::string>, false, true}, false});
+    filedInfo.push_back({{"assetCol", TYPE_INDEX<Asset>, false, true}, false});
+    filedInfo.push_back({{"assetsCol", TYPE_INDEX<Assets>, false, true}, false});
+    UtDateBaseSchemaInfo schemaInfo = {
+        .tablesInfo = {
+            {.name = table, .fieldInfo = filedInfo}
+        }
+    };
+    RDBGeneralUt::SetSchemaInfo(info, schemaInfo);
+}
+
 void DistributedDBRDBComplexCloudTest::InitDistributedTable(const StoreInfo &info1,
     const StoreInfo &info2, const std::vector<std::string> &tables)
 {
@@ -169,6 +202,51 @@ int DistributedDBRDBComplexCloudTest::GetActualTableColumnCount(const StoreInfo 
 
     LOGI("[DistributedDBRDBComplexCloudTest] Table %s has %d columns", table.c_str(), count);
     return count;
+}
+
+void DistributedDBRDBComplexCloudTest::DupPkSyncTest001(
+    const std::function<void(std::vector<VBucket> &record)> &mockBeforeInsFuc,
+    SyncFlowType syncFlowType, bool isContainPk)
+{
+    EXPECT_NO_FATAL_FAILURE(InitTables(CLOUD_SYNC_TABLE_C));
+    InitDupCheckSchema(info1_, isContainPk);
+    InitDupCheckSchema(info2_, isContainPk);
+    InitDistributedTable(info1_, info2_, {CLOUD_SYNC_TABLE_C});
+    InsertCloudData(1, DATA_COUNT_PER_OP * 3, CLOUD_SYNC_TABLE_C, mockBeforeInsFuc);
+
+    auto delegate = GetDelegate(info1_);
+    ASSERT_NE(delegate, nullptr);
+    auto observer = new (std::nothrow) RelationalStoreObserverUnitTest();
+    ASSERT_NE(observer, nullptr);
+    EXPECT_EQ(delegate->RegisterObserver(observer), OK);
+    ChangedData changedDataForTable;
+    changedDataForTable.tableName = CLOUD_SYNC_TABLE_C;
+    changedDataForTable.type = ChangedDataType::ASSET;
+    changedDataForTable.field.push_back(std::string("id"));
+    for (int64_t i = 1; i <= DATA_COUNT_PER_OP * 3; ++i) {
+        changedDataForTable.primaryData[ChangeType::OP_INSERT].push_back({i});
+    }
+    observer->SetExpectedResult(changedDataForTable);
+
+    Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE_C});
+    CloudSyncOption option;
+    PrepareOption(option, query, SyncMode::SYNC_MODE_CLOUD_MERGE, false, syncFlowType);
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, option, OK, OK));
+    EXPECT_EQ(observer->IsAllChangedDataEq(), true);
+
+    changedDataForTable.primaryData[ChangeType::OP_INSERT].clear();
+    for (int64_t i = 1; i <= DATA_COUNT_PER_OP; ++i) {
+        changedDataForTable.primaryData[ChangeType::OP_DELETE].push_back({i});
+    }
+    observer->SetExpectedResult(changedDataForTable);
+
+    DeleteCloudData(1, DATA_COUNT_PER_OP, CLOUD_SYNC_TABLE_C);
+    PrepareOption(option, query, SyncMode::SYNC_MODE_CLOUD_MERGE, false, syncFlowType);
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, option, OK, OK));
+
+    EXPECT_EQ(observer->IsAllChangedDataEq(), true);
+    EXPECT_EQ(delegate->UnRegisterObserver(observer), OK);
+    delete observer;
 }
 
 /**
@@ -577,7 +655,8 @@ HWTEST_F(DistributedDBRDBComplexCloudTest, UpgradeDistributedTable001, TestSize.
     EXPECT_GE(count, 1);
 }
 
-void DistributedDBRDBComplexCloudTest::InsertCloudData(int64_t begin, int64_t count, const std::string &tableName)
+void DistributedDBRDBComplexCloudTest::InsertCloudData(int64_t begin, int64_t count, const std::string &tableName,
+    const std::function<void(std::vector<VBucket> &record)> &mockBeforeInsFuc)
 {
     auto cloudDB = GetVirtualCloudDb();
     ASSERT_NE(cloudDB, nullptr);
@@ -601,6 +680,9 @@ void DistributedDBRDBComplexCloudTest::InsertCloudData(int64_t begin, int64_t co
         extend[CloudDbConstant::MODIFY_FIELD] = BASE_MODIFY_TIME;
         extend[CloudDbConstant::DELETE_FIELD] = false;
         extends.push_back(std::move(extend));
+    }
+    if (mockBeforeInsFuc != nullptr) {
+        mockBeforeInsFuc(records);
     }
     EXPECT_EQ(cloudDB->BatchInsertWithGid(tableName, std::move(records), extends), DBStatus::OK);
     LOGI("[DistributedDBRDBComplexCloudTest] InsertCloudData success, begin=%" PRId64 ", count=%" PRId64,
@@ -726,8 +808,8 @@ int DistributedDBRDBComplexCloudTest::GetCloudDataCount(const std::string &table
     return RDBGeneralUt::GetCloudDataCount(tableName);
 }
 
-void PrepareOption(CloudSyncOption &option, const Query &query, SyncMode mode, bool merge = false,
-    SyncFlowType flowType = SyncFlowType::NORMAL)
+void DistributedDBRDBComplexCloudTest::PrepareOption(CloudSyncOption &option, const Query &query,
+    SyncMode mode, bool merge, SyncFlowType flowType)
 {
     option.devices = { "CLOUD" };
     option.mode = mode;
@@ -784,7 +866,7 @@ HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync001, TestSize.Level0)
  * @tc.type: FUNC
  * @tc.author: xiefengzhu
  */
-HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync002, TestSize.Level0)
+HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync002, TestSize.Level3)
 {
     /**
      * @tc.steps:step1. Prepare cloud data: insert/update/delete 20 records each (different range)
@@ -1070,6 +1152,44 @@ HWTEST_F(DistributedDBRDBComplexCloudTest, SkipAssetTest001, TestSize.Level0)
 }
 
 /**
+ * @tc.name: MissData001
+ * @tc.desc: Test if local data miss log.
+ * @tc.expected: Cloud sync success
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, MissData001, TestSize.Level1)
+{
+    /**
+     * @tc.steps:step1. Local insert one row and delete log
+     * @tc.expected: step1. Table has one row data and zero log.
+     */
+    InsertLocalData(1, 1, info1_, CLOUD_SYNC_TABLE_A);
+    EXPECT_EQ(GetLocalDataCount(info1_, CLOUD_SYNC_TABLE_A), 1);
+    EXPECT_EQ(ExecuteSQL("DELETE FROM " + DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A), info1_), E_OK);
+    EXPECT_EQ(GetLocalDataCount(info1_, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A)), 0);
+    /**
+     * @tc.steps:step2. Insert one row to cloud
+     * @tc.expected: step2. Cloud has one row.
+     */
+    InsertCloudData(1, 1, CLOUD_SYNC_TABLE_A);
+    EXPECT_EQ(GetCloudDataCount(CLOUD_SYNC_TABLE_A), 1);
+    /**
+     * @tc.steps:step3. Sync with MERGE mode
+     * @tc.expected: step3. sync success.
+     */
+    Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE_A});
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, query, OK, OK));
+
+    /**
+     * @tc.steps:step4. Verify local data
+     * @tc.expected: step4. Table has one row data and one log.
+     */
+    EXPECT_EQ(GetLocalDataCount(info1_, CLOUD_SYNC_TABLE_A), 1);
+    EXPECT_EQ(GetLocalDataCount(info1_, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A)), 1);
+}
+
+/**
  * @tc.name: UniqueTable001
  * @tc.desc: Test create distributed table with unique constraint.
  * @tc.expected: Create table success.
@@ -1087,6 +1207,101 @@ HWTEST_F(DistributedDBRDBComplexCloudTest, UniqueTable001, TestSize.Level0)
     ASSERT_NO_FATAL_FAILURE(InitSchema(info1_, tableName));
     ASSERT_NO_FATAL_FAILURE(RDBGeneralUt::SetCloudDbConfig(info1_));
     ASSERT_EQ(SetDistributedTables(info1_, {tableName}, TableSyncType::CLOUD_COOPERATION), E_OK);
+}
+
+/**
+ * @tc.name: DownloadOnlySync007
+ * @tc.desc: Test sync when schema has dupCheck field
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync007, TestSize.Level3)
+{
+    EXPECT_NO_FATAL_FAILURE(DupPkSyncTest001([this](std::vector<VBucket> &records) {
+        for (auto &record : records) {
+            record["assetCol"] = asset1_;
+        }
+    }, SyncFlowType::NORMAL, true));
+}
+
+/**
+ * @tc.name: DownloadOnlySync008
+ * @tc.desc: Test sync when cloud data not contain pk
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync008, TestSize.Level3)
+{
+    EXPECT_NO_FATAL_FAILURE(DupPkSyncTest001([this](std::vector<VBucket> &records) {
+        for (auto &record : records) {
+            record.erase("id");
+            record["assetCol"] = asset1_;
+        }
+    }, SyncFlowType::NORMAL, false));
+}
+
+/**
+ * @tc.name: DownloadOnlySync009
+ * @tc.desc: Test download only when cloud data not contain pk
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, DownloadOnlySync009, TestSize.Level3)
+{
+    EXPECT_NO_FATAL_FAILURE(DupPkSyncTest001([this](std::vector<VBucket> &records) {
+        for (auto &record : records) {
+            record.erase("id");
+            record["assetCol"] = asset1_;
+        }
+    }, SyncFlowType::DOWNLOAD_ONLY, false));
+}
+
+/**
+ * @tc.name: RemoveDeviceData001
+ * @tc.desc: Test remove device data with change logic delete.
+ * @tc.expected: Local data and log count is same.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, RemoveDeviceData001, TestSize.Level4)
+{
+    /**
+     * @tc.steps:step1. Prepare cloud data
+     * @tc.expected: step1. cloud data prepared successfully.
+     */
+    InsertCloudData(1, DATA_COUNT_PER_OP, CLOUD_SYNC_TABLE_A);
+    EXPECT_EQ(GetCloudDataCount(CLOUD_SYNC_TABLE_A), DATA_COUNT_PER_OP);
+    /**
+     * @tc.steps:step2. Execute sync
+     * @tc.expected: step2. sync success.
+     */
+    Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE_A});
+    CloudSyncOption option;
+    option.devices = { "CLOUD" };
+    option.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
+    option.query = query;
+    option.asyncDownloadAssets = true;
+    option.waitTime = DBConstant::MAX_TIMEOUT;
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, option, OK, OK));
+    EXPECT_EQ(GetLocalDataCount(info1_, CLOUD_SYNC_TABLE_A), DATA_COUNT_PER_OP);
+    /**
+     * @tc.steps:step3. Delete cloud and update local
+     * @tc.expected: step3. Success, local gid has been removed.
+     */
+    DeleteCloudData(1, DATA_COUNT_PER_OP, CLOUD_SYNC_TABLE_A);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    UpdateLocalData(1, DATA_COUNT_PER_OP, info1_, CLOUD_SYNC_TABLE_A);
+    auto cloud = GetVirtualCloudDb();
+    cloud->SetUploadRecordStatus(DistributedDB::DB_ERROR);
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, option, OK, CLOUD_ERROR));
+    /**
+     * @tc.steps:step4. Remove device data
+     * @tc.expected: step4. Data and log has same count because cloud inconsistency.
+     */
+    auto delegate = GetDelegate(info1_);
+    EXPECT_EQ(delegate->RemoveDeviceData("", ClearMode::FLAG_AND_DATA), OK);
+    EXPECT_EQ(CountTableData(info1_, CLOUD_SYNC_TABLE_A), DATA_COUNT_PER_OP);
+    EXPECT_EQ(CountTableData(info1_, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A)), DATA_COUNT_PER_OP);
 }
 
 /**
@@ -1201,6 +1416,49 @@ HWTEST_F(DistributedDBRDBComplexCloudTest, DeleteSync002, TestSize.Level3)
     option.query = Query::Select().From(CLOUD_SYNC_TABLE_A).EqualTo("id", static_cast<int64_t>(2));
     EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, option, OK, OK));
     EXPECT_EQ(GetCloudDataCount(CLOUD_SYNC_TABLE_A), 0);
+}
+
+/**
+ * @tc.name: RemoveSync001
+ * @tc.desc: Test cloud sync after remove device data.
+ * @tc.expected: Local exist cloud data.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBComplexCloudTest, RemoveSync001, TestSize.Level3)
+{
+    /**
+     * @tc.steps:step1. Set table to tracker table
+     * @tc.expected: step1. set successfully.
+     */
+    auto delegate = GetDelegate(info1_);
+    ASSERT_NE(delegate, nullptr);
+    TrackerSchema schema;
+    schema.tableName = CLOUD_SYNC_TABLE_A;
+    schema.extendColNames = {"intCol"};
+    schema.trackerColNames = {"intCol"};
+    ASSERT_EQ(delegate->SetTrackerTable(schema), OK);
+    /**
+     * @tc.steps:step2. Prepare cloud data
+     * @tc.expected: step2. cloud data prepared successfully.
+     */
+    const int count = 1;
+    InsertCloudData(1, count, CLOUD_SYNC_TABLE_A);
+    EXPECT_EQ(GetCloudDataCount(CLOUD_SYNC_TABLE_A), 1);
+    /**
+     * @tc.steps:step3. Execute sync
+     * @tc.expected: step3. sync success.
+     */
+    Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE_A});
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, query, OK, OK));
+    EXPECT_EQ(GetLocalDataCount(info1_, CLOUD_SYNC_TABLE_A), count);
+    /**
+     * @tc.steps:step4. Remove device data and sync again
+     * @tc.expected: step4. sync success.
+     */
+    EXPECT_EQ(delegate->RemoveDeviceData("cloud", ClearMode::FLAG_AND_DATA), OK);
+    EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info1_, query, OK, OK));
+    EXPECT_EQ(GetLocalDataCount(info1_, CLOUD_SYNC_TABLE_A), count);
 }
 }
 #endif

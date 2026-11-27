@@ -31,6 +31,7 @@ public:
 
 protected:
     std::string GetUpdatePkTrigger(const TableInfo &table, const std::string &identity) override;
+    std::string GetUpdateNullTrigger(const TableInfo &table, const std::string &identity) override;
 
 private:
     void GetIndexSql(const TableInfo &table, std::vector<std::string> &schema) override;
@@ -47,12 +48,15 @@ private:
     std::string GetUpdateLog(const TableInfo &table, const std::string &identity) const;
     std::string GetUpdateConflictLog(const TableInfo &table, const std::string &identity);
     std::string GetInsertConflictSql(const TableInfo &table, const std::string &identity);
+    std::string GetUpdateNullLog(const TableInfo &table, const std::string &identity);
     static std::string GetUpdateCondition(const TableInfo &table);
     static std::string GetUpdateConflictCondition(const TableInfo &table);
+    static std::string GetUpdateNullCondition(const TableInfo &table);
     static std::string GetDupNotConflictUpdateCondition(const TableInfo &table);
     static std::string GetInsertCondition(const TableInfo &table);
     static std::string GetUpdateConflictKey(const TableInfo &table);
     static std::string GetOldPkNullCondition(const std::vector<std::string> &pk, bool isNull, bool isAnd);
+    static std::string GetOnChangeSQL(const TableInfo &table);
 };
 
 } // DistributedDB

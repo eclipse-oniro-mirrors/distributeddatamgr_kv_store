@@ -144,12 +144,7 @@ std::string CloudSyncLogTableManager::GetUpdateTrigger(const TableInfo &table, c
     updateTrigger += CloudStorageUtils::GetCursorIncSql(tableName) + "\n";
     updateTrigger += GetUpdateLog(table, identity);
     updateTrigger += CloudStorageUtils::GetTableRefUpdateSql(table, OpType::UPDATE);
-    updateTrigger += "SELECT client_observer('" + tableName + "', OLD.";
-    updateTrigger += std::string(DBConstant::SQLITE_INNER_ROWID);
-    updateTrigger += ", 1, ";
-    updateTrigger += std::to_string(CloudDbConstant::ON_CHANGE_CLOUD) + " | ";
-    updateTrigger += table.GetTrackerTable().GetDiffTrackerValSql();
-    updateTrigger += ");";
+    updateTrigger += GetOnChangeSQL(table);
     updateTrigger += "END;";
     return updateTrigger;
 }
@@ -195,9 +190,11 @@ std::vector<std::string> CloudSyncLogTableManager::GetDropTriggers(const TableIn
     const std::string &tableName = table.GetTableName();
     std::string insertTrigger = "DROP TRIGGER IF EXISTS naturalbase_rdb_" + tableName + "_ON_INSERT; ";
     std::string updateTrigger = "DROP TRIGGER IF EXISTS naturalbase_rdb_" + tableName + "_ON_UPDATE; ";
+    std::string updateNullTrigger = "DROP TRIGGER IF EXISTS naturalbase_rdb_" + tableName + "_ON_UPDATE_NULL; ";
     std::string deleteTrigger = "DROP TRIGGER IF EXISTS naturalbase_rdb_" + tableName + "_ON_DELETE; ";
     dropTriggers.emplace_back(insertTrigger);
     dropTriggers.emplace_back(updateTrigger);
+    dropTriggers.emplace_back(updateNullTrigger);
     dropTriggers.emplace_back(deleteTrigger);
     if (table.GetTrackerTable().IsEmpty()) {
         std::string clearExtendSql = "UPDATE " + GetLogTableName(table) + " SET extend_field = '{}';";
@@ -254,9 +251,9 @@ std::string CloudSyncLogTableManager::GetInsertLogSQL(const TableInfo &table, co
     sql += hashKeyExpr + ", " + cloudGidValue + ", ";
     sql += table.GetTrackerTable().GetAssignValSql();
     sql += ", " + CloudStorageUtils::GetSelectIncCursorSql(tableName) + ", ";
-    sql += "(SELECT CASE WHEN version IS NULL THEN '' ELSE version END FROM " + logTblName;
+    sql += "COALESCE((SELECT version FROM " + logTblName;
     sql += " WHERE hash_key = " + hashKeyExpr;
-    sql += "), '', 0) ON CONFLICT(" + GetUpdateConflictKey(table);
+    sql += "), ''), '', 0) ON CONFLICT(" + GetUpdateConflictKey(table);
     sql += ") DO UPDATE SET data_key=EXCLUDED.data_key, device=EXCLUDED.device,"
            " timestamp=EXCLUDED.timestamp, flag=EXCLUDED.flag, extend_field=EXCLUDED.extend_field,"
            " cursor=EXCLUDED.cursor, status=EXCLUDED.status, sharing_resource=EXCLUDED.sharing_resource,"
@@ -323,10 +320,10 @@ std::string CloudSyncLogTableManager::GetInsertConflictSql(const TableInfo &tabl
     sql += std::string(DBConstant::SQLITE_INNER_ROWID) + " LIMIT 1), ''), ";
     sql += table.GetTrackerTable().GetAssignValSql();
     sql += ", " + CloudStorageUtils::GetSelectIncCursorSql(tableName) + ", ";
-    sql += "(SELECT CASE WHEN version IS NULL THEN '' ELSE version END FROM " + logTblName;
+    sql += "COALESCE((SELECT version FROM " + logTblName;
     sql += " WHERE hash_key = CASE WHEN " + oldPkNullCondition;
     sql += " THEN '' ELSE " + CalcPrimaryKeyHash("OLD.", table, identity) + " END OR data_key = new.";
-    sql += std::string(DBConstant::SQLITE_INNER_ROWID) + " LIMIT 1), '', 0)";
+    sql += std::string(DBConstant::SQLITE_INNER_ROWID) + " LIMIT 1), ''), '', 0)";
     return sql;
 }
 
@@ -346,12 +343,7 @@ std::string CloudSyncLogTableManager::GetUpdatePkTrigger(const TableInfo &table,
     updateTrigger += CloudStorageUtils::GetCursorIncSql(tableName) + "\n";
     updateTrigger += GetUpdateConflictLog(table, identity);
     updateTrigger += CloudStorageUtils::GetTableRefUpdateSql(table, OpType::UPDATE);
-    updateTrigger += "SELECT client_observer('" + tableName + "', OLD.";
-    updateTrigger += std::string(DBConstant::SQLITE_INNER_ROWID);
-    updateTrigger += ", 1, ";
-    updateTrigger += std::to_string(CloudDbConstant::ON_CHANGE_CLOUD) + " | ";
-    updateTrigger += table.GetTrackerTable().GetDiffTrackerValSql();
-    updateTrigger += ");";
+    updateTrigger += GetOnChangeSQL(table);
     updateTrigger += "END;";
     return updateTrigger;
 }
@@ -431,5 +423,74 @@ std::string CloudSyncLogTableManager::GetDupNotConflictUpdateCondition(const Tab
     }
     condition += ")\n";
     return condition;
+}
+
+std::string CloudSyncLogTableManager::GetUpdateNullTrigger(const TableInfo &table, const std::string &identity)
+{
+    auto pk = table.GetCloudSyncDistributedPk();
+    if (pk.empty()) {
+        return "";
+    }
+    const std::string &tableName = table.GetTableName();
+    const std::string logTblName = GetLogTableName(table);
+    std::string updateTrigger = "CREATE TRIGGER IF NOT EXISTS ";
+    updateTrigger += "naturalbase_rdb_" + tableName + "_ON_UPDATE_NULL AFTER UPDATE \n";
+    updateTrigger += "ON '" + tableName + "'\n";
+    updateTrigger += GetUpdateNullCondition(table);
+    updateTrigger += "BEGIN\n";
+    updateTrigger += GetUpdateNullLog(table, identity);
+    updateTrigger += GetOnChangeSQL(table);
+    updateTrigger += "END;";
+    return updateTrigger;
+}
+
+std::string CloudSyncLogTableManager::GetUpdateNullCondition(const TableInfo &table)
+{
+    std::string condition = "WHEN (SELECT count(*) FROM " + std::string(DBConstant::RELATIONAL_PREFIX) + "metadata ";
+    condition += "WHERE key = 'log_trigger_switch' AND value = 'true' AND ";
+    auto pk = table.GetCloudSyncDistributedPk();
+    for (size_t i = 0; i < pk.size(); ++i) {
+        if (i > 0) {
+            condition += " OR ";
+        }
+        condition += "(NEW.'" + pk[i] + "' IS NULL)";
+    }
+    condition += " AND (";
+    for (size_t i = 0; i < pk.size(); ++i) {
+        if (i > 0) {
+            condition += " AND ";
+        }
+        condition += "(OLD.'" + pk[i] + "' IS NOT NULL)";
+    }
+    condition += "))\n";
+    return condition;
+}
+
+std::string CloudSyncLogTableManager::GetUpdateNullLog(const TableInfo &table, const std::string &identity)
+{
+    const std::string logTblName = GetLogTableName(table);
+    std::string sql;
+    // Synced data: mark as deleted with data_key=-1
+    sql += "UPDATE " + logTblName + " SET data_key = -1, flag=" + DBCommon::FlagToStr(LogInfoFlag::FLAG_DELETE);
+    sql += "|" + DBCommon::FlagToStr(LogInfoFlag::FLAG_DEVICE_CLOUD_INCONSISTENCY);
+    sql += " WHERE hash_key=" + CalcPrimaryKeyHash("OLD.", table, identity) + " AND cloud_gid != '';\n";
+    // Non-synced data: physically delete the log record
+    sql += "DELETE FROM " + logTblName;
+    sql += " WHERE hash_key=" + CalcPrimaryKeyHash("OLD.", table, identity);
+    sql += " AND (cloud_gid = '' OR cloud_gid IS NULL);\n";
+    return sql;
+}
+
+std::string CloudSyncLogTableManager::GetOnChangeSQL(const TableInfo &table)
+{
+    std::string sql;
+    const std::string &tableName = table.GetTableName();
+    sql += "SELECT client_observer('" + tableName + "', OLD.";
+    sql += std::string(DBConstant::SQLITE_INNER_ROWID);
+    sql += ", 1, ";
+    sql += std::to_string(CloudDbConstant::ON_CHANGE_CLOUD) + " | ";
+    sql += table.GetTrackerTable().GetDiffTrackerValSql();
+    sql += ");";
+    return sql;
 }
 } // DistributedDB

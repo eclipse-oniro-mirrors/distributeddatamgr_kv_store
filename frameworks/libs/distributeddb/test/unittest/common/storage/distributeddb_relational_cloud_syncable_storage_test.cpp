@@ -1097,6 +1097,7 @@ HWTEST_F(DistributedDBRelationalCloudSyncableStorageTest, GetInfoByPrimaryKeyOrG
         vBucket[CloudDbConstant::GID_FIELD] = std::to_string(i);
         VBucket assetInfo;
         DataInfoWithLog dataInfo;
+        dataInfo.isQueryLocalData = true;
         ASSERT_EQ(g_storageProxy->GetInfoByPrimaryKeyOrGid(g_tableName, vBucket, true, dataInfo, assetInfo), E_OK);
         ASSERT_EQ(dataInfo.logInfo.cloudGid, std::to_string(i));
         auto entry1 = assetInfo.find("assert");
@@ -1109,6 +1110,20 @@ HWTEST_F(DistributedDBRelationalCloudSyncableStorageTest, GetInfoByPrimaryKeyOrG
         int id = 0;
         for (const auto &item: assets) {
             EXPECT_EQ(item.name, "Phone" + std::to_string(id++));
+        }
+        // verify localData assets are deserialized, not raw Bytes
+        auto localAssetEntry = dataInfo.localData.find("assert");
+        auto localAssetsEntry = dataInfo.localData.find("asserts");
+        ASSERT_NE(localAssetEntry, dataInfo.localData.end());
+        ASSERT_NE(localAssetsEntry, dataInfo.localData.end());
+        ASSERT_EQ(localAssetEntry->second.index(), TYPE_INDEX<Asset>);
+        ASSERT_EQ(localAssetsEntry->second.index(), TYPE_INDEX<Assets>);
+        Asset localAsset = std::get<Asset>(localAssetEntry->second);
+        EXPECT_EQ(localAsset.name, "Phone");
+        Assets localAssets = std::get<Assets>(localAssetsEntry->second);
+        int localId = 0;
+        for (const auto &item: localAssets) {
+            EXPECT_EQ(item.name, "Phone" + std::to_string(localId++));
         }
     }
     EXPECT_EQ(g_storageProxy->Commit(), E_OK);

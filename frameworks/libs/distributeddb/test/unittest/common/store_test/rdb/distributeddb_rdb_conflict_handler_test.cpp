@@ -53,10 +53,18 @@ void DistributedDBRDBConflictHandlerTest::SetUp()
     EXPECT_NO_FATAL_FAILURE(InitTables());
     InitSchema();
     InitDistributedTable();
+    SetCloudConflictHandler(info1_, [](const std::string &, const VBucket &old, const VBucket &, VBucket &) {
+        return ConflictRet::UPSERT;
+    });
+    SetCloudConflictHandler(info2_, [](const std::string &, const VBucket &old, const VBucket &, VBucket &) {
+        return ConflictRet::UPSERT;
+    });
 }
 
 void DistributedDBRDBConflictHandlerTest::TearDown()
 {
+    SetCloudConflictHandler(info1_, nullptr);
+    SetCloudConflictHandler(info2_, nullptr);
     RDBGeneralUt::TearDown();
 }
 
@@ -862,15 +870,17 @@ HWTEST_F(DistributedDBRDBConflictHandlerTest, dupConflict002, TestSize.Level0)
      * @tc.steps:step3. Update uuidCol to NULL, then update to 'uuid3'
      * @tc.expected: step3. Log table has 2 rows.
      */
+    // row2 is non-synced (gid empty), its log is physically deleted; row1 is synced, log marked as deleted
     ASSERT_EQ(ExecuteSQL("UPDATE CLOUD_SYNC_TABLE_A SET uuidCol=NULL", info1_), E_OK);
+    // row1 gets new hash_key(uuid3), old hash_key(uuid1) log survives with data_key=-1
     ASSERT_EQ(ExecuteSQL("UPDATE CLOUD_SYNC_TABLE_A SET uuidCol='uuid3' WHERE intCol=1", info1_), E_OK);
-    EXPECT_EQ(CountTableData(info1_, logTable), 2);
+    EXPECT_EQ(CountTableData(info1_, logTable), 2);  // row1 old log + row1 new log
     /**
      * @tc.steps:step4. Update uuidCol back to 'uuid1'
-     * @tc.expected: step4. Log table has 2 rows, hash_key same as step2.
+     * @tc.expected: step4. Log table has 1 row, hash_key same as step2.
      */
     ASSERT_EQ(ExecuteSQL("UPDATE CLOUD_SYNC_TABLE_A SET uuidCol='uuid1' WHERE intCol=1", info1_), E_OK);
-    EXPECT_EQ(CountTableData(info1_, logTable), 2);
+    EXPECT_EQ(CountTableData(info1_, logTable), 1);
     GetHashKeyAndCursor(db, logTable, hashKeyD, cursorD, "cursor=4");
     EXPECT_EQ(hashKeyA, hashKeyD);
 }
@@ -908,9 +918,11 @@ HWTEST_F(DistributedDBRDBConflictHandlerTest, dupConflict003, TestSize.Level0)
      * @tc.steps:step3. Update uuidCol to NULL, then update to 'uuid3'
      * @tc.expected: step3. Log table has 2 rows.
      */
+    // row2 is non-synced (gid empty), its log is physically deleted; row1 is synced, log marked as deleted
     ASSERT_EQ(ExecuteSQL("UPDATE CLOUD_SYNC_TABLE_A SET uuidCol=NULL", info1_), E_OK);
+    // row2 gets new hash_key(uuid3), row1 old log survives with data_key=-1
     ASSERT_EQ(ExecuteSQL("UPDATE CLOUD_SYNC_TABLE_A SET uuidCol='uuid3' WHERE intCol=2", info1_), E_OK);
-    EXPECT_EQ(CountTableData(info1_, logTable), 2);
+    EXPECT_EQ(CountTableData(info1_, logTable), 2); // row1 old log + row2 new log
     /**
      * @tc.steps:step4. Update uuidCol back to 'uuid2'
      * @tc.expected: step4. Log table has 2 rows, hash_key same as step2.
@@ -1585,5 +1597,26 @@ HWTEST_F(DistributedDBRDBConflictHandlerTest, LogicDeleteNotSupportCustomSyncTes
         NOT_SUPPORT, NOT_SUPPORT));
 }
 
+/**
+ * @tc.name: NullData001
+ * @tc.desc: Test update data to null.
+ * @tc.expected: Local log will be deleted for non-synced data.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBConflictHandlerTest, NullData001, TestSize.Level4)
+{
+    std::string sql = std::string("INSERT INTO ") + CLOUD_SYNC_TABLE_A + "(intCol, stringCol1, uuidCol) " +
+        "VALUES(1, 'stringCol1', 1)";
+    EXPECT_EQ(ExecuteSQL(sql, info1_), E_OK);
+    const int count = 1;
+    EXPECT_EQ(CountTableData(info1_, CLOUD_SYNC_TABLE_A), count);
+    EXPECT_EQ(CountTableData(info1_, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A)), count);
+    sql = std::string("UPDATE ") + CLOUD_SYNC_TABLE_A + " SET uuidCol = null";
+    EXPECT_EQ(ExecuteSQL(sql, info1_), E_OK);
+    EXPECT_EQ(CountTableData(info1_, CLOUD_SYNC_TABLE_A, "uuidCol IS NULL"), count);
+    // Non-synced data (cloud_gid empty): log should be physically deleted
+    EXPECT_EQ(CountTableData(info1_, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE_A)), 0);
+}
 }
 #endif // USE_DISTRIBUTEDDB_CLOUD

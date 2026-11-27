@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #include <algorithm>
 #include "cloud/cloud_storage_utils.h"
 #include "db_errno.h"
@@ -26,7 +27,7 @@ int DataDonationSqlGenerator::GenerateQuerySql(const DataDonationSchema::DdRelat
 {
     int errCode = ValidatePath(path);
     if (errCode != E_OK) {
-        LOGE("[DataDonationSqlGenerator] ValidatePath failed: %d", errCode);
+        LOGE("[DataDonationSqlGenerator] validate path failed: %d", errCode);
         return errCode;
     }
 
@@ -323,3 +324,5 @@ std::string DataDonationSqlGenerator::FormatFieldRef(const std::string &table, c
 }
 
 } // namespace DistributedDB
+
+#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)

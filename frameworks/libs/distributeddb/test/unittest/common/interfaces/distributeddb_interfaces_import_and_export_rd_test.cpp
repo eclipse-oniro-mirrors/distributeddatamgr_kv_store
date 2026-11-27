@@ -141,6 +141,7 @@ void DistributedDBInterfacesImportAndExportRdTest::SetUp(void)
 
 void DistributedDBInterfacesImportAndExportRdTest::TearDown(void)
 {
+    RuntimeContext::GetInstance()->SetProcessSystemApiAdapter(nullptr);
     RemoveJunkFile(g_junkFilesList);
 }
 

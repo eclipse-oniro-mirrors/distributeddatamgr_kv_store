@@ -202,14 +202,6 @@ CloudSyncBatch BuildOneRecordBatch()
     batch.extend.push_back(extend);
     return batch;
 }
-
-// assert the error detail keeps the not-set default: detailCode 0 and empty message, shared by
-// the proxy interfaces that must keep the detail unset when the cloud db or loader is absent
-void ExpectDetailNotSet(const ErrorDetail &detail)
-{
-    EXPECT_EQ(detail.detailCode, 0u);
-    EXPECT_TRUE(detail.errorMessage.empty());
-}
 }
 
 class DistributedDBCloudDBProxyErrorDetailTest : public testing::Test {
@@ -712,52 +704,62 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail011, T
     // every interface gets an independent error detail and is asserted right after the call
     ErrorDetail insertDetail;
     EXPECT_EQ(proxy.BatchInsert(TABLE_NAME, batch, uploadInfo, retryCount, insertDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(insertDetail);
+    EXPECT_EQ(insertDetail.detailCode, 0u);
+    EXPECT_TRUE(insertDetail.errorMessage.empty());
     // the error is written into the extend for each record
     ASSERT_EQ(batch.extend.size(), 1u);
     EXPECT_NE(batch.extend[0].find(CloudDbConstant::ERROR_FIELD), batch.extend[0].end());
 
     ErrorDetail updateDetail;
     EXPECT_EQ(proxy.BatchUpdate(TABLE_NAME, batch, uploadInfo, retryCount, updateDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(updateDetail);
+    EXPECT_EQ(updateDetail.detailCode, 0u);
+    EXPECT_TRUE(updateDetail.errorMessage.empty());
 
     ErrorDetail deleteDetail;
     EXPECT_EQ(proxy.BatchDelete(TABLE_NAME, batch, uploadInfo, retryCount, deleteDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(deleteDetail);
+    EXPECT_EQ(deleteDetail.detailCode, 0u);
+    EXPECT_TRUE(deleteDetail.errorMessage.empty());
 
     VBucket extend;
     std::vector<VBucket> data;
     ErrorDetail queryDetail;
     EXPECT_EQ(proxy.Query(TABLE_NAME, extend, data, queryDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(queryDetail);
+    EXPECT_EQ(queryDetail.detailCode, 0u);
+    EXPECT_TRUE(queryDetail.errorMessage.empty());
 
     ErrorDetail cursorDetail;
     auto cursorRes = proxy.GetEmptyCursor(TABLE_NAME, cursorDetail);
     EXPECT_EQ(cursorRes.first, -E_CLOUD_ERROR);
     EXPECT_TRUE(cursorRes.second.empty());
-    ExpectDetailNotSet(cursorDetail);
+    EXPECT_EQ(cursorDetail.detailCode, 0u);
+    EXPECT_TRUE(cursorDetail.errorMessage.empty());
 
     ErrorDetail lockDetail;
     auto lockRes = proxy.Lock(lockDetail);
     EXPECT_EQ(lockRes.first, -E_CLOUD_ERROR);
     EXPECT_EQ(lockRes.second, 0u);
-    ExpectDetailNotSet(lockDetail);
+    EXPECT_EQ(lockDetail.detailCode, 0u);
+    EXPECT_TRUE(lockDetail.errorMessage.empty());
 
     ErrorDetail unlockDetail;
     EXPECT_EQ(proxy.UnLock(unlockDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(unlockDetail);
+    EXPECT_EQ(unlockDetail.detailCode, 0u);
+    EXPECT_TRUE(unlockDetail.errorMessage.empty());
 
     ErrorDetail heartbeatDetail;
     EXPECT_EQ(proxy.HeartBeat(heartbeatDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(heartbeatDetail);
+    EXPECT_EQ(heartbeatDetail.detailCode, 0u);
+    EXPECT_TRUE(heartbeatDetail.errorMessage.empty());
 
     ErrorDetail gidDetail;
     EXPECT_EQ(proxy.QueryAllGid(TABLE_NAME, extend, data, gidDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(gidDetail);
+    EXPECT_EQ(gidDetail.detailCode, 0u);
+    EXPECT_TRUE(gidDetail.errorMessage.empty());
 
     ErrorDetail stopDetail;
     EXPECT_EQ(proxy.StopCloudSync(stopDetail), -E_CLOUD_ERROR);
-    ExpectDetailNotSet(stopDetail);
+    EXPECT_EQ(stopDetail.detailCode, 0u);
+    EXPECT_TRUE(stopDetail.errorMessage.empty());
 }
 
 /**

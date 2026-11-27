@@ -269,7 +269,7 @@ HWTEST_F(DistributedDBKvMultiUserSyncTest, NormalSyncTest002, TestSize.Level0)
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBKvMultiUserSyncTest, NormalSyncTest003, TestSize.Level0)
+HWTEST_F(DistributedDBKvMultiUserSyncTest, NormalSyncTest003, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. set option

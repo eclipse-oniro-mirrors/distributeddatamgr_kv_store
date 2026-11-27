@@ -20,7 +20,7 @@
 
 namespace DocumentDB {
 namespace {
-void PrintLog(LogPrint::Level level, const char *tag, const std::string &msg)
+void PrintLog(RdLogPrint::Level level, const char *tag, const std::string &msg)
 {
     if (msg.empty()) {
         return;
@@ -32,19 +32,19 @@ void PrintLog(LogPrint::Level level, const char *tag, const std::string &msg)
 #endif
     OHOS::HiviewDFX::HiLogLabel label = { LOG_CORE, 0xD001631, tag }; // 0xD001631 is identity of the log
     switch (level) {
-        case LogPrint::Level::LEVEL_DEBUG:
+        case RdLogPrint::Level::LEVEL_DEBUG:
             (void)HILOG_IMPL(label.type, LOG_DEBUG, label.domain, label.tag, FORMAT, msg.c_str());
             break;
-        case LogPrint::Level::LEVEL_INFO:
+        case RdLogPrint::Level::LEVEL_INFO:
             (void)HILOG_IMPL(label.type, LOG_INFO, label.domain, label.tag, FORMAT, msg.c_str());
             break;
-        case LogPrint::Level::LEVEL_WARN:
+        case RdLogPrint::Level::LEVEL_WARN:
             (void)HILOG_IMPL(label.type, LOG_WARN, label.domain, label.tag, FORMAT, msg.c_str());
             break;
-        case LogPrint::Level::LEVEL_ERROR:
+        case RdLogPrint::Level::LEVEL_ERROR:
             (void)HILOG_IMPL(label.type, LOG_ERROR, label.domain, label.tag, FORMAT, msg.c_str());
             break;
-        case LogPrint::Level::LEVEL_FATAL:
+        case RdLogPrint::Level::LEVEL_FATAL:
             (void)HILOG_IMPL(label.type, LOG_FATAL, label.domain, label.tag, FORMAT, msg.c_str());
             break;
         default:
@@ -63,7 +63,7 @@ void PreparePrivateLog(const char *format, std::string &outStrFormat)
 }
 } // namespace
 
-void LogPrint::Log(Level level, const char *tag, const char *format, ...)
+void RdLogPrint::Log(Level level, const char *tag, const char *format, ...)
 {
     static const int maxLogLength = 1024;
 

@@ -354,6 +354,12 @@ public:
         return CloudSyncer::HandleTagAssets(hashKey, dataInfo, idx, param, localAssetInfo);
     }
 
+    int CallTagDownloadAssets(const Key &hashKey, size_t idx, SyncParam &param, const DataInfo &dataInfo,
+        VBucket &localAssetInfo)
+    {
+        return CloudSyncer::TagDownloadAssets(hashKey, idx, param, dataInfo, localAssetInfo);
+    }
+
     std::shared_ptr<ProcessRecorder> GetProcessRecorder()
     {
         std::lock_guard<std::mutex> autoLock(dataLock_);

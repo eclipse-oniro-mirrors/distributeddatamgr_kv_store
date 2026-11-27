@@ -28,7 +28,7 @@ int VirtualCloudSyncer::DoDownload(CloudSyncer::TaskId taskId, bool isFirstDownl
         return E_OK;
     }
     if (downloadFunc_) {
-        return downloadFunc_();
+        return downloadFunc_(isFirstDownload);
     }
     return CloudSyncer::DoDownload(taskId, isFirstDownload);
 }
@@ -40,7 +40,7 @@ int VirtualCloudSyncer::DoDownloadInNeed(const CloudTaskInfo &taskInfo, bool nee
         return E_OK;
     }
     if (downloadInNeedFunc_) {
-        return downloadInNeedFunc_();
+        return downloadInNeedFunc_(isFirstDownload);
     }
     return CloudSyncer::DoDownloadInNeed(taskInfo, needUpload, isFirstDownload);
 }
@@ -63,12 +63,12 @@ void VirtualCloudSyncer::SetSyncAction(bool doDownload, bool doUpload)
     doUpload_ = doUpload;
 }
 
-void VirtualCloudSyncer::SetDownloadFunc(const std::function<int()> &function)
+void VirtualCloudSyncer::SetDownloadFunc(const std::function<int(bool)> &function)
 {
     downloadFunc_ = function;
 }
 
-void VirtualCloudSyncer::SetDownloadInNeedFunc(const std::function<int()> &function)
+void VirtualCloudSyncer::SetDownloadInNeedFunc(const std::function<int(bool)> &function)
 {
     downloadInNeedFunc_ = function;
 }
@@ -105,6 +105,8 @@ void VirtualCloudSyncer::SetCurrentTaskInfo(const SyncProcessCallback &callback,
     CloudTaskInfo taskInfo;
     taskInfo.callback = callback;
     cloudTaskInfos_[taskId] = taskInfo;
+    strategyProxy_.UpdateStrategy(SyncMode::SYNC_MODE_CLOUD_MERGE, cloudTaskInfos_[taskId].syncFlowType, isKvScene_,
+        policy_, cloudDB_.GetCloudConflictHandler());
 }
 
 int VirtualCloudSyncer::CallTagStatusByStrategy(bool isExist, const DataInfoWithLog &localInfo,
@@ -145,5 +147,20 @@ void VirtualCloudSyncer::IfNeedWaitCurTaskFinished(bool needWaitFinish)
 int VirtualCloudSyncer::WaitAsyncGenLogTaskFinished(TaskId triggerTaskId)
 {
     return CloudSyncer::WaitAsyncGenLogTaskFinished(triggerTaskId);
+}
+
+int VirtualCloudSyncer::CallSync(TaskId taskId)
+{
+    return CloudSyncer::DoSync(taskId);
+}
+
+int VirtualCloudSyncer::SetLockAction(LockAction action)
+{
+    std::lock_guard<std::mutex> autoLock(dataLock_);
+    if (currentContext_.currentTaskId == INVALID_TASK_ID) {
+        return -E_INVALID_ARGS;
+    }
+    cloudTaskInfos_[currentContext_.currentTaskId].lockAction = action;
+    return E_OK;
 }
 }

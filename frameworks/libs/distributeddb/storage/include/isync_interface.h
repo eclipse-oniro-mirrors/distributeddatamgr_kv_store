@@ -75,6 +75,8 @@ public:
     virtual int IsSupportSubscribe() const = 0;
 
     virtual Property GetProperty() const = 0;
+
+    virtual void GetDBInfo(DBInfo &dbInfo) const = 0;
 };
 } // namespace DistributedDB
 

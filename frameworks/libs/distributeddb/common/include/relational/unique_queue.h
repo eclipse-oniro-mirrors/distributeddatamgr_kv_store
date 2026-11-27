@@ -112,7 +112,7 @@ public:
         } else if (readIn == read_) {
             LOGW("read without clear read cache %zu.", read_);
         } else if (QueueSize() == 0) {
-            LOGI("Queue is empty, re-init");
+            LOGI("queue is empty, re-init");
             InitByFront(readIn);
         } else {
             LOGE("invalid read start %zu, read cache %zu. %d", readIn, read_, -E_INVALID_ARGS);
@@ -237,7 +237,7 @@ private:
     int PushNew(const UqData &item)
     {
         if (IsFull()) {
-            LOGI("PushNew IsFull");
+            LOGI("queue is full");
             return E_CONTAINER_FULL;
         }
         auto i = rear_;
@@ -323,7 +323,7 @@ private:
                 break; // at max capacity, stop retrying, check if data fits below
             }
             if (ret != E_OK) {
-                LOGE("Expand capacity add %d failed. %d", num, ret);
+                LOGE("capacity add %d failed. %d", num, ret);
                 return ret;
             }
         }

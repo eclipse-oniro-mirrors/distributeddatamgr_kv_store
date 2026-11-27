@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 namespace DistributedDB {
 
 class MatrixFile {
@@ -47,4 +48,5 @@ private:
 };
 
 }   // DistributedDB
+#endif  // USE_DISTRIBUTEDDB_CLOUD
 #endif  // MATRIX_FILE_H

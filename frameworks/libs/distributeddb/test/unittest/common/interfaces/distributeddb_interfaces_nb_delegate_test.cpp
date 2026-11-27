@@ -2947,6 +2947,7 @@ HWTEST_F(DistributedDBInterfacesNBDelegateTest, RekeyTest001, TestSize.Level1)
     g_kvNbDelegatePtr = nullptr;
 }
 
+#ifdef USE_DISTRIBUTEDDB_DEVICE
 /**
   * @tc.name: RekeyTest002
   * @tc.desc: Test normal rekey.
@@ -2986,6 +2987,7 @@ HWTEST_F(DistributedDBInterfacesNBDelegateTest, RekeyTest002, TestSize.Level0)
     g_mgr.CloseKvStore(g_kvNbDelegatePtr);
     g_kvNbDelegatePtr = nullptr;
 }
+#endif
 
 /**
   * @tc.name: SetAndGetHandleTest001

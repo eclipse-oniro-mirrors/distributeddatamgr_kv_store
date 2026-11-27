@@ -238,4 +238,24 @@ std::string DBCommon::IsNotSameFlagSQL(LogInfoFlag flag)
 {
     return std::string("flag&") + FlagToStr(flag) + "=0";
 }
+
+bool DBCommon::IsPrefix(const std::string &source, const std::string &prefix)
+{
+    if (prefix.size() > source.size()) {
+        return false;
+    }
+    return source.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool DBCommon::IsSameWithoutOrder(const std::vector<std::string> &source, const std::vector<std::string> &target)
+{
+    if (source.size() != target.size()) {
+        return false;
+    }
+    auto sortedSource = source;
+    auto sortedTarget = target;
+    std::sort(sortedSource.begin(), sortedSource.end());
+    std::sort(sortedTarget.begin(), sortedTarget.end());
+    return sortedSource == sortedTarget;
+}
 } // namespace DistributedDB

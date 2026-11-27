@@ -166,14 +166,15 @@ int SQLiteRelationalStore::CheckTableModeFromMeta(DistributedTableMode mode, boo
 
 int SQLiteRelationalStore::CheckProperties(RelationalDBProperties properties)
 {
-    // If metadata table is not needed, skip all meta table operations
-    if (!properties.IsMetadataTableNeeded()) {
-        LOGD("[SQLiteRelationalStore] Metadata table not needed, skip CheckProperties");
-        return E_OK;
-    }
     RelationalSchemaObject schema;
     int errCode = GetSchemaFromMeta(schema);
     if (errCode != E_OK && errCode != -E_NOT_FOUND) {
+        // The metadata table does not exist (e.g. a fresh db opened with skipMetadataTable=true),
+        // or a real error occurred. Only skip when the metadata table is not needed.
+        if (!properties.IsMetadataTableNeeded()) {
+            LOGD("[SQLiteRelationalStore] Metadata table not needed, skip CheckProperties");
+            return E_OK;
+        }
         LOGE("Get relational schema from meta failed. errcode=%d", errCode);
         return errCode;
     }
@@ -370,6 +371,10 @@ void SQLiteRelationalStore::ReleaseHandle(SQLiteSingleVerRelationalStorageExecut
 #ifdef USE_DISTRIBUTEDDB_DEVICE
 int SQLiteRelationalStore::Sync(const ISyncer::SyncParam &syncParam, uint64_t connectionId)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][Sync] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     return syncAbleEngine_->Sync(syncParam, connectionId);
 }
 #endif
@@ -442,6 +447,11 @@ void SQLiteRelationalStore::ReleaseDBConnection(uint64_t connectionId, Relationa
     }
 }
 
+bool SQLiteRelationalStore::CheckMetadataTableNeeded() const
+{
+    return !GetProperties().IsMetadataTableNeeded();
+}
+
 void SQLiteRelationalStore::WakeUpSyncer()
 {
     syncAbleEngine_->WakeUpSyncer();
@@ -450,6 +460,10 @@ void SQLiteRelationalStore::WakeUpSyncer()
 int SQLiteRelationalStore::CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool isAsync,
     bool trackerSchemaChanged)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][CreateDistributedTable] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     sqliteStorageEngine_->ResetGenLogTaskStatus();
     RelationalSchemaObject localSchema = sqliteStorageEngine_->GetSchema();
     TableInfo tableInfo = localSchema.GetTable(tableName);
@@ -1170,6 +1184,10 @@ int SQLiteRelationalStore::PrepareAndSetCloudDbSchema(const DataBaseSchema &sche
         LOGE("[RelationalStore][PrepareAndSetCloudDbSchema] storageEngine was not initialized");
         return -E_INVALID_DB;
     }
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][PrepareAndSetCloudDbSchema] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     auto [errCode, filterSchema] = FilterCloudDbSchema(schema);
     if (errCode != E_OK) {
         return errCode;
@@ -1322,13 +1340,13 @@ int SQLiteRelationalStore::CheckQueryValid(const CloudSyncOption &option)
     QuerySyncObject syncObject(option.query);
     int errCode = syncObject.GetValidStatus();
     if (errCode != E_OK) {
-        LOGE("[RelationalStore] query is invalid or not support %d", errCode);
+        LOGE("query is invalid or not support %d", errCode);
         return errCode;
     }
     std::vector<QuerySyncObject> object = QuerySyncObject::GetQuerySyncObject(option.query);
     bool isFromTable = object.empty();
-    if (option.mode != SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH && !option.priorityTask && !isFromTable) {
-        LOGE("[RelationalStore] not support normal sync with query");
+    if (!CloudSyncUtils::IsCustomSyncMode(option.mode) && !option.priorityTask && !isFromTable) {
+        LOGE("not support normal sync with query");
         return -E_NOT_SUPPORT;
     }
     const auto tableNames = syncObject.GetRelationTableNames();
@@ -1342,7 +1360,7 @@ int SQLiteRelationalStore::CheckQueryValid(const CloudSyncOption &option)
         std::string tableName = item.GetRelationTableName();
         syncTableNames.emplace_back(tableName);
         if (item.IsContainQueryNodes() && option.asyncDownloadAssets) {
-            LOGE("[RelationalStore] not support async download assets with query table %s length %zu",
+            LOGE("not support async download assets with query table %s length %zu",
                 DBCommon::StringMiddleMasking(tableName).c_str(), tableName.length());
             return -E_NOT_SUPPORT;
         }
@@ -1420,6 +1438,10 @@ void SQLiteRelationalStore::FillSyncInfo(const CloudSyncOption &option, const Sy
 
 int SQLiteRelationalStore::SetTrackerTable(const TrackerSchema &trackerSchema)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][SetTrackerTable] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     std::vector<std::pair<int, std::string>> asyncTasks;
     int errCode = sqliteStorageEngine_->GetAsyncGenLogTasksWithTables({trackerSchema.tableName}, asyncTasks);
     if (errCode != E_OK) {
@@ -1878,6 +1900,10 @@ int SQLiteRelationalStore::SetDistributedSchema(const DistributedSchema &schema,
     if (sqliteStorageEngine_ == nullptr || storageEngine_ == nullptr) {
         LOGE("[RelationalStore] engine was not initialized");
         return -E_INVALID_DB;
+    }
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][SetDistributedSchema] metadata table is not created");
+        return -E_NOT_SUPPORT;
     }
     auto mode = sqliteStorageEngine_->GetRelationalProperties().GetDistributedTableMode();
     std::string localIdentity; // collaboration mode need local identify

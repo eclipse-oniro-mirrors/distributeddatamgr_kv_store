@@ -20,6 +20,7 @@
 
 #include "cloud/cloud_db_constant.h"
 #include "cloud/cloud_storage_utils.h"
+#include "cloud/asset_operation_utils.h"
 #include "cloud/icloud_db.h"
 #include "cloud_sync_tag_assets.h"
 #include "cloud_sync_utils.h"
@@ -37,6 +38,50 @@ namespace {
     constexpr const uint64_t MAX_DOWNLOAD_LOOP_TIMES = 10000;
     constexpr const uint64_t WARNING_DOWNLOAD_PERIOD = 100;
 }
+
+int CloudSyncer::BatchDelete(Info &deleteInfo, CloudSyncData &uploadData, InnerProcessInfo &innerProcessInfo)
+{
+    uint32_t retryCount = 0;
+    std::unordered_map<std::string, Type> gidBackupByHashKey;
+    std::shared_ptr<DataBaseSchema> cloudSchema;
+    bool isNoPkTable = false;
+    if (storageProxy_->GetCloudDbSchema(cloudSchema) == E_OK && cloudSchema != nullptr) {
+        for (const auto &table : cloudSchema->tables) {
+            if (table.name == uploadData.tableName) {
+                isNoPkTable = CloudSyncUtils::IsNoPrimaryKeyTable(table);
+                break;
+            }
+        }
+    }
+    if (isNoPkTable) {
+        CloudSyncUtils::BackupDelDataExtendGid(uploadData.delData, gidBackupByHashKey);
+    }
+    ErrorDetail externalDetail;
+    int errCode = cloudDB_.BatchDelete(uploadData.tableName, uploadData.delData, deleteInfo, retryCount,
+        externalDetail);
+    if (isNoPkTable) {
+        CloudSyncUtils::RestoreDelDataExtendGid(uploadData.delData, gidBackupByHashKey);
+    }
+    FillCloudErrorInfoFromProxy(errCode, externalDetail, innerProcessInfo);
+    innerProcessInfo.upLoadInfo.successCount += deleteInfo.successCount;
+    innerProcessInfo.upLoadInfo.deleteCount += deleteInfo.successCount;
+    innerProcessInfo.upLoadInfo.failCount += deleteInfo.failCount;
+    CloudSyncUtils::FillCloudErrorActionFromExtend(uploadData.delData.extend, innerProcessInfo);
+    if (errCode == -E_CLOUD_VERSION_CONFLICT) {
+        ProcessVersionConflictInfo(innerProcessInfo, retryCount);
+    }
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncer] Failed to batch delete, %d", errCode);
+        storageProxy_->FillCloudGidAndLogIfSuccess(OpType::DELETE, uploadData);
+        return errCode;
+    }
+    errCode = storageProxy_->FillCloudLogAndAsset(OpType::DELETE, uploadData);
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncer] Failed to fill back when doing upload delData, %d.", errCode);
+    }
+    return errCode;
+}
+
 int CloudSyncer::HandleDownloadResultForAsyncDownload(const DownloadItem &downloadItem, InnerProcessInfo &info,
     DownloadCommitList &commitList, uint32_t &successCount)
 {
@@ -574,7 +619,7 @@ int CloudSyncer::TagDownloadAssetsWithPolicy(const Key &hashKey, size_t idx, Syn
     AssetConflictPolicy policy = GetAssetConflictPolicy();
     bool isAssetLocked = param.downloadData.opType[idx] == OpType::LOCKED_NOT_HANDLE;
     // Whether to process cloud record
-    if ((policy != AssetConflictPolicy::CONFLICT_POLICY_DEFAULT && IsCurrentPushOnlyTask()) || isAssetLocked) {
+    if (policy != AssetConflictPolicy::CONFLICT_POLICY_DEFAULT && IsCurrentPushOnlyTask() && !isAssetLocked) {
         CloudSyncTagAssets::MergeAssetWithId(param.downloadData.data[idx], localAssetInfo);
         return E_OK;
     }
@@ -762,6 +807,68 @@ void CloudSyncer::MarkCurrentUploadResetFinish()
     currentContext_.processRecorder->MarkUploadResetFinish(currentContext_.currentUserIndex,
         currentContext_.tableName);
 }
+
+/**
+ * FillDupLocalPkToAssets will fill the dupLocalPkNames-based primary key values into the new slot of
+ * assetsDownloadList by matching gid between downloadData and assetsDownloadList.
+*/
+int CloudSyncer::FillDupLocalPkToAssets(DownloadList &assetsDownloadList, const std::vector<VBucket> &downloadData,
+    const std::vector<std::string> &dupLocalPkNames)
+{
+    if (dupLocalPkNames.empty() || assetsDownloadList.empty()) {
+        return E_OK;
+    }
+    // 1. Build gid -> primary key values map from downloadData for efficient matching
+    std::unordered_map<std::string, std::vector<Type>> gidToPkVals;
+    for (const auto &datum : downloadData) {
+        std::string gid;
+        (void)CloudStorageUtils::GetValueFromVBucket<std::string>(CloudDbConstant::GID_FIELD, datum, gid);
+        if (gid.empty()) {
+            continue;
+        }
+        std::vector<Type> pkVals;
+        pkVals.reserve(dupLocalPkNames.size());
+        for (const auto &pkName : dupLocalPkNames) {
+            Type val;
+            if (!CloudStorageUtils::GetTypeCaseInsensitive(pkName, datum, val)) {
+                LOGE("[CloudSyncer] skip missing pk col %s in downloadData,",
+                    DBCommon::StringMiddleMasking(pkName).c_str());
+                gid.clear();
+                break;
+            }
+            pkVals.push_back(val);
+        }
+        if (!gid.empty()) {
+            gidToPkVals.emplace(std::move(gid), std::move(pkVals));
+        }
+    }
+    // 2. Fill the new slot of each asset unit by matching gid
+    for (auto &unit : assetsDownloadList) {
+        const std::string &assetGid = std::get<CloudSyncUtils::GID_INDEX>(unit);
+        auto findIt = gidToPkVals.find(assetGid);
+        if (findIt == gidToPkVals.end()) {
+            LOGW("[CloudSyncer] FillDupLocalPkToAssets: asset gid not found in downloadData, skip.");
+            continue; // keep empty vector for unmatched gid
+        }
+        std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(unit) = findIt->second;
+    }
+    return E_OK;
+}
+
+std::map<std::string, Assets> CloudSyncer::CollectLocalAssetsForDelete(const VBucket &localAssetInfo)
+{
+    std::map<std::string, Assets> assetsMap;
+    for (const auto &field : GetCurrentAssetFields()) {
+        Assets localAssets = AssetOperationUtils::GetAssets(field.colName, localAssetInfo);
+        for (auto &asset : localAssets) {
+            asset.flag = static_cast<uint32_t>(AssetOpType::DELETE);
+            asset.status = static_cast<uint32_t>(AssetStatus::DOWNLOADING);
+            assetsMap[field.colName].push_back(std::move(asset));
+        }
+    }
+    return assetsMap;
+}
+
 int CloudSyncer::DownloadAssetsOneByOne(const InnerProcessInfo &info, DownloadItem &downloadItem,
     std::map<std::string, Assets> &downloadAssets, ErrorDetail &errorDetail)
 {

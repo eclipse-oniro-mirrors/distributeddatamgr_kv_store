@@ -402,6 +402,7 @@ DBStatus RelationalStoreDelegateImpl::ExecuteSql(const SqlCondition &condition, 
     return OK;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 DBStatus RelationalStoreDelegateImpl::QuerySubscribeOutput(
     const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
 {
@@ -424,7 +425,6 @@ DBStatus RelationalStoreDelegateImpl::QuerySubscribeOutput(
     return TransferDBErrno(errCode);
 }
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
 DBStatus RelationalStoreDelegateImpl::SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty)
 {
     if (conn_ == nullptr) {
@@ -736,25 +736,29 @@ DBStatus RelationalStoreDelegateImpl::SetProperty(const Property &property)
 DBStatus RelationalStoreDelegateImpl::SetDistributedSchema(const DistributedSchema &schema, bool isForceUpgrade)
 {
     if (conn_ == nullptr) {
-        LOGE("[RelationalStore Delegate] Invalid connection for setting db schema!");
+        LOGE("Invalid connection for setting db schema!");
         return DB_ERROR;
     }
 
     if (ParamCheckUtils::IsSchemaTablesEmpty(schema)) {
-        LOGE("[RelationalStore Delegate] Schema tables are empty when setting db schema!");
+        LOGE("Schema tables are empty when setting db schema!");
         return SCHEMA_MISMATCH;
     }
 
+    if (ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema)) {
+        LOGE("Schema tableSyncPolicies are invalid when setting db schema!");
+        return SCHEMA_MISMATCH;
+    }
     std::string userId;
     std::string appId;
     std::string storeId;
     int errCode = conn_->GetStoreInfo(userId, appId, storeId);
     if (errCode != E_OK) {
-        LOGW("[RelationalStore Delegate] Get storeInfo failed %d", errCode);
+        LOGW("Get storeInfo failed %d when setting db schema", errCode);
         return TransferDBErrno(errCode);
     }
     errCode = conn_->SetDistributedDbSchema(schema, isForceUpgrade);
-    LOGI("[RelationalStore Delegate] %s %s SetDistributedSchema errCode:%d, force upgrade: %d",
+    LOGI("%s %s SetDistributedSchema errCode:%d, force upgrade: %d",
         DBCommon::StringMiddleMasking(appId).c_str(), DBCommon::StringMiddleMasking(storeId).c_str(), errCode,
         isForceUpgrade);
     return TransferDBErrno(errCode);
@@ -783,7 +787,6 @@ DBStatus RelationalStoreDelegateImpl::StopTask(TaskType type)
         type, errCode);
     return TransferDBErrno(errCode);
 }
-#endif
 
 DBStatus RelationalStoreDelegateImpl::SetBinlogEnabled(bool enabled, const std::string &binlogDirPath)
 {
@@ -842,5 +845,6 @@ DBStatus RelationalStoreDelegateImpl::SetTrackerMatrixInfo(const MatrixFileInfo 
     LOGI("[RDBDelegate] Set tracker matrix info res: %d", errCode);
     return TransferDBErrno(errCode);
 }
+#endif
 } // namespace DistributedDB
 #endif

@@ -19,6 +19,7 @@
 #include "db_common.h"
 #include "db_constant.h"
 #include "distributeddb_tools_unit_test.h"
+#include "relational_schema_object.h"
 #include "runtime_config.h"
 #include "sqlite_relational_utils.h"
 #include "sqlite_utils.h"
@@ -47,6 +48,15 @@ namespace {
     std::string g_testDir;
     std::string g_dbDir;
     sqlite3 *g_db = nullptr;
+
+    RelationalSchemaObject BuildLocalSchemaFromDb(sqlite3 *db, const std::string &tableName)
+    {
+        TableInfo tableInfo;
+        EXPECT_EQ(SQLiteUtils::AnalysisSchema(db, tableName, tableInfo), E_OK);
+        RelationalSchemaObject schema;
+        schema.AddRelationalTable(tableInfo);
+        return schema;
+    }
 
 class DistributedDBSqliteRelationalUtilsTest : public testing::Test {
 public:
@@ -276,6 +286,72 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest004, T
         -E_INVALID_ARGS);
     SQLiteUtils::ResetStatement(statement, true, errCode);
     ASSERT_EQ(statement, nullptr);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest005
+ * @tc.desc: Verify ConvertToField recognizes BOOLEAN type as bool and GetCloudValueByType returns bool.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest005, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. analyze schema of worker1 which has a BOOLEAN column "married"
+     * @tc.expected: step1. FieldInfo for "married" has dataType "boolean"
+     */
+    TableInfo tableInfo;
+    ASSERT_EQ(SQLiteUtils::AnalysisSchema(g_db, "worker1", tableInfo), E_OK);
+    const auto &fieldInfos = tableInfo.GetFieldInfos();
+    ASSERT_GE(fieldInfos.size(), 4u); // 4 is married column index
+    const auto &marriedInfo = fieldInfos[3]; // 3 is cid of married
+    EXPECT_EQ(marriedInfo.GetDataType(), "boolean");
+
+    /**
+     * @tc.steps: step2. ConvertToField for married, verify type is bool
+     * @tc.expected: step2. field.type == TYPE_INDEX<bool>
+     */
+    Field marriedField = SQLiteRelationalUtils::ConvertToField(marriedInfo);
+    EXPECT_EQ(marriedField.type, TYPE_INDEX<bool>);
+
+    /**
+     * @tc.steps: step3. insert data with married=true, read back via GetCloudValueByType
+     * @tc.expected: step3. value holds bool, not int64_t
+     */
+    std::string sql = "INSERT INTO worker1(id, married) VALUES (1, 1);";
+    ASSERT_EQ(RelationalTestUtils::ExecSql(g_db, sql), SQLITE_OK);
+    sql = "SELECT married FROM worker1 WHERE id = 1;";
+    sqlite3_stmt *stmt = nullptr;
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, sql, stmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(stmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    Type value;
+    EXPECT_EQ(SQLiteRelationalUtils::GetCloudValueByType(stmt, marriedField.type, 0, value), E_OK);
+    EXPECT_EQ(value.index(), TYPE_INDEX<bool>);
+    EXPECT_EQ(std::get<bool>(value), true);
+    int errCode = E_OK;
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest006
+ * @tc.desc: Test CheckFieldsExistInLocalTable returns error when vBucket has field not in local table
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest006, TestSize.Level0)
+{
+    auto localSchema = BuildLocalSchemaFromDb(g_db, "worker1");
+    std::vector<Field> fields = {
+        {"id", TYPE_INDEX<int64_t>},
+        {"NotExistField", TYPE_INDEX<std::string>}
+    };
+    EXPECT_EQ(SQLiteRelationalUtils::CheckFieldsExistInLocalTable(fields, localSchema, "worker1"),
+        -E_TABLE_FIELD_MISMATCH);
+
+    std::vector<Field> validFields = {{"id", TYPE_INDEX<int64_t>}, {"name", TYPE_INDEX<std::string>}};
+    EXPECT_EQ(SQLiteRelationalUtils::CheckFieldsExistInLocalTable(validFields, localSchema, "worker1"), E_OK);
 }
 
 /**

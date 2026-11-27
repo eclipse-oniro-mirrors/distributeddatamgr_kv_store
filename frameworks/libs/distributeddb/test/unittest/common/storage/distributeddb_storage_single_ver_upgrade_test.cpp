@@ -324,6 +324,7 @@ void DistributedDBStorageSingleVerUpgradeTest::TearDown(void)
     }
 }
 
+#ifdef USE_DISTRIBUTEDDB_DEVICE
 /**
   * @tc.name: UpgradeTest001
   * @tc.desc: Test the NbDelegate upgrade from the old version V1.
@@ -369,6 +370,7 @@ HWTEST_F(DistributedDBStorageSingleVerUpgradeTest, UpgradeTest001, TestSize.Leve
     (void)sqlite3_close_v2(db);
     EXPECT_EQ(g_mgr.DeleteKvStore("TestUpgradeNb"), OK);
 }
+#endif
 
 /**
   * @tc.name: UpgradeTest002

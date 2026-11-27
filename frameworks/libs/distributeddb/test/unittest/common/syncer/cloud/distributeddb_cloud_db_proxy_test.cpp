@@ -451,7 +451,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest009, TestSize.Level3)
     ASSERT_NE(cloudSyncer, nullptr);
     cloudSyncer->SetCloudDB(virtualCloudDb_);
     cloudSyncer->SetSyncAction(true, false);
-    cloudSyncer->SetDownloadFunc([]() {
+    cloudSyncer->SetDownloadFunc([](bool) {
         std::this_thread::sleep_for(std::chrono::seconds(5)); // sleep 5s
         return -E_CLOUD_ERROR;
     });
@@ -699,7 +699,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncQueue001, TestSize.Level2)
     EXPECT_CALL(*iCloud, StartTransaction).WillRepeatedly(testing::Return(E_OK));
     cloudSyncer->SetCloudDB(virtualCloudDb_);
     cloudSyncer->SetSyncAction(true, false);
-    cloudSyncer->SetDownloadFunc([cloudSyncer]() {
+    cloudSyncer->SetDownloadFunc([cloudSyncer](bool) {
         EXPECT_EQ(cloudSyncer->GetQueueCount(), 1u);
         std::this_thread::sleep_for(std::chrono::seconds(2)); // sleep 2s
         return E_OK;
@@ -736,7 +736,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncQueue002, TestSize.Level2)
     cloudSyncer->SetCloudDB(virtualCloudDb_);
     cloudSyncer->SetSyncAction(true, false);
     std::shared_ptr<std::atomic<bool>> close = std::make_shared<std::atomic<bool>>(false);
-    cloudSyncer->SetDownloadFunc([cloudSyncer, close]() {
+    cloudSyncer->SetDownloadFunc([cloudSyncer, close](bool) {
         std::this_thread::sleep_for(std::chrono::seconds(2)); // sleep 2s
         cloudSyncer->PauseCurrentTask();
         EXPECT_TRUE(*close);
@@ -1049,7 +1049,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncUtilsTest, TestSize.Level0)
     EXPECT_EQ(utilsObj.StatusToFlag(AssetStatus::UPDATE), AssetOpType::UPDATE);
     EXPECT_EQ(utilsObj.StatusToFlag(AssetStatus::NORMAL), AssetOpType::NO_CHANGE);
     EXPECT_EQ(utilsObj.StatusToFlag(AssetStatus::DOWNLOADING), AssetOpType::NO_CHANGE);
-    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::ONLY_UPDATE_GID), ChangeType::OP_BUTT);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::ONLY_UPDATE_GID), ChangeType::OP_UPDATE);
 
     /**
      * @tc.steps: step2. call CloudSyncUtils interfaces when para is err.
@@ -1058,7 +1058,7 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudSyncUtilsTest, TestSize.Level0)
     const std::vector<DeviceID> devices = {"test"};
     int mode = 10; // set metaMode to 10 not in enum class MetaMode
     int ret = utilsObj.CheckParamValid(devices, static_cast<SyncMode>(mode),
-        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false);
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false, false);
     EXPECT_EQ(ret, -E_INVALID_ARGS);
     VBucket record;
     const std::vector<std::string> pkColNames;
@@ -1143,6 +1143,169 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest018, TestSize.Level0)
     });
     EXPECT_EQ(proxy.QueryAllGid("", extend, data, detail), -E_CLOUD_ERROR);
     virtualCloudDb_->ForkQueryAllGid(nullptr);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest019
+ * @tc.desc: Test parm check with custom mode
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest019, TestSize.Level0)
+{
+    auto ret = CloudSyncUtils::CheckParamValid({"dev"}, SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL,
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false, false);
+    EXPECT_EQ(ret, -E_NOT_SUPPORT);
+    ret = CloudSyncUtils::CheckParamValid({"dev"}, SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH,
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false, false);
+    EXPECT_EQ(ret, -E_NOT_SUPPORT);
+    ret = CloudSyncUtils::CheckParamValid({"dev"}, SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH,
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false, true);
+    EXPECT_EQ(ret, E_OK);
+    ret = CloudSyncUtils::CheckParamValid({"dev"}, SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL,
+        AssetConflictPolicy::CONFLICT_POLICY_DEFAULT, false, true);
+    EXPECT_EQ(ret, E_OK);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest020
+ * @tc.desc: Test CheckSyncOptionParams skip priorityLevel check for custom sync mode
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest020, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. custom sync mode with invalid priorityLevel should pass.
+     * @tc.expected: step1. return E_OK.
+     */
+    CloudSyncOption option;
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    option.priorityLevel = CloudDbConstant::PRIORITY_TASK_MAX_LEVEL + 1; // out of range
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    option.priorityLevel = CloudDbConstant::PRIORITY_TASK_DEFAULT_LEVEL - 1; // out of range
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+
+    /**
+     * @tc.steps:step2. non-custom sync mode with invalid priorityLevel should fail.
+     * @tc.expected: step2. return -E_INVALID_ARGS.
+     */
+    option.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
+    option.priorityLevel = CloudDbConstant::PRIORITY_TASK_MAX_LEVEL + 1; // out of range
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), -E_INVALID_ARGS);
+
+    /**
+     * @tc.steps:step3. non-custom sync mode with valid priorityLevel should pass.
+     * @tc.expected: step3. return E_OK.
+     */
+    option.priorityLevel = CloudDbConstant::PRIORITY_TASK_DEFAULT_LEVEL; // valid
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest021
+ * @tc.desc: Test CheckSyncOptionParams waitTime validation: custom sync mode skips, others validate.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest021, TestSize.Level0)
+{
+    CloudSyncOption option;
+    option.priorityLevel = CloudDbConstant::PRIORITY_TASK_DEFAULT_LEVEL;
+    option.query = Query::Select().FromTable({TABLE_NAME});
+
+    /**
+     * @tc.steps:step1. Non-custom mode with waitTime > MAX_SYNC_TIMEOUT should fail.
+     * @tc.expected: step1. return -E_INVALID_ARGS.
+     */
+    option.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
+    option.waitTime = static_cast<int64_t>(DBConstant::MAX_SYNC_TIMEOUT) + 1;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), -E_INVALID_ARGS);
+
+    /**
+     * @tc.steps:step2. Non-custom mode with waitTime < INFINITE_WAIT should fail.
+     * @tc.expected: step2. return -E_INVALID_ARGS.
+     */
+    option.waitTime = static_cast<int64_t>(DBConstant::INFINITE_WAIT) - 1;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), -E_INVALID_ARGS);
+
+    /**
+     * @tc.steps:step3. Non-custom mode with valid boundary waitTime should pass.
+     * @tc.expected: step3. return E_OK.
+     */
+    option.waitTime = DBConstant::INFINITE_WAIT;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+
+    /**
+     * @tc.steps:step4. Custom push mode with invalid waitTime should skip validation and pass.
+     * @tc.expected: step4. return E_OK.
+     */
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    option.waitTime = static_cast<int64_t>(DBConstant::MAX_SYNC_TIMEOUT) + 1;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+
+    /**
+     * @tc.steps:step5. Custom pull mode with invalid waitTime should skip validation and pass.
+     * @tc.expected: step5. return E_OK.
+     */
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    option.waitTime = static_cast<int64_t>(DBConstant::INFINITE_WAIT) - 1;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionParams(option), E_OK);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest022
+ * @tc.desc: Test CheckSyncOptionCompatibility for custom sync mode combinations.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest022, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. custom sync + compensatedSyncOnly should return NOT_SUPPORT.
+     * @tc.expected: step1. return -E_NOT_SUPPORT.
+     */
+    CloudSyncOption option;
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    option.compensatedSyncOnly = true;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), -E_NOT_SUPPORT);
+
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), -E_NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step2. custom sync + merge=true should return NOT_SUPPORT.
+     * @tc.expected: step2. return -E_NOT_SUPPORT.
+     */
+    option.compensatedSyncOnly = false;
+    option.merge = true;
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), -E_NOT_SUPPORT);
+
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), -E_NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step3. custom sync + users not empty + merge=false should pass.
+     * @tc.expected: step3. return E_OK.
+     */
+    option.merge = false;
+    option.users = { "user1", "user2" };
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), E_OK);
+
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), E_OK);
+
+    /**
+     * @tc.steps:step4. non-custom sync with valid params should pass.
+     * @tc.expected: step4. return E_OK.
+     */
+    option.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
+    option.users.clear();
+    EXPECT_EQ(CloudSyncUtils::CheckSyncOptionCompatibility(option, false), E_OK);
 }
 
 /**
@@ -1246,5 +1409,39 @@ HWTEST_F(DistributedDBCloudDBProxyTest, FillCloudErrorActionTest001, TestSize.Le
     };
     CloudSyncUtils::FillCloudErrorActionFromExtend(extend3, info);
     EXPECT_EQ(info.innerCloudErrorInfo.cloudAction, CloudErrorAction::ACTION_RETRY_SYNC_TASK);
+}
+
+/**
+ * @tc.name: VirtualCloudSyncer001
+ * @tc.desc: Test cloud syncer do sync
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, VirtualCloudSyncer001, TestSize.Level0)
+{
+    auto iCloud = std::make_shared<MockICloudSyncStorageInterface>();
+    EXPECT_CALL(*iCloud, StartTransaction).WillRepeatedly(testing::Return(E_OK));
+    EXPECT_CALL(*iCloud, Commit).WillRepeatedly(testing::Return(E_OK));
+    EXPECT_CALL(*iCloud, GetIdentify).WillRepeatedly(testing::Return("VirtualCloudSyncer001"));
+    EXPECT_CALL(*iCloud, WaitAsyncGenLogTaskFinished).WillRepeatedly(testing::Return(E_OK));
+    EXPECT_CALL(*iCloud, GetCloudSyncConfig).WillRepeatedly(testing::Return(CloudSyncConfig()));
+    auto cloudSyncer = new(std::nothrow) VirtualCloudSyncer(StorageProxy::GetCloudDb(iCloud.get()));
+    ASSERT_NE(cloudSyncer, nullptr);
+    cloudSyncer->SetCloudDB(std::make_shared<VirtualCloudDb>());
+    int count = 0;
+    cloudSyncer->SetDownloadInNeedFunc([&count, cloudSyncer](bool isFirst) {
+        count++;
+        EXPECT_EQ(isFirst, count == 1);
+        if (count == 1) {
+            cloudSyncer->SetTaskNeedUpload();
+        }
+        return E_OK;
+    });
+    cloudSyncer->SetCurrentTaskInfo(nullptr, 1u);
+    cloudSyncer->SetSyncAction(true, false);
+    cloudSyncer->SetLockAction(LockAction::DOWNLOAD);
+    EXPECT_EQ(cloudSyncer->CallSync(1u), E_OK);
+    EXPECT_EQ(count, 2); // download 2 times
+    RefObject::KillAndDecObjRef(cloudSyncer);
 }
 }

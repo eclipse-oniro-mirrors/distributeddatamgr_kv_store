@@ -1057,7 +1057,7 @@ std::string CloudStorageUtils::GetUpdateRecordFlagSqlUpload(const std::string &t
         sql += " data_key = '" + std::to_string(logInfo.dataKey) + "'";
     }
     if (gidEmpty && isDeleted) {
-        sql += " hash_key = ? AND data_key = '-1'";
+        sql += " hash_key = ?";
     }
     sql += ";";
     return sql;

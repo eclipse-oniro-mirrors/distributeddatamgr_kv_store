@@ -304,6 +304,7 @@ int RDBGeneralUt::ExecuteSQL(const std::string &sql, const StoreInfo &info)
     return SQLiteUtils::ExecuteRawSQL(db, sql);
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 void RDBGeneralUt::SetBinlogSchemaAndChangeCallback(sqlite3 *db, const char *binlogDirPath)
 {
     Sqlite3BinlogConfig binLogConfig = {
@@ -335,6 +336,7 @@ void RDBGeneralUt::SetBinlogSchemaAndChangeCallback(sqlite3 *db, const char *bin
                                                 printf("xChangeCallback dbPath:%s tableName:%s\n", dbPath, tableName);
                                                 });
 }
+#endif
 
 int RDBGeneralUt::CreateDistributedTable(const StoreInfo &info, const std::string &table, TableSyncType type)
 {

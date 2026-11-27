@@ -64,6 +64,8 @@ public:
 
     static bool IsSchemaTablesEmpty(const DistributedSchema &schema);
 
+    static bool IsSchemaSyncPoliciesInvalid(const DistributedSchema &schema);
+
     static int FilterTableRemoveMap(std::map<std::string, std::vector<std::string>> &filterTableMap);
 
     static int CheckDevices(std::vector<std::string> &devices);

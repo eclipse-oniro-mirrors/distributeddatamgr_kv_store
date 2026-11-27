@@ -28,14 +28,14 @@ NotificationChain::Listener *NotificationChain::RegisterListener(
 {
     errCode = E_OK;
     if (!onEvent) {
-        LOGE("[NotificationChain] Register listener failed, 'onEvent()' is null!");
+        LOGE("[NotificationChain] register listener failed, on event is null!");
         errCode = -E_INVALID_ARGS;
         return nullptr;
     }
 
     NotificationChain::ListenerChain *listenerChain = FindAndGetListenerChainLocked(type);
     if (listenerChain == nullptr) {
-        LOGE("[NotificationChain] Register listener failed, no event type %u found!", type);
+        LOGE("[NotificationChain] listener failed, no event type %u found!", type);
         errCode = -E_NOT_REGISTER;
         return nullptr;
     }
@@ -51,7 +51,7 @@ NotificationChain::Listener *NotificationChain::RegisterListener(
 
     errCode = listenerChain->RegisterListener(listener);
     if (errCode != E_OK) {
-        LOGE("[NotificationChain] Register listener failed, event type %u has been unregistered!", type);
+        LOGE("[NotificationChain] listener failed, event type %u has been unregistered!", type);
         RefObject::DecObjRef(listener);
         listener = nullptr;
         RefObject::DecObjRef(listenerChain);
@@ -68,19 +68,19 @@ int NotificationChain::RegisterEventType(EventType type)
 {
     AutoLock lockGuard(this);
     if (IsKilled()) {
-        LOGI("Register event failed, the notification chain has been killed!");
+        LOGI("event failed, the notification chain has been killed!");
         return -E_STALE;
     }
 
     ListenerChain *listenerChain = FindListenerChain(type);
     if (listenerChain != nullptr) {
-        LOGE("[NotificationChain] Register event failed, event type %u has been registered!", type);
+        LOGE("[NotificationChain] event failed, event type %u has been registered!", type);
         return -E_ALREADY_REGISTER;
     }
 
     listenerChain = new (std::nothrow) ListenerChain();
     if (listenerChain == nullptr) {
-        LOGE("[NotificationChain] Register event failed, OOM!");
+        LOGE("[NotificationChain] event failed, OOM!");
         return -E_OUT_OF_MEMORY;
     }
 
@@ -99,7 +99,7 @@ int NotificationChain::UnRegisterEventType(EventType type)
         AutoLock lockGuard(this);
         listenerChain = FindListenerChain(type);
         if (listenerChain == nullptr) {
-            LOGE("[NotificationChain] UnRegister event failed, event %u is not registered!", type);
+            LOGE("[NotificationChain] event failed, event %u is not registered!", type);
             return -E_NOT_FOUND;
         }
         eventChains_.erase(type);

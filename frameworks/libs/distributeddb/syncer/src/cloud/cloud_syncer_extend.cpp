@@ -697,32 +697,6 @@ int CloudSyncer::UpdateFlagForSavedRecord(const SyncParam &param)
     return storageProxy_->MarkFlagAsConsistent(param.tableName, param.downloadData, downloadGid);
 }
 
-int CloudSyncer::BatchDelete(Info &deleteInfo, CloudSyncData &uploadData, InnerProcessInfo &innerProcessInfo)
-{
-    uint32_t retryCount = 0;
-    ErrorDetail externalDetail;
-    int errCode = cloudDB_.BatchDelete(uploadData.tableName, uploadData.delData, deleteInfo, retryCount,
-        externalDetail);
-    FillCloudErrorInfoFromProxy(errCode, externalDetail, innerProcessInfo);
-    innerProcessInfo.upLoadInfo.successCount += deleteInfo.successCount;
-    innerProcessInfo.upLoadInfo.deleteCount += deleteInfo.successCount;
-    innerProcessInfo.upLoadInfo.failCount += deleteInfo.failCount;
-    CloudSyncUtils::FillCloudErrorActionFromExtend(uploadData.delData.extend, innerProcessInfo);
-    if (errCode == -E_CLOUD_VERSION_CONFLICT) {
-        ProcessVersionConflictInfo(innerProcessInfo, retryCount);
-    }
-    if (errCode != E_OK) {
-        LOGE("[CloudSyncer] Failed to batch delete, %d", errCode);
-        storageProxy_->FillCloudGidAndLogIfSuccess(OpType::DELETE, uploadData);
-        return errCode;
-    }
-    errCode = storageProxy_->FillCloudLogAndAsset(OpType::DELETE, uploadData);
-    if (errCode != E_OK) {
-        LOGE("[CloudSyncer] Failed to fill back when doing upload delData, %d.", errCode);
-    }
-    return errCode;
-}
-
 bool CloudSyncer::IsCompensatedTask(TaskId taskId)
 {
     std::lock_guard<std::mutex> autoLock(dataLock_);
@@ -748,6 +722,7 @@ void CloudSyncer::GetDownloadItem(const DownloadList &downloadList, size_t i, Do
     downloadItem.hashKey = std::get<CloudSyncUtils::HASH_KEY_INDEX>(downloadList[i]);
     downloadItem.primaryKeyValList = std::get<CloudSyncUtils::PRIMARY_KEY_INDEX>(downloadList[i]);
     downloadItem.timestamp = std::get<CloudSyncUtils::TIMESTAMP_INDEX>(downloadList[i]);
+    downloadItem.dupLocalPkVals = std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(downloadList[i]);
 }
 
 void CloudSyncer::DoNotifyInNeed(const CloudSyncer::TaskId &taskId, const std::vector<std::string> &needNotifyTables,
@@ -1622,10 +1597,13 @@ void CloudSyncer::AddNotifyDataFromDownloadAssets(const std::set<Key> &dupHashKe
             LOGW("[CloudSyncer] [AddNotifyDataFromDownloadAssets] strategy is invalid.");
         } else {
             changedAssets.primaryData[CloudSyncUtils::OpTypeToChangeType(downloadItem.strategy)].push_back(
-                downloadItem.primaryKeyValList);
+                CloudSyncUtils::IsUseDupLocalPkForNotify(downloadItem.dupLocalPkVals.size()) ?
+                downloadItem.dupLocalPkVals : downloadItem.primaryKeyValList);
         }
     } else if (downloadItem.strategy == OpType::INSERT) {
-        changedAssets.primaryData[ChangeType::OP_UPDATE].push_back(downloadItem.primaryKeyValList);
+        changedAssets.primaryData[ChangeType::OP_UPDATE].push_back(
+            CloudSyncUtils::IsUseDupLocalPkForNotify(downloadItem.dupLocalPkVals.size()) ?
+            downloadItem.dupLocalPkVals : downloadItem.primaryKeyValList);
     }
 }
 
@@ -1870,28 +1848,31 @@ int CloudSyncer::TagDownloadAssetsForAssetOnly(
     }
     param.assetsDownloadList.push_back(
         std::make_tuple(dataInfo.cloudLogInfo.cloudGid, prefix, OpType::UPDATE, downloadAssetsMap, hashKey,
-        pkVals, dataInfo.cloudLogInfo.timestamp));
+        pkVals, dataInfo.cloudLogInfo.timestamp, std::vector<Type>{}));
     return ret;
 }
 
 int CloudSyncer::PutCloudSyncDataOrUpdateStatusForAssetOnly(SyncParam &param, std::vector<VBucket> &localInfo)
 {
-    int ret = E_OK;
     if (param.isAssetsOnly) {
-        // download and save only asset, ignore other data.
-        ret = UpdateAssetStatus(param.tableName, localInfo);
-    } else {
-        ret = storageProxy_->PutCloudSyncData(param.tableName, param.downloadData);
-        if (ret != E_OK) {
-            param.info.downLoadInfo.failCount += param.downloadData.data.size();
-            LOGE("[CloudSyncer] Cannot save the data to database with error code: %d.", ret);
-            return ret;
-        }
-        if (!IsCurrentPushOnlyTask() && GetAssetConflictPolicy() != AssetConflictPolicy::CONFLICT_POLICY_DEFAULT) {
-            ret = UpdateAssetStatus(param.tableName, param.downloadData.data);
+        return UpdateAssetStatus(param.tableName, localInfo);
+    }
+    int ret = storageProxy_->PutCloudSyncData(param.tableName, param.downloadData);
+    if (ret != E_OK) {
+        param.info.downLoadInfo.failCount += param.downloadData.data.size();
+        LOGE("[CloudSyncer] Cannot save the data to database with error code: %d.", ret);
+        return ret;
+    }
+    if (IsCurrentPushOnlyTask() || GetAssetConflictPolicy() == AssetConflictPolicy::CONFLICT_POLICY_DEFAULT) {
+        return E_OK;
+    }
+    std::vector<VBucket> nonLockedData;
+    for (size_t i = 0; i < param.downloadData.data.size(); i++) {
+        if (param.downloadData.opType[i] != OpType::LOCKED_NOT_HANDLE) {
+            nonLockedData.push_back(param.downloadData.data[i]);
         }
     }
-    return ret;
+    return UpdateAssetStatus(param.tableName, nonLockedData);
 }
 
 int CloudSyncer::QueryCloudGidForAssetsOnly(

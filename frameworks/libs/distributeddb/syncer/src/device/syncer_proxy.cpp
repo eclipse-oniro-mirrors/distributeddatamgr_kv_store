@@ -15,7 +15,9 @@
 
 #include "syncer_proxy.h"
 
+#ifdef USE_DISTRIBUTEDDB_DEVICE
 #include "syncer_factory.h"
+#endif
 #include "db_errno.h"
 #include "log_print.h"
 
@@ -35,7 +37,11 @@ int SyncerProxy::Initialize(ISyncInterface *syncInterface, bool isNeedActive)
     {
         std::lock_guard<std::mutex> lock(syncerLock_);
         if (syncer_ == nullptr) {
+#ifdef USE_DISTRIBUTEDDB_DEVICE
             syncer_ = SyncerFactory::GetSyncer(interfaceType);
+#else
+            syncer_ = nullptr;
+#endif
         }
     }
     if (syncer_ == nullptr) {
@@ -99,7 +105,11 @@ int SyncerProxy::StopSync(uint64_t connectionId)
 uint64_t SyncerProxy::GetTimestamp()
 {
     if (syncer_ == nullptr) {
+#ifdef USE_DISTRIBUTEDDB_DEVICE
         return SyncerFactory::GetSyncer(ISyncInterface::SYNC_SVD)->GetTimestamp();
+#else
+        return 0;
+#endif
     }
     return syncer_->GetTimestamp();
 }

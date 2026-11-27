@@ -74,7 +74,8 @@ int CloudSyncer::Sync(const std::vector<DeviceID> &devices, SyncMode mode,
 int CloudSyncer::Sync(const CloudTaskInfo &taskInfo)
 {
     int errCode = CloudSyncUtils::CheckParamValid(taskInfo.devices, taskInfo.mode,
-        GetAssetConflictPolicy(false), taskInfo.asyncDownloadAssets);
+        GetAssetConflictPolicy(false), taskInfo.asyncDownloadAssets,
+        cloudDB_.GetCloudConflictHandler().lock() != nullptr);
     if (errCode != E_OK) {
         return errCode;
     }
@@ -249,7 +250,7 @@ int CloudSyncer::DoSync(TaskId taskId)
     bool isFirstDownload = true;
     if (isNeedFirstDownload) {
         // do first download
-        auto [ret, isFinished] = DoFirstDownload(taskId, taskInfo, needUpload, isNeedFirstDownload);
+        auto [ret, isFinished] = DoFirstDownload(taskId, taskInfo, needUpload, isFirstDownload);
         if (isFinished) {
             return ret;
         }
@@ -528,7 +529,12 @@ void CloudSyncer::DoFinished(TaskId taskId, int errCode)
 */
 int CloudSyncer::UpdateChangedData(SyncParam &param, DownloadList &assetsDownloadList)
 {
-    if (!param.dupLocalPkNames.empty()) {
+    if (CloudSyncUtils::IsUseDupLocalPkForNotify(param.dupLocalPkNames.size())) {
+        int ret = FillDupLocalPkToAssets(assetsDownloadList, param.downloadData.data, param.dupLocalPkNames);
+        if (ret != E_OK) {
+            LOGE("[CloudSyncer] FillDupLocalPkToAssets failed: %d", ret);
+            return ret;
+        }
         return CloudSyncUtils::SaveDupChangedData(param);
     }
     if (param.withoutRowIdData.insertData.empty() && param.withoutRowIdData.updateData.empty()) {
@@ -748,6 +754,7 @@ int CloudSyncer::TagDownloadAssets(const Key &hashKey, size_t idx, SyncParam &pa
         case OpType::INSERT:
         case OpType::UPDATE:
         case OpType::DELETE:
+        case OpType::INTEGRATE:
             ret = HandleTagAssets(hashKey, dataInfo, idx, param, localAssetInfo);
             break;
         case OpType::NOT_HANDLE:
@@ -776,20 +783,25 @@ int CloudSyncer::HandleTagAssets(const Key &hashKey, const DataInfo &dataInfo, s
         return ret;
     }
     AssetOperationUtils::FilterDeleteAsset(param.downloadData.data[idx]);
-    std::map<std::string, Assets> assetsMap = TagAssetsInSingleRecord(param.downloadData.data[idx], localAssetInfo,
-        false, param.isForcePullAseets, ret);
-    AssetOperationUtils::SetToDownload(IsCurrentSkipDownloadAssets(), param.downloadData.data[idx]);
-    if (ret != E_OK) {
-        LOGE("[CloudSyncer] TagAssetsInSingleRecord report ERROR in download data");
-        return ret;
-    }
     auto strategy = CloudSyncUtils::CalOpType(param, idx);
+    std::map<std::string, Assets> assetsMap;
+    if (strategy == OpType::DELETE) {
+        assetsMap = CollectLocalAssetsForDelete(localAssetInfo);
+    } else {
+        assetsMap = TagAssetsInSingleRecord(param.downloadData.data[idx], localAssetInfo,
+            false, param.isForcePullAseets, ret);
+        if (ret != E_OK) {
+            LOGE("[CloudSyncer] HandleTagAssets report ERROR in download data");
+            return ret;
+        }
+    }
+    AssetOperationUtils::SetToDownload(IsCurrentSkipDownloadAssets(), param.downloadData.data[idx]);
     if (!param.isSinglePrimaryKey && strategy == OpType::INSERT) {
         param.withoutRowIdData.assetInsertData.push_back(std::make_tuple(idx, param.assetsDownloadList.size()));
     }
     param.assetsDownloadList.push_back(
         std::make_tuple(dataInfo.cloudLogInfo.cloudGid, prefix, strategy, assetsMap, hashKey,
-        pkVals, dataInfo.cloudLogInfo.timestamp));
+        pkVals, dataInfo.cloudLogInfo.timestamp, std::vector<Type>{}));
     return ret;
 }
 
@@ -871,6 +883,9 @@ int CloudSyncer::SaveData(CloudSyncer::TaskId taskId, SyncParam &param)
         currentContext_.assetDownloadList = param.assetsDownloadList;
     }
 
+    if (!IsModeForcePush(taskId) && CloudSyncUtils::IsUseDupLocalPkForNotify(param.dupLocalPkNames.size())) {
+        param.changedData.field = param.dupLocalPkNames;
+    }
     ret = PutCloudSyncDataOrUpdateStatusForAssetOnly(param, localInfo);
     if (ret != E_OK) {
         return ret;
@@ -994,7 +1009,7 @@ int CloudSyncer::SaveDataInTransaction(CloudSyncer::TaskId taskId, SyncParam &pa
     (void)storageProxy_->SetCursorIncFlag(true);
     if (!IsModeForcePush(taskId)) {
         param.changedData.tableName = param.info.tableName;
-        param.changedData.field = param.dupLocalPkNames.empty() ? param.pkColNames : param.dupLocalPkNames;
+        param.changedData.field = param.pkColNames;
         param.changedData.type = ChangedDataType::DATA;
     }
     ret = SaveData(taskId, param);
@@ -1026,7 +1041,8 @@ int CloudSyncer::DoDownloadAssets(SyncParam &param)
     // Begin downloading assets
     ChangedData changedAssets;
     bool isNeedDownloadAssets = param.isAssetsOnly || !IsCurrentSkipDownloadAssets();
-    int ret = DownloadAssets(param.info, param.pkColNames, param.dupHashKeySet, changedAssets, isNeedDownloadAssets);
+    int ret = DownloadAssets(param.info, CloudSyncUtils::IsUseDupLocalPkForNotify(param.dupLocalPkNames.size()) ?
+        param.dupLocalPkNames : param.pkColNames, param.dupHashKeySet, changedAssets, isNeedDownloadAssets);
     bool isSharedTable = false;
     int errCode = storageProxy_->IsSharedTable(param.tableName, isSharedTable);
     if (errCode != E_OK) {
@@ -1739,6 +1755,7 @@ int CloudSyncer::GetLocalInfo(size_t index, SyncParam &param, DataInfoWithLog &l
     std::map<std::string, LogInfo> &localLogInfoCache, VBucket &localAssetInfo)
 {
     logInfo.isQueryLocalData = strategyProxy_.JudgeQueryLocalData();
+    logInfo.dupLocalPkNames = param.dupLocalPkNames;
     int errCode = storageProxy_->GetInfoByPrimaryKeyOrGid(param.tableName, param.downloadData.data[index], true,
         logInfo, localAssetInfo);
     if (errCode != E_OK && errCode != -E_NOT_FOUND) {

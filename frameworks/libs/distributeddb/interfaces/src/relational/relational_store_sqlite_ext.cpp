@@ -29,7 +29,9 @@
 #include <openssl/crypto.h>
 #endif
 #include "cloud/cloud_db_constant.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "relational/data_donation_utils.h"
+#endif
 #include "db_common.h"
 #include "db_constant.h"
 #include "knowledge_source_utils.h"
@@ -82,7 +84,9 @@ constexpr const char *BINLOG_EXCLUDELIST[] = {"calendardata.db"};
 constexpr const char *COMPRESS_WHITELIST[] = {"calendardata_slave.db", "advisor_slave.db", "DeviceControl_slave.db",
     "iotConnect_slave.db", "OhTips_slave.db", "Clock_slave.db", "quick-game-engine_slave.db",
     "dual_write_binlog_test_slave.db", "RdbTestNO_slave.db", "media_library.db"};
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 constexpr const char *ENABLE_BINLOG_SEARCH = "media_library.db";
+#endif
 constexpr int E_OK = 0;
 constexpr int E_ERROR = 1;
 constexpr int STR_TO_LL_BY_DEVALUE = 10;
@@ -878,6 +882,7 @@ void ClientObserverCallback(const std::string &hashFileName)
         }
     }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     MatrixFileInfo fileInfo;
     int errCode = DataDonationUtils::FindMatrixFileInfo(hashFileName, fileInfo);
     if (errCode != E_OK) {
@@ -896,8 +901,10 @@ void ClientObserverCallback(const std::string &hashFileName)
     if (errCode != E_OK) {
         LOGE("[ClientObserverCallback] Update matrix file err: %d", errCode);
     }
+#endif
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 void BinlogDataChangedObserver(const char *dbPath, char *tableName)
 {
     std::string hashFileName;
@@ -946,6 +953,7 @@ void BinlogDataChangedObserver(const char *dbPath, char *tableName)
         LOGE("[BinlogDataChangedObserver] Update matrix file err: %d", errCode);
     }
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
 
 void TriggerObserver(const std::vector<std::shared_ptr<StoreObserver>> &storeObservers, const std::string &hashFileName)
 {
@@ -1045,6 +1053,7 @@ int RegisterCloudDataChangeObserver(sqlite3 *db)
     return RegisterFunction(db, "client_observer", 4, db, func); // 4 is param counts
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int RegisterBinlogDataChangeObserver(sqlite3 *db)
 {
     return sqlite3_set_xChange_callback_binlog(db, &BinlogDataChangedObserver);
@@ -1057,6 +1066,7 @@ int RegisterBinlogSchemaParseObserver(sqlite3 *db)
     sqlite3_free_json_parse_callback_binlog(db, &DataDonationUtils::FreeMonitorConfig);
     return SQLITE_OK;
 }
+#endif
 
 int RegisterDataChangeObserver(sqlite3 *db)
 {
@@ -1599,11 +1609,13 @@ void PostHandle(bool isExists, sqlite3 *db)
     std::string recursiveTrigger = "PRAGMA recursive_triggers = ON;";
     (void)ExecuteRawSQL(db, recursiveTrigger);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     std::string fileName;
     if (GetDbFileName(db, fileName) && DataDonationUtils::EndsWith(fileName, ENABLE_BINLOG_SEARCH)) {
         RegisterBinlogDataChangeObserver(db);
         RegisterBinlogSchemaParseObserver(db);
     }
+#endif
 }
 
 void GetFtsTableInfos(sqlite3 *db, std::set<std::string> &tableInfos)
@@ -2031,17 +2043,26 @@ DistributedDB::DBStatus UpdateDataLog(sqlite3 *db, const DistributedDB::UpdateOp
 
 DistributedDB::DBStatus SetTrackerMatrixInfo(sqlite3 *db, const DistributedDB::MatrixFileInfo &matrixFileInfo)
 {
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     return TransferDBErrno(DataDonationUtils::SetTrackerMatrixInfo(db, matrixFileInfo));
+#else
+    return DistributedDB::OK;
+#endif
 }
 
 DistributedDB::DBStatus UnsetTrackerMatrixInfo(sqlite3 *db)
 {
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     return TransferDBErrno(DataDonationUtils::UnsetTrackerMatrixInfo(db));
+#else
+    return DistributedDB::OK;
+#endif
 }
 
 DistributedDB::DBStatus UpdateMatrixFile(sqlite3 *db, const std::vector<std::string> &changedData,
     const DistributedDB::MatrixFileUpdateConfig &config)
 {
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     std::string fileName;
     if (!GetDbFileName(db, fileName)) {
         LOGE("[UpdateMatrixFile] Get db filename failed.");
@@ -2065,6 +2086,9 @@ DistributedDB::DBStatus UpdateMatrixFile(sqlite3 *db, const std::vector<std::str
         LOGE("[UpdateMatrixFile] Update matrix file err: %d", errCode);
     }
     return TransferDBErrno(errCode);
+#else
+    return DistributedDB::OK;
+#endif
 }
 
 void Clean(bool isOpenSslClean)

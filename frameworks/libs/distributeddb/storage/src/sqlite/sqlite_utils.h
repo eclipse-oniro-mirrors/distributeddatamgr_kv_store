@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "sqlite_import.h"
 
@@ -28,14 +29,6 @@
 #include "store_types.h"
 #ifdef RELATIONAL_STORE
 #include "relational_schema_object.h"
-#endif
-#if !defined(OS_TYPE_WINDOWS) && !defined(OS_TYPE_MAC)
-#include "pi_mutex.h"
-template<typename Mutex = std::mutex>
-using PiMutex = OHOS::PiMutex::PiMutex<Mutex>;
-#else
-template<typename Mutex>
-using PiMutex = Mutex;
 #endif
 
 namespace DistributedDB {
@@ -240,11 +233,15 @@ public:
 
     static int BindType(sqlite3_stmt *statement, const Type &type, int cid);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     static int SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &binlogDirPath = "");
+#endif
 
     static int TransactionProcess(sqlite3 *db, TransactType type, const std::function<int()> &func);
 
     static int ExecuteRawSQL(sqlite3 *db, const std::vector<std::pair<std::string, std::function<void()>>> &sql);
+
+    static int EnableIOGuard();
 private:
 
     static int CreateDataBase(const OpenDbProperties &properties, sqlite3 *&dbTemp, bool setWal);
@@ -291,7 +288,11 @@ private:
     static int UpdateCipherShaAlgo(sqlite3 *db, bool setWal, CipherType type, const CipherPassword &passwd,
         uint32_t iterTimes);
 
-    static std::string Anonymous(const std::string &name);
+    static std::string SqlAnonymous(const std::string &sql);
+    static std::string GetAnonymousName(std::string_view fileName);
+    static std::string AnonymousDigits(std::string_view digits, bool fullyAnonymize);
+    static bool IsKeyword(std::string_view word);
+    static std::string StrToUpper(std::string_view s);
 
     static int SetSlaveInvalid(const std::string &dbPath);
 

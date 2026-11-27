@@ -26,7 +26,7 @@
 #include "unique_queue.h"
 #include "sqlite_single_ver_relational_storage_executor.h"
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 namespace DistributedDB {
 using namespace std;
 
@@ -83,5 +83,5 @@ private:
 };
 
 }  // namespace DistributedDB
-#endif  // RELATIONAL_STORE
+#endif  // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #endif  // DATA_DONATION_CACHE_H

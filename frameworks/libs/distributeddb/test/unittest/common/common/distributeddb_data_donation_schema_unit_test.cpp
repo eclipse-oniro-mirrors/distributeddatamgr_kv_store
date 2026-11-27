@@ -20,6 +20,7 @@
 #include "db_errno.h"
 #include "log_print.h"
 #include "schema_utils.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_schema.h"
 #include "distributeddb_data_donation_schema_json.h"
 
@@ -298,8 +299,7 @@ HWTEST_F(DistributedDBDataDonationSchemaUnitTest, DecodeSchemaErrorTest_001, Tes
                 "parts": [{
                     "tables": ["table1"],
                     "mappings": [
-                        {"name": "map_pk", "primaryKey": true,
-                         "value": {"tableName": "table1", "columnName": "column1"}},
+                        {"name": "map_pk", "primaryKey": true, "value": {"tableName": "table1", "columnName": "column1"}},
                         {"name": "map_val", "value": {"tableName": "table1", "columnName": "column1"}}
                     ]
                 }]
@@ -323,3 +323,4 @@ HWTEST_F(DistributedDBDataDonationSchemaUnitTest, DecodeSchemaErrorTest_001, Tes
     EXPECT_EQ(defaultPath.table, "table1");
     EXPECT_FALSE(defaultPath.relations.empty());
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD

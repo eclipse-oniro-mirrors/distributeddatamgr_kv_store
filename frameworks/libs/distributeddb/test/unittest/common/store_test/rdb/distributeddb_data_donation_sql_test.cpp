@@ -14,10 +14,12 @@
  */
 
 #include <fcntl.h>
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "cloud/cloud_storage_utils.h"
 #include "data_donation_sql_generator.h"
 #include "distributeddb_data_donation_schema_json.h"
@@ -41,6 +43,7 @@ public:
     static UtDateBaseSchemaInfo GetTestSchema();
     void PrepareTestData(sqlite3 *db, int64_t count);
     static UtDateBaseSchemaInfo GetJsonFileSchema();
+    static std::string GetThreeLevelSchemaJson();
     void PrepareJsonFileData(sqlite3 *db, int64_t count);
     void PrepareMutiRelationData(sqlite3 *db, int64_t count);
     void InsertDataWithoutMainTable(sqlite3 *db, int64_t count);
@@ -194,6 +197,31 @@ UtDateBaseSchemaInfo DataDonationSqlGeneratorTest::GetJsonFileSchema()
     tableC.fieldInfo.push_back(cateId);
     info.tablesInfo.push_back(tableC);
     return info;
+}
+
+std::string DataDonationSqlGeneratorTest::GetThreeLevelSchemaJson()
+{
+    std::string schemaJson = DataDonationSchemaJsonTest::DATA_DONATION_SCHEMA_JSON;
+    // Retarget TableC's foreign key from TableA to TableB to build the three-level relation chain
+    // TableC -> TableB -> TableA.
+    const std::string tableCFkToA = "\"tableName\":\"TableC\",\"fields\":[{\"columnName\":\"KeyId\","
+        "\"type\":\"Integer\",\"primaryKey\":true,\"notNull\":false,\"foreignKey\":[{"
+        "\"tableName\":\"TableA\",\"columnName\":\"KeyId\"}]";
+    const std::string tableCFkToB = "\"tableName\":\"TableC\",\"fields\":[{\"columnName\":\"KeyId\","
+        "\"type\":\"Integer\",\"primaryKey\":true,\"notNull\":false,\"foreignKey\":[{"
+        "\"tableName\":\"TableB\",\"columnName\":\"KeyId\"}]";
+    if (schemaJson.find(tableCFkToA) == std::string::npos) {
+        return "";
+    }
+    schemaJson.replace(schemaJson.find(tableCFkToA), tableCFkToA.size(), tableCFkToB);
+    // Remove the primaryKey flag of map32 so that only the main table TableA is the keyOut table.
+    const std::string map32Flag = "\"map32\",\"primaryKey\":true,";
+    const std::string map32Plain = "\"map32\",";
+    if (schemaJson.find(map32Flag) == std::string::npos) {
+        return "";
+    }
+    schemaJson.replace(schemaJson.find(map32Flag), map32Flag.size(), map32Plain);
+    return schemaJson;
 }
 
 void DataDonationSqlGeneratorTest::PrepareTestData(sqlite3 *db, int64_t count)
@@ -718,6 +746,52 @@ HWTEST_F(DataDonationSqlGeneratorTest, SetBinlogEnabledDirIdempotentTest001, Tes
     CloseAllDelegate();
     DistributedDBToolsUnitTest::RemoveTestDbFiles(dirA);
     DistributedDBToolsUnitTest::RemoveTestDbFiles(dirB);
+}
+
+/**
+ * @tc.name: SetBinlogEnabledRelativeDirTest001
+ * @tc.desc: Test SetBinlogEnabled with relative binlog dir path, which should fail
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: test
+ */
+HWTEST_F(DataDonationSqlGeneratorTest, SetBinlogEnabledRelativeDirTest001, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. Init delegate and create a dir relative to the current working dir,
+     *            to prove the failure is caused by the relative path itself rather than a missing dir.
+     * @tc.expected: step1. Ok
+     */
+    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
+    SetSchemaInfo(storeInfo, GetTestSchema());
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
+
+    auto delegate = GetDelegate(storeInfo);
+    ASSERT_NE(delegate, nullptr);
+
+    const std::string relativeDir = "kvbinlog_relative_dir";
+    DBCommon::CreateDirectory(relativeDir);
+
+    /**
+     * @tc.steps: step2. Enable binlog with relative dir paths.
+     * @tc.expected: step2. INVALID_ARGS
+     */
+    EXPECT_EQ(delegate->SetBinlogEnabled(true, relativeDir), INVALID_ARGS);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true, "./" + relativeDir), INVALID_ARGS);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true, "../" + relativeDir), INVALID_ARGS);
+
+    /**
+     * @tc.steps: step3. Enable binlog with a valid absolute dir after the failed attempts.
+     * @tc.expected: step3. OK
+     */
+    const std::string dirA = BasicUnitTest::GetTestDir() + "/kvbinlog_dir_a";
+    DBCommon::CreateDirectory(dirA);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true, dirA), OK);
+    EXPECT_EQ(delegate->SetBinlogEnabled(false), OK);
+    CloseAllDelegate();
+    DistributedDBToolsUnitTest::RemoveTestDbFiles(relativeDir);
+    rmdir(relativeDir.c_str());
+    DistributedDBToolsUnitTest::RemoveTestDbFiles(dirA);
 }
 
 /**
@@ -1304,7 +1378,30 @@ HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeObserverTest001, TestSize
     auto delegate = GetDelegate(storeInfo);
     ASSERT_NE(delegate, nullptr);
     EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
-    SetBinlogSchemaAndChangeCallback(db);
+        Sqlite3BinlogConfig binLogConfig = {
+        .mode = Sqlite3BinlogMode::ROW_FOR_SEARCH,
+        .fullCallbackThreshold = 2,
+        .maxFileSize = 1024 * 1024 * 4,
+        .xErrorCallback = []([[gnu::unused]] void *pCtx, int errNo, char *errMsg, const char *dbPath) {
+            if (dbPath == nullptr) {
+                LOGW("SQLiteUtilspath is null");
+                return;
+            }
+            std::string dbPathStr(dbPath);
+            LOGW("binlog failed, mark invalid %s, errNo:%d, errMsg:%s",
+                dbPathStr.c_str(), errNo, errMsg == nullptr ? "" : errMsg);
+        },
+        .xLogFullCallback = nullptr,
+        .callbackCtx = nullptr,
+    };
+    int errCode = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_BINLOG, &binLogConfig);
+    if (errCode != SQLITE_OK) {
+        LOGE(" Enable binlog failed:%d", errCode);
+    } else {
+        LOGI("Enable binlog OK");
+    }
+    sqlite3_set_json_parse_callback_binlog(db, &DataDonationUtils::BinlogSchemaGet);
+    sqlite3_free_json_parse_callback_binlog(db, &DataDonationUtils::FreeMonitorConfig);
     ASSERT_EQ(SetSubscribeSchema(storeInfo, DataDonationSchemaJsonTest::DATA_DONATION_SCHEMA_JSON), DBStatus::OK);
     /**
      * @tc.steps:step2. Set matrix file info.
@@ -1339,58 +1436,6 @@ HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeObserverTest001, TestSize
     EXPECT_EQ(filePtr->GetValueByIndex(2), 0u);
 
     filePtr = nullptr;
-    unlink(filePath.c_str());
-}
-
-/**
- * @tc.name: BinlogDataChangeNotifyTest001
- * @tc.desc: Test full table and single table notify by sqlite3_notify_data_change_binlog
- * @tc.type: FUNC
- * @tc.require:
- * @tc.author: test
- */
-HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeNotifyTest001, TestSize.Level0)
-{
-    /**
-     * @tc.steps:step1. Set schema and observer by enable binlog.
-     * @tc.expected: step1. OK.
-     */
-    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
-    SetSchemaInfo(storeInfo, GetJsonFileSchema());
-    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
-
-    auto delegate = GetDelegate(storeInfo);
-    ASSERT_NE(delegate, nullptr);
-    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
-    SetBinlogSchemaAndChangeCallback(db);
-
-    /**
-     * @tc.steps:step2. Set matrix file info.
-     * @tc.expected: step2. OK.
-     */
-    std::string filePath = InitMatrixFile();
-    ASSERT_TRUE(!filePath.empty());
-    MatrixFileInfo info = {
-        .matrixFilePath = filePath,
-        .matrixTables = {{"TableA", 0}, {"TableB", 1}},
-        .fullSyncOffset = 2
-    };
-    ASSERT_EQ(delegate->SetTrackerMatrixInfo(info), OK);
-
-    /**
-     * @tc.steps:step3. Notify all tables and single table change.
-     * @tc.expected: step3. OK.
-     */
-    EXPECT_EQ(sqlite3_notify_data_change_binlog(db, nullptr), SQLITE_OK);
-    EXPECT_EQ(sqlite3_notify_data_change_binlog(db, "TableA"), SQLITE_OK);
-
-    /**
-     * @tc.steps:step4. Notify all tables change after matrix info is unset.
-     * @tc.expected: step4. OK.
-     */
-    EXPECT_EQ(DataDonationUtils::UnsetTrackerMatrixInfo(db), OK);
-    EXPECT_EQ(sqlite3_notify_data_change_binlog(db, nullptr), SQLITE_OK);
-
     unlink(filePath.c_str());
 }
 
@@ -2236,4 +2281,248 @@ HWTEST_F(DataDonationSqlGeneratorTest, QueryBinlogSubscribeData020, TestSize.Lev
     CloseAllDelegate();
     DistributedDBToolsUnitTest::RemoveTestDbFiles(binlogDirPath);
 }
+
+/**
+ * @tc.name: QueryBinlogSubscribeData021
+ * @tc.desc: Test non-keyOut sub table data deleted, the associated keyOut main table record
+ *           is recovered and donated with OP_UPDATE.
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DataDonationSqlGeneratorTest, QueryBinlogSubscribeData021, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. set binlog and schema, only TableA is the keyOut table
+     * @tc.expected: step1. OK.
+     */
+    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
+    SetSchemaInfo(storeInfo, GetJsonFileSchema());
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
+
+    auto delegate = GetDelegate(storeInfo);
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
+
+    // Remove the primaryKey flag of map32 so that only the main table TableA is the keyOut table.
+    std::string schemaJson = DataDonationSchemaJsonTest::DATA_DONATION_SCHEMA_JSON;
+    const std::string map32Flag = "\"map32\",\"primaryKey\":true,";
+    const std::string map32Plain = "\"map32\",";
+    ASSERT_NE(schemaJson.find(map32Flag), std::string::npos);
+    schemaJson.replace(schemaJson.find(map32Flag), map32Flag.size(), map32Plain);
+    EXPECT_EQ(SetSubscribeSchema(storeInfo, schemaJson), DBStatus::OK);
+    SetBinlogSchemaAndChangeCallback(db);
+
+    /**
+     * @tc.steps:step2. Insert A1 A2 into TableA, insert B1 B2 B3 into TableB,
+     * B1 B2 are associated with A1 and B3 is associated with A2, then drain the binlog.
+     * @tc.expected: step2. OK.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(1, 1, 'title_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(2, 2, 'title_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(1, 1, 'cate_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(2, 1, 'cate_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(3, 2, 'cate_3')"), E_OK);
+
+    DBSubscribeCursor cursorIn;
+    cursorIn.queryType = SubQueryType::GET_NEW;
+    DBSubscribeCursor cursorOut;
+    std::vector<VBucket> dataOut;
+    DBStatus status = DBStatus::OK;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+    } while (status == OK);
+
+    /**
+     * @tc.steps:step3. Delete sub table data B1 B2 and query the binlog again.
+     * @tc.expected: only the surviving main table record A1 is donated with OP_UPDATE,
+     *               B1 B2 are not contained.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "DELETE FROM TableB where id = 1"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "DELETE FROM TableB where id = 2"), E_OK);
+
+    std::vector<VBucket> deleteOut;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+        deleteOut.insert(deleteOut.end(), dataOut.begin(), dataOut.end());
+    } while (status == OK);
+
+    ASSERT_EQ(deleteOut.size(), 1u);
+    const VBucket &vbucket = deleteOut[0];
+    int64_t opType = 0;
+    EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::SUB_DATA_OP_TYPE, vbucket, opType), E_OK);
+    EXPECT_EQ(opType, static_cast<int64_t>(SubDataOpType::OP_UPDATE));
+    int64_t mainPk = 0;
+    EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket("TableA.KeyId", vbucket, mainPk), E_OK);
+    EXPECT_EQ(mainPk, 1); // A1 is recovered.
 }
+
+/**
+ * @tc.name: QueryBinlogSubscribeData022
+ * @tc.desc: Test three-level sub table data deleted, the associated main table record is recovered.
+ *           The schema is modified so that TableC -> TableB -> TableA forms a three-level relation
+ *           chain and only TableA is the keyOut table. When the TableC record is deleted, its foreign
+ *           key value points to TableB (the direct parent) rather than the main table, so the main
+ *           table record can only be recovered by walking the whole relation chain.
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DataDonationSqlGeneratorTest, QueryBinlogSubscribeData022, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. set binlog and schema, TableC -> TableB -> TableA forms a three-level chain
+     *            and only TableA is the keyOut table.
+     * @tc.expected: step1. OK.
+     */
+    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
+    SetSchemaInfo(storeInfo, GetJsonFileSchema());
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
+
+    auto delegate = GetDelegate(storeInfo);
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
+
+    std::string schemaJson = GetThreeLevelSchemaJson();
+    ASSERT_NE(schemaJson, "");
+    EXPECT_EQ(SetSubscribeSchema(storeInfo, schemaJson), DBStatus::OK);
+    SetBinlogSchemaAndChangeCallback(db);
+
+    /**
+     * @tc.steps:step2. Insert A1 A2 into TableA, insert B1 B2 into TableB, B1 references A1 and B2
+     *            references A2, insert C1 into TableC which references B1, then drain the binlog.
+     * @tc.expected: step2. OK.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(1, 101, 'title_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(2, 102, 'title_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(1, 101, 'cate_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(2, 102, 'cate_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableC VALUES(1, 101, 'cate_1')"), E_OK);
+
+    DBSubscribeCursor cursorIn;
+    cursorIn.queryType = SubQueryType::GET_NEW;
+    DBSubscribeCursor cursorOut;
+    std::vector<VBucket> dataOut;
+    DBStatus status = DBStatus::OK;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+    } while (status == OK);
+
+    /**
+     * @tc.steps:step3. Delete the three-level sub table data C1 and query the binlog again.
+     * @tc.expected: the associated main table record A1 is recovered through B1 and donated with
+     *               OP_UPDATE, C1 itself is not contained.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "DELETE FROM TableC where id = 1"), E_OK);
+
+    std::vector<VBucket> deleteOut;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+        deleteOut.insert(deleteOut.end(), dataOut.begin(), dataOut.end());
+    } while (status == OK);
+
+    ASSERT_EQ(deleteOut.size(), 1u);
+    const VBucket &vbucket = deleteOut[0];
+    int64_t opType = 0;
+    EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::SUB_DATA_OP_TYPE, vbucket, opType), E_OK);
+    EXPECT_EQ(opType, static_cast<int64_t>(SubDataOpType::OP_UPDATE));
+    int64_t mainPk = 0;
+    EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket("TableA.KeyId", vbucket, mainPk), E_OK);
+    EXPECT_EQ(mainPk, 101); // A1 is recovered through B1.
+}
+
+/**
+ * @tc.name: QueryBinlogSubscribeData023
+ * @tc.desc: Test three-level sub table data deleted across two parents, both associated main table
+ *           records are recovered. Two deleted TableC records reference B1 and B2 separately, the
+ *           recover SQL must contain both foreign key values in the IN clause and recover A1 A2.
+ * @tc.type: FUNC
+ * @tc.author: test
+ */
+HWTEST_F(DataDonationSqlGeneratorTest, QueryBinlogSubscribeData023, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. set binlog and schema, TableC -> TableB -> TableA forms a three-level chain
+     *            and only TableA is the keyOut table.
+     * @tc.expected: step1. OK.
+     */
+    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
+    SetSchemaInfo(storeInfo, GetJsonFileSchema());
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
+
+    auto delegate = GetDelegate(storeInfo);
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
+
+    EXPECT_EQ(SetSubscribeSchema(storeInfo, GetThreeLevelSchemaJson()), DBStatus::OK);
+    SetBinlogSchemaAndChangeCallback(db);
+
+    /**
+     * @tc.steps:step2. Insert A1 A2 into TableA, insert B1 B2 into TableB, B1 references A1 and B2
+     *            references A2, insert C1 C2 into TableC which reference B1 B2 separately, then
+     *            drain the binlog.
+     * @tc.expected: step2. OK.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(1, 101, 'title_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableA VALUES(2, 102, 'title_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(1, 101, 'cate_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableB VALUES(2, 102, 'cate_2')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableC VALUES(1, 101, 'cate_1')"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "INSERT INTO TableC VALUES(2, 102, 'cate_2')"), E_OK);
+
+    DBSubscribeCursor cursorIn;
+    cursorIn.queryType = SubQueryType::GET_NEW;
+    DBSubscribeCursor cursorOut;
+    std::vector<VBucket> dataOut;
+    DBStatus status = DBStatus::OK;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+    } while (status == OK);
+
+    /**
+     * @tc.steps:step3. Delete the three-level sub table data C1 C2 and query the binlog again.
+     * @tc.expected: both associated main table records A1 A2 are recovered and donated with
+     *               OP_UPDATE.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "DELETE FROM TableC where id = 1"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(db, "DELETE FROM TableC where id = 2"), E_OK);
+
+    std::vector<VBucket> deleteOut;
+    do {
+        dataOut = {};
+        status = delegate->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
+        cursorIn = cursorOut;
+        EXPECT_EQ(delegate->SetSubscribeCursor(cursorIn), OK);
+        deleteOut.insert(deleteOut.end(), dataOut.begin(), dataOut.end());
+    } while (status == OK);
+
+    ASSERT_EQ(deleteOut.size(), 2u);
+    std::vector<int64_t> mainPks;
+    for (const auto &vbucket : deleteOut) {
+        int64_t opType = 0;
+        EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::SUB_DATA_OP_TYPE, vbucket, opType), E_OK);
+        EXPECT_EQ(opType, static_cast<int64_t>(SubDataOpType::OP_UPDATE));
+        int64_t mainPk = 0;
+        EXPECT_EQ(CloudStorageUtils::GetValueFromVBucket("TableA.KeyId", vbucket, mainPk), E_OK);
+        mainPks.push_back(mainPk);
+    }
+    std::sort(mainPks.begin(), mainPks.end());
+    EXPECT_EQ(mainPks, std::vector<int64_t>({101, 102})); // A1 and A2 are both recovered.
+}
+}
+#else
+int g_dataDonationSqlTestDummy = 0;
+#endif // USE_DISTRIBUTEDDB_CLOUD

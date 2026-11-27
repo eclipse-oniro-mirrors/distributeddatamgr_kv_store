@@ -116,7 +116,7 @@ int ValueHashCalc::GetResult(std::vector<uint8_t> &value) const
         return -E_CALC_HASH;
     }
 #ifdef USE_HITLS
-    const uint32_t digestSize = CRYPT_EAL_MdGetDigestSize(CRYPT_MD_SHA256); //32
+    const uint32_t digestSize = CRYPT_EAL_MdGetDigestSize(CRYPT_MD_SHA256); // 32
     value.resize(digestSize);
     uint32_t mdSize = digestSize;
     int32_t ret = CRYPT_EAL_MdFinal(context_->ctx, value.data(), &mdSize);

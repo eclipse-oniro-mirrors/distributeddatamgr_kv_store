@@ -148,7 +148,7 @@ int TimeTickMonitor::TimeTick(TimerId timerId)
             RefObject::DecObjRef(notifier);
         });
         if (ret != E_OK) {
-            LOGE("TimeTickMonitor ScheduleTask failed %d", ret);
+            LOGE("TimeTickMonitor schedule task failed %d", ret);
         }
         timeChanged_ = true;
     }
@@ -171,7 +171,7 @@ Timestamp TimeTickMonitor::GetMonotonicTime()
     uint64_t time;
     int errCode = OS::GetMonotonicRelativeTimeInMicrosecond(time);
     if (errCode != E_OK) {
-        LOGE("GetMonotonicTime ERR! err = %d", errCode);
+        LOGE("get monotonic time err! err = %d", errCode);
         return INVALID_TIMESTAMP;
     }
     return time;
@@ -181,7 +181,7 @@ void TimeTickMonitor::NotifyTimeChange(TimeOffset offset) const
 {
     std::lock_guard<std::mutex> lock(timeTickMonitorLock_);
     if (timeChangedNotifier_ == nullptr) {
-        LOGD("NotifyTimeChange fail, timeChangedNotifier_ is null.");
+        LOGD("notify time change fail, timeChangedNotifier_ is null.");
         return;
     }
     timeChangedNotifier_->NotifyEvent(TIME_CHANGE_EVENT, static_cast<void *>(&offset));

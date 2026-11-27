@@ -68,6 +68,8 @@ struct DataInfoWithLog {
     LogInfo logInfo;
     VBucket primaryKeys;
     VBucket localData;
+    std::vector<std::string> dupLocalPkNames;
+    VBucket dupLocalPkValues;
     bool isQueryLocalData = false;
 };
 

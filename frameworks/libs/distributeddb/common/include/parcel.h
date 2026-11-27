@@ -67,7 +67,7 @@ public:
     {
         static_assert(std::is_pod<T>::value, "type T is not pod");
         if (data.size() > INT32_MAX || sizeof(T) > INT32_MAX) {
-            LOGE("[WriteVector] invalid vector. vec.size:%zu, sizeof(T):%zu", data.size(), sizeof(T));
+            LOGE("invalid vector. vec.size:%zu, sizeof(T):%zu", data.size(), sizeof(T));
             isError_ = true;
             return -E_PARSE_FAIL;
         }
@@ -79,14 +79,14 @@ public:
         len = HostToNet(len);
         if (bufPtr_ == nullptr || stepLen > INT32_MAX || parcelLen_ + BYTE_8_ALIGN(stepLen) > totalLen_ ||
             parcelLen_ + sizeof(uint32_t) > totalLen_) {
-            LOGE("[WriteVector] bufPtr:%d, stepLen:%llu, totalLen:%llu, parcelLen:%llu",
+            LOGE("bufPtr:%d, stepLen:%llu, totalLen:%llu, parcelLen:%llu",
                 bufPtr_ != nullptr, ULL(stepLen), ULL(totalLen_), ULL(parcelLen_));
             isError_ = true;
             return -E_PARSE_FAIL;
         }
         errno_t errCode = memcpy_s(bufPtr_, totalLen_ - parcelLen_, &len, sizeof(uint32_t));
         if (errCode != EOK) {
-            LOGE("[ReadVector] totalLen:%llu, parcelLen:%llu", ULL(totalLen_), ULL(parcelLen_));
+            LOGE("totalLen:%llu, parcelLen:%llu", ULL(totalLen_), ULL(parcelLen_));
             isError_ = true;
             return -E_SECUREC_ERROR;
         }
@@ -108,7 +108,7 @@ public:
             return 0;
         }
         if (bufPtr_ == nullptr || parcelLen_ + sizeof(uint32_t) > totalLen_ || sizeof(T) > INT32_MAX) {
-            LOGE("[ReadVector] bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
+            LOGE("read vector bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
                 bufPtr_ != nullptr, ULL(totalLen_), ULL(parcelLen_), sizeof(T));
             isError_ = true;
             return 0;
@@ -116,13 +116,13 @@ public:
         uint32_t len = *(reinterpret_cast<uint32_t *>(bufPtr_));
         len = NetToHost(len);
         if (len > INT32_MAX) {
-            LOGE("[ReadVector] invalid length:%u", len);
+            LOGE("invalid length:%u", len);
             isError_ = true;
             return 0;
         }
         uint64_t stepLen = static_cast<uint64_t>(len) * sizeof(T) + sizeof(uint32_t);
         if (stepLen > INT32_MAX || parcelLen_ + BYTE_8_ALIGN(stepLen) > totalLen_) {
-            LOGE("[ReadVector] stepLen:%llu, totalLen:%llu, parcelLen:%llu", ULL(stepLen), ULL(totalLen_),
+            LOGE("stepLen:%llu, totalLen:%llu, parcelLen:%llu", ULL(stepLen), ULL(totalLen_),
                 ULL(parcelLen_));
             isError_ = true;
             return 0;
@@ -193,7 +193,7 @@ uint32_t Parcel::ReadInteger(T &integer)
         return 0;
     }
     if (bufPtr_ == nullptr || parcelLen_ + sizeof(T) > totalLen_) {
-        LOGE("[ReadInteger] bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
+        LOGE("read integer bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
             bufPtr_ != nullptr, ULL(totalLen_), ULL(parcelLen_), sizeof(T));
         isError_ = true;
         return 0;
@@ -213,13 +213,13 @@ int Parcel::WriteInteger(T integer)
     }
     T inData = HostToNet(integer);
     if (parcelLen_ + sizeof(T) > totalLen_) {
-        LOGE("[WriteInteger] totalLen:%llu, parcelLen:%llu, sizeof(T):%zu", ULL(totalLen_), ULL(parcelLen_), sizeof(T));
+        LOGE("totalLen:%llu, parcelLen:%llu, sizeof(T):%zu", ULL(totalLen_), ULL(parcelLen_), sizeof(T));
         isError_ = true;
         return -E_PARSE_FAIL;
     }
     errno_t errCode = memcpy_s(bufPtr_, totalLen_ - parcelLen_, &inData, sizeof(T));
     if (errCode != EOK) {
-        LOGE("[WriteInteger] bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
+        LOGE("write integer bufPtr:%d, totalLen:%llu, parcelLen:%llu, sizeof(T):%zu",
             bufPtr_ != nullptr, ULL(totalLen_), ULL(parcelLen_), sizeof(T));
         isError_ = true;
         return -E_SECUREC_ERROR;

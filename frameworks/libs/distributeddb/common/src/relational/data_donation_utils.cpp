@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #include "data_donation_utils.h"
 
 #include <cstdio>
@@ -37,7 +37,6 @@
 
 namespace DistributedDB {
 
-constexpr int MAX_MONITOR_TABLE_COUNT = 50;
 constexpr int MAX_MONITOR_COLUMN_COUNT = 100;
 
 constexpr uint16_t BINLOG_DATA_PAIR_SIZE = 2;
@@ -105,21 +104,40 @@ BinlogChangedData *DataDonationUtils::EnsureTableInChangedDatas(DataDonationSche
     return &changedDatas[tableName];
 }
 
-void DataDonationUtils::ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &pkColumn,
+void DataDonationUtils::ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &fkColumn,
     uint32_t cloudOpType, const std::pair<int, uint64_t> &batchCursor, BinlogChangedData &changedData)
 {
+    DonateDataField dataField;
+    bool pkFound = false;
     for (sqlite3_uint64 j = 0; j < BINLOG_DATA_PAIR_SIZE * row.nCol; j += BINLOG_DATA_PAIR_SIZE) {
-        if (std::string(row.nameAndValues[j]) == pkColumn) {
-            int colType = row.colTypes[j / BINLOG_DATA_PAIR_SIZE];
-            DonateDataField dataField;
+        std::string columnName = std::string(row.nameAndValues[j]);
+        if (columnName == changedData.pkColumn) {
+            pkFound = true;
             dataField.field.push_back(std::string(row.nameAndValues[j + 1]));
-            dataField.colType.push_back(colType);
+            dataField.colType.push_back(row.colTypes[j / BINLOG_DATA_PAIR_SIZE]);
             dataField.opType.push_back(cloudOpType);
             dataField.binlogCursor = batchCursor;
-            changedData.changedData.emplace_back(std::move(dataField));
-            break;
+        }
+        // The pk and the foreign key may be the same column, so do not use "else if" here.
+        if (!fkColumn.empty() && columnName == fkColumn &&
+            cloudOpType == static_cast<uint32_t>(SubDataOpType::OP_DELETE)) {
+            // Keep the foreign key value of the deleted row so that the associated main table record can be recovered.
+            dataField.foreignValue = std::string(row.nameAndValues[j + 1]);
         }
     }
+    if (pkFound) {
+        changedData.changedData.emplace_back(std::move(dataField));
+    }
+}
+
+std::string DataDonationUtils::GetChildForeignKeyColumn(DataDonationSchema &schema, const std::string &tableName)
+{
+    DataDonationSchema::DdRelationsPath &path = schema.GetRelationPath(tableName);
+    if (path.relations.empty() || path.relations.front().key.localField.table != tableName ||
+        path.relations.front().key.foreignField.table == tableName) {
+        return "";
+    }
+    return path.relations.front().key.localField.field;
 }
 
 Type DataDonationUtils::ConvertStrToType(const std::string &str, int colType)
@@ -180,7 +198,7 @@ int DataDonationUtils::ParseHwmFile(const std::string &filePath, JsonObject &roo
 {
     std::ifstream existFile(filePath);
     if (!existFile.is_open()) {
-        LOGE("[ParseHwmFile] Rowid hwm file not exists");
+        LOGE("Rowid hwm file not exists");
         return -E_INVALID_FILE;
     }
     std::stringstream buffer;
@@ -192,7 +210,7 @@ int DataDonationUtils::ParseHwmFile(const std::string &filePath, JsonObject &roo
     }
     int errCode = root.Parse(existContent);
     if (errCode != E_OK || !root.IsValid()) {
-        LOGW("[DataDonationUtils] Parse existing hwm file failed, will overwrite");
+        LOGW("[DataDonationUtils] existing hwm file failed, will overwrite");
         root = JsonObject();
     }
     return E_OK;
@@ -205,23 +223,24 @@ int DataDonationUtils::WriteHwmFile(const std::string &filePath, const JsonObjec
     std::string realPath;
     int errCode = OS::GetRealPath(filePath, realPath);
     if (errCode != E_OK) {
-        LOGE("[WriteHwmFile] Rowid hwm file not exists or path invalid: %d", errCode);
+        LOGE("Rowid hwm file not exists or path invalid: %d", errCode);
         return -E_INVALID_FILE;
     }
     int fd = open(realPath.c_str(), O_WRONLY | O_TRUNC);
     if (fd == -1) {
-        LOGE("[WriteHwmFile] Rowid hwm file open err: %d", errno);
+        LOGE("Rowid hwm file open err: %d", errno);
         return -E_INVALID_FILE;
     }
-    fdsan_exchange_owner_tag(fd, 0, FDSAN_TAG_DISTRIBUTEDDB);
+    uint64_t ownerTag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
+    fdsan_exchange_owner_tag(fd, 0, ownerTag);
     std::string content = root.ToString() + "\n";
     ssize_t written = write(fd, content.c_str(), content.size());
     if (written == -1 || static_cast<size_t>(written) != content.size()) {
-        LOGE("[WriteHwmFile] Write rowid hwm file failed, errno: %d", errno);
-        (void)fdsan_close_with_tag(fd, FDSAN_TAG_DISTRIBUTEDDB);
+        LOGE("Write rowid hwm file failed, errno: %d", errno);
+        OS::CloseFileWithTag(fd);
         return -E_INVALID_FILE;
     }
-    fdsan_close_with_tag(fd, FDSAN_TAG_DISTRIBUTEDDB);
+    OS::CloseFileWithTag(fd);
     return E_OK;
 }
 
@@ -294,7 +313,7 @@ int DataDonationUtils::SaveRowidHwm(const std::string &dbPath, const std::string
 
     std::vector<JsonObject> tables;
     if (root.IsValid()) {
-        root.GetObjectArrayByFieldPath(FieldPath{"tables"}, tables);
+        root.GetObjectArrayByFieldPath(FieldPath{"tables"}, true, tables);
     }
 
     bool found = false;
@@ -356,7 +375,7 @@ int DataDonationUtils::LoadRowidHwm(const std::string &dbPath, const std::string
     JsonObject root;
     int errCode = root.Parse(content);
     if (errCode != E_OK || !root.IsValid()) {
-        LOGE("[DataDonationUtils] Parse rowid hwm file failed");
+        LOGE("[DataDonationUtils] rowid hwm file failed");
         return -E_INVALID_FILE;
     }
 
@@ -393,7 +412,7 @@ int DataDonationUtils::GetPrimaryKeysFromBinlog(sqlite3* db, DataDonationSchema 
     std::unordered_map<std::string, BinlogChangedData> &changedDatas)
 {
     if (db == nullptr) {
-        LOGE("[GetPrimaryKeysFromBinlog] db is null");
+        LOGE("db is null");
         return -E_INVALID_DB;
     }
 
@@ -406,7 +425,7 @@ int DataDonationUtils::GetPrimaryKeysFromBinlog(sqlite3* db, DataDonationSchema 
     }
     if (binlogResult == nullptr || binlogResult->results == nullptr) {
         if (errCode != -E_SUBSCRIBE_QUERY_END) {
-            LOGE("[GetPrimaryKeysFromBinlog] Get search data from binlog err: %d", errCode);
+            LOGE("Get search data from binlog err: %d", errCode);
         }
         return errCode;
     }
@@ -428,11 +447,11 @@ int DataDonationUtils::GetPrimaryKeysFromBinlog(sqlite3* db, DataDonationSchema 
         uint32_t cloudOpType = 0;
         int ret = MapCloudOpType(row.op, cloudOpType);
         if (ret == -E_NOT_FOUND) {
-            LOGW("[GetPrimaryKeysFromBinlog] Op type not found: %d", row.op);
+            LOGW("Op type not found: %d", row.op);
             continue;
         }
 
-        ExtractPkValueFromRow(row, entry->pkColumn, cloudOpType, batchCursor, *entry);
+        ExtractPkValueFromRow(row, GetChildForeignKeyColumn(schema, tableName), cloudOpType, batchCursor, *entry);
     }
     sqlite3_free_search_data_binlog(db, &binlogResult);
     return errCode;
@@ -500,14 +519,14 @@ int DataDonationUtils::GenerateQuerySql(sqlite3* db, DataDonationSchema &schema,
     // Get values from binlog for all tables
     int errCode = GetPrimaryKeysFromBinlog(db, schema, changedDatas);
     if (errCode != E_OK && errCode != -E_SUBSCRIBE_QUERY_END) {
-        LOGE("[GenerateQuerySql] Read binlog err: %d", errCode);
+        LOGE("Read binlog err: %d", errCode);
         return errCode;
     }
 
     for (const auto &[tableName, changedData] : changedDatas) {
         DataDonationSchema::DdRelationsPath &path = schema.GetRelationPath(tableName);
         if (path.relations.empty()) {
-            LOGW("[GenerateQuerySql] Relation path is empty");
+            LOGW("Relation path is empty");
             continue;
         }
         std::string sql = GenerateSqlByTableName(tableName, path, changedData);
@@ -646,7 +665,7 @@ int DataDonationUtils::GetCursorByPkColumn(const VBucket &bucket, const BinlogCh
     int64_t pkValue = 0;
     int errCode = CloudStorageUtils::GetValueFromVBucket(GetFieldName(data.tableName, data.pkColumn), bucket, pkValue);
     if (errCode != E_OK) {
-        LOGE("[GetCursorByPkColumn] Primary key column not found");
+        LOGE("Primary key column not found");
         return errCode;
     }
 
@@ -681,13 +700,13 @@ std::pair<int, std::shared_ptr<MatrixFile>> DataDonationUtils::MmapMatrixFile(co
     std::shared_ptr<MatrixFile> matrixFile = std::make_shared<MatrixFile>();
     int errCode = matrixFile->AcquireWithRetry(path);
     if (errCode != E_OK) {
-        LOGE("[MmapMatrixFile] Acquire matrix file err: %d, errno: %d", errCode, errno);
+        LOGE("Acquire matrix file err: %d, errno: %d", errCode, errno);
         return std::make_pair(errCode, nullptr);
     }
 
     errCode = matrixFile->MapMatrixFile();
     if (errCode != E_OK) {
-        LOGE("[MmapMatrixFile] Map matrix file err: %d", errCode);
+        LOGE("Map matrix file err: %d", errCode);
         return std::make_pair(errCode, nullptr);
     }
     return std::make_pair(E_OK, matrixFile);
@@ -700,13 +719,13 @@ std::vector<uint64_t> DataDonationUtils::GetMatrixTableIndexs(const MatrixFileIn
     for (const auto &tableName : changedData) {
         auto it = matrixFileInfo.matrixTables.find(tableName);
         if (it == matrixFileInfo.matrixTables.end()) {
-            LOGW("[GetMatrixTableIndexs] Table not registered, %s",
+            LOGW("Table not registered, %s",
                 DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
             continue;
         }
         uint64_t index = it->second;
         if (index >= MatrixFile::MAX_SLOT_NUM) {
-            LOGW("[GetMatrixTableIndexs] Table index out of range %zu, limit: %zu, table: %s", index,
+            LOGW("Table index out of range %zu, limit: %zu, table: %s", index,
                 MatrixFile::MAX_SLOT_NUM, DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
             continue;
         }
@@ -715,7 +734,7 @@ std::vector<uint64_t> DataDonationUtils::GetMatrixTableIndexs(const MatrixFileIn
 
     if (config.isFullSync) {
         if (matrixFileInfo.fullSyncOffset >= MatrixFile::MAX_SLOT_NUM) {
-            LOGW("[GetMatrixTableIndexs] isFull offset: %zu out of range %zu",
+            LOGW("isFull offset: %zu out of range %zu",
                 matrixFileInfo.fullSyncOffset, MatrixFile::MAX_SLOT_NUM);
         } else {
             indexList.push_back(matrixFileInfo.fullSyncOffset);
@@ -740,7 +759,7 @@ int DataDonationUtils::UpdateMatrixFile(const MatrixFileInfo &fileInfo,
 {
     std::vector<uint64_t> indexList = DataDonationUtils::GetMatrixTableIndexs(fileInfo, changedData, config);
     if (indexList.empty()) {
-        LOGD("[UpdateMatrixFile] No change, changed data size:%zu, isFull:%d", changedData.size(), config.isFullSync);
+        LOGD("No change, changed data size:%zu, isFull:%d", changedData.size(), config.isFullSync);
         return E_OK;
     }
 
@@ -748,13 +767,13 @@ int DataDonationUtils::UpdateMatrixFile(const MatrixFileInfo &fileInfo,
         std::lock_guard<std::mutex> autoLock(g_matrixOperateMutex);
         auto [errCode, matrixFile] = MmapMatrixFile(fileInfo.matrixFilePath);
         if (matrixFile == nullptr) {
-            LOGE("[UpdateMatrixFile] Matrix map ptr is null, err: %d", errCode);
+            LOGE("Matrix map ptr is null, err: %d", errCode);
             return errCode;
         }
 
         errCode = matrixFile->WriteMatrixFile(indexList);
         if (errCode != E_OK) {
-            LOGE("[UpdateMatrixFile] Sync to matrix file err: %d", errCode);
+            LOGE("Sync to matrix file err: %d", errCode);
             return errCode;
         }
     }
@@ -834,7 +853,7 @@ int DataDonationUtils::SaveSearchSchema(const std::string &dbPath, const std::st
         LOGE("[DataDonationUtils] Invalid db path %s", DBCommon::StringMiddleMaskingWithLen(dbPath).c_str());
         return -E_INVALID_DB;
     }
-
+    LOGD("[DataDonationUtils] save search schema size[%zu]", schema.searchSchema.value().size());
     return FlushToFile(filePath, schema.searchSchema.value());
 }
 
@@ -851,6 +870,7 @@ int DataDonationUtils::SaveNotifySchema(const std::string &dbPath, const std::st
     if (schema.notifySchema.has_value()) {
         content = schema.notifySchema.value();
     }
+    LOGD("[DataDonationUtils] Save notify schema, size[%zu]", content.size());
     return FlushToFile(filePath, content);
 }
 
@@ -875,12 +895,12 @@ int DataDonationUtils::FlushToFile(const std::string &filePath, const std::strin
 bool DataDonationUtils::IsFilePathValid(const std::string &path)
 {
     if (path.empty()) {
-        LOGE("[IsFilePathValid] Path is empty");
+        LOGE("file path is empty");
         return false;
     }
 
     if (path.front() != DBConstant::SEPARATOR) {
-        LOGE("[IsFilePathValid] Relative path not allowed");
+        LOGE("Relative path not allowed");
         return false;
     }
 
@@ -889,7 +909,7 @@ bool DataDonationUtils::IsFilePathValid(const std::string &path)
     for (char ch : path) {
         if (ch == DBConstant::SEPARATOR) {
             if (lastIsSeparator) {
-                LOGE("[IsFilePathValid] Duplicate path separator");
+                LOGE("Duplicate path separator");
                 return false;
             }
             lastIsSeparator = true;
@@ -904,7 +924,7 @@ bool DataDonationUtils::IsFilePathValid(const std::string &path)
         size_t end = path.find(DBConstant::SEPARATOR, start);
         std::string part = path.substr(start, end - start);
         if (part == "." || part == "..") {
-            LOGE("[IsFilePathValid] Path contains '.' or '..'");
+            LOGE("Path contains '.' or '..'");
             return false;
         }
         if (end == std::string::npos) {
@@ -914,7 +934,7 @@ bool DataDonationUtils::IsFilePathValid(const std::string &path)
     }
 
     if (path.size() > 1 && path.back() == DBConstant::SEPARATOR) {
-        LOGE("[IsFilePathValid] Path ends with separator");
+        LOGE("Path ends with separator");
         return false;
     }
     return true;
@@ -923,21 +943,21 @@ bool DataDonationUtils::IsFilePathValid(const std::string &path)
 int DataDonationUtils::SetTrackerMatrixInfo(sqlite3 *db, const MatrixFileInfo &info)
 {
     if (!IsFilePathValid(info.matrixFilePath) || info.matrixTables.empty()) {
-        LOGE("[SetTrackerMatrixInfo] Matrix info invalid, path: %s, matrix table size: %zu",
+        LOGE("Matrix info invalid, path: %s, matrix table size: %zu",
             DBCommon::StringMiddleMaskingWithLen(info.matrixFilePath).c_str(), info.matrixTables.size());
         return -E_INVALID_ARGS;
     }
 
     std::string fileName;
     if (!GetDbFileName(db, fileName)) {
-        LOGE("[SetTrackerMatrixInfo] Get db fileName failed.");
+        LOGE("get db fileName failed.");
         return -E_INVALID_ARGS;
     }
 
     std::string hashFileName;
     int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != E_OK) {
-        LOGE("[SetTrackerMatrixInfo] GetHashString err: %d", errCode);
+        LOGE("set tracker matrix get hash string err: %d", errCode);
         return -E_INVALID_ARGS;
     }
 
@@ -952,13 +972,13 @@ int DataDonationUtils::UnsetTrackerMatrixInfo(sqlite3 *db)
 {
     std::string fileName;
     if (!GetDbFileName(db, fileName)) {
-        LOGE("[UnsetTrackerMatrixInfo] Get db filename failed.");
+        LOGE("Get db filename failed.");
         return -E_INVALID_ARGS;
     }
     std::string hashFileName;
     int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != E_OK) {
-        LOGE("[UnsetTrackerMatrixInfo] GetHashString err: %d", errCode);
+        LOGE("unset tracker matrix get hash string err: %d", errCode);
         return -E_INVALID_ARGS;
     }
 
@@ -972,7 +992,7 @@ void DataDonationUtils::DataChangedObserver(const char *dbPath, char *tableName)
     std::string hashFileName;
     int errCode = DBCommon::GetHashString(dbPath, hashFileName);
     if (errCode != E_OK) {
-        LOGE("[DataChangedObserver] GetHashString err: %d", errCode);
+        LOGE("data changed get hash string err: %d", errCode);
         return;
     }
 
@@ -981,7 +1001,7 @@ void DataDonationUtils::DataChangedObserver(const char *dbPath, char *tableName)
         std::lock_guard<std::mutex> autoLock(g_matrixInfoMutex);
         auto it = g_matrixInfoMap.find(hashFileName);
         if (it == g_matrixInfoMap.end()) {
-            LOGE("[DataChangedObserver] Matrix file not registered");
+            LOGE("Matrix file not registered");
             return;
         }
         fileInfo = it->second;
@@ -991,14 +1011,14 @@ void DataDonationUtils::DataChangedObserver(const char *dbPath, char *tableName)
     MatrixFileUpdateConfig config = {.isFullSync = false};
     errCode = DataDonationUtils::UpdateMatrixFile(fileInfo, changedData, config);
     if (errCode != E_OK) {
-        LOGE("[DataChangedObserver] Update matrix file err: %d", errCode);
+        LOGE("Update matrix file err: %d", errCode);
     }
 }
 
 void DataDonationUtils::SetDataChangedObserver(sqlite3 *db)
 {
     if (db == nullptr) {
-        LOGE("[SetDataChangedObserver] db is null");
+        LOGE("set data changed observer db is null");
         return;
     }
     sqlite3_set_xChange_callback_binlog(db, &DataChangedObserver);
@@ -1007,7 +1027,7 @@ void DataDonationUtils::SetDataChangedObserver(sqlite3 *db)
 void DataDonationUtils::SetGetSchemaCallback(sqlite3 *db)
 {
     if (db == nullptr) {
-        LOGE("[SetGetSchemaCallback] db is null");
+        LOGE("set get schema callback db is null");
         return;
     }
     sqlite3_set_json_parse_callback_binlog(db, &DataDonationUtils::BinlogSchemaGet);
@@ -1039,14 +1059,14 @@ int DataDonationUtils::InitNewTableEntry(MonitorTableCol &table, const std::stri
 {
     char *tableNameCpy = strdup(tableName.c_str());
     if (tableNameCpy == nullptr) {
-        LOGE("[InitNewTableEntry] Copy table name err: %d", -E_OUT_OF_MEMORY);
+        LOGE("Copy table name err: %d", -E_OUT_OF_MEMORY);
         return -E_OUT_OF_MEMORY;
     }
 
     size_t colSize = sizeof(char *) * MAX_MONITOR_COLUMN_COUNT;
     char **tableCols = static_cast<char **>(malloc(colSize));
     if (tableCols == nullptr) {
-        LOGE("[InitNewTableEntry] Allocate table columns err: %d", -E_OUT_OF_MEMORY);
+        LOGE("Allocate table columns err: %d", -E_OUT_OF_MEMORY);
         free(tableNameCpy);
         return -E_OUT_OF_MEMORY;
     }
@@ -1054,7 +1074,7 @@ int DataDonationUtils::InitNewTableEntry(MonitorTableCol &table, const std::stri
 
     tableCols[0] = strdup(columnName.c_str());
     if (tableCols[0] == nullptr) {
-        LOGE("[InitNewTableEntry] Copy column name err: %d", -E_OUT_OF_MEMORY);
+        LOGE("Copy column name err: %d", -E_OUT_OF_MEMORY);
         free(tableNameCpy);
         free(tableCols);
         return -E_OUT_OF_MEMORY;
@@ -1069,12 +1089,12 @@ int DataDonationUtils::InitNewTableEntry(MonitorTableCol &table, const std::stri
 int DataDonationUtils::TryAddColumnToTable(MonitorTableCol &table, const std::string &columnName)
 {
     if (table.cols == nullptr) {
-        LOGE("[TryAddColumnToTable] Column is null");
+        LOGE("column is null");
         return -E_UNEXPECTED_DATA;
     }
 
     if (table.colCount >= MAX_MONITOR_COLUMN_COUNT) {
-        LOGE("[TryAddColumnToTable] Column count exceed limit: %d, max: %d", table.colCount, MAX_MONITOR_COLUMN_COUNT);
+        LOGE("Column count exceed limit: %d, max: %d", table.colCount, MAX_MONITOR_COLUMN_COUNT);
         return -E_LENGTH_ERROR;
     }
 
@@ -1086,7 +1106,7 @@ int DataDonationUtils::TryAddColumnToTable(MonitorTableCol &table, const std::st
 
     table.cols[table.colCount] = strdup(columnName.c_str());
     if (table.cols[table.colCount] == nullptr) {
-        LOGE("[TryAddColumnToTable] Copy column name failed.");
+        LOGE("Copy column name failed.");
         return -E_OUT_OF_MEMORY;
     }
 
@@ -1098,14 +1118,14 @@ int DataDonationUtils::AddColumnsToMonitor(const JsonObject &jsonValue,
     MonitorTablesConfig *monitorConfig)
 {
     if (monitorConfig == nullptr) {
-        LOGE("[AddColumnsToMonitor] Monitor config is null");
+        LOGE("Monitor config is null");
         return -E_UNEXPECTED_DATA;
     }
     std::string tableName;
     std::string columnName;
     int errCode = GetTableAndColumnName(jsonValue, tableName, columnName);
     if (errCode != E_OK) {
-        LOGE("[AddColumnsToMonitor] Get table and column name err: %d", errCode);
+        LOGE("Get table and column name err: %d", errCode);
         return errCode;
     }
 
@@ -1119,14 +1139,14 @@ int DataDonationUtils::AddColumnsToMonitor(const JsonObject &jsonValue,
         }
     }
 
-    if (monitorConfig->tableCount >= MAX_MONITOR_TABLE_COUNT) {
-        LOGE("[AddColumnsToMonitor] Table count exceed limit %d", monitorConfig->tableCount);
+    if (monitorConfig->tableCount >= DBConstant::MAX_MONITOR_TABLE_COUNT) {
+        LOGE("Table count exceed limit %d", monitorConfig->tableCount);
         return -E_LENGTH_ERROR;
     }
 
     errCode = InitNewTableEntry(monitorConfig->tables[monitorConfig->tableCount], tableName, columnName);
     if (errCode != E_OK) {
-        LOGE("[AddColumnsToMonitor] Init table err: %d", errCode);
+        LOGE("Init table err: %d", errCode);
         return errCode;
     }
     monitorConfig->tableCount++;
@@ -1268,7 +1288,7 @@ int DataDonationUtils::ExtractTableAndColumnName(const JsonObject &mapping, Moni
     if (errCode == E_OK) {
         errCode = AddColumnsToMonitor(value, monitorConfig);
         if (errCode != E_OK) {
-            LOGE("[ProcessMappings] Add value column to monitor err: %d", errCode);
+            LOGE("Add value column to monitor err: %d", errCode);
         }
         return errCode;
     }
@@ -1278,7 +1298,7 @@ int DataDonationUtils::ExtractTableAndColumnName(const JsonObject &mapping, Moni
         for (const auto &valueInner : values) {
             errCode = AddColumnsToMonitor(valueInner, monitorConfig);
             if (errCode != E_OK) {
-                LOGD("[ExtractTableAndColumnName] Add values column to monitor err: %d", errCode);
+                LOGD("Add values column to monitor err: %d", errCode);
             }
         }
         return errCode;
@@ -1288,7 +1308,7 @@ int DataDonationUtils::ExtractTableAndColumnName(const JsonObject &mapping, Moni
         for (const auto &valueInner : values) {
             errCode = AddColumnsToMonitor(valueInner, monitorConfig);
             if (errCode != E_OK) {
-                LOGD("[ExtractTableAndColumnName] Add value vector column to monitor err: %d", errCode);
+                LOGD("Add value vector column to monitor err: %d", errCode);
             }
         }
         return errCode;
@@ -1301,19 +1321,19 @@ int DataDonationUtils::ExtractFunction(const JsonObject &mapping, MonitorTablesC
     JsonObject function;
     int errCode = ExtractJsonObj(mapping, "function", function);
     if (errCode != E_OK) {
-        LOGD("[ExtractFunction]function field not found: %d", errCode);
+        LOGD("function field not found: %d", errCode);
         return errCode;
     }
     std::vector<JsonObject> argLists;
     errCode = ExtractJsonObjArray(function, "argList", argLists);
     if (errCode != E_OK) {
-        LOGD("[ExtractFunction] extract array from argList err: %d", errCode);
+        LOGD("extract array from argList err: %d", errCode);
         return errCode;
     }
     for (const auto &argList : argLists) {
         errCode = AddColumnsToMonitor(argList, monitorConfig);
         if (errCode != E_OK) {
-            LOGD("[ExtractFunction] Add argList column to monitor err: %d", errCode);
+            LOGD("Add argList column to monitor err: %d", errCode);
         }
     }
     return errCode;
@@ -1381,31 +1401,32 @@ int DataDonationUtils::GetMonitorConfigFromFile(MonitorTablesConfig *monitorConf
 MonitorTablesConfig *DataDonationUtils::BinlogSchemaGet(const char *dbPath, const char *binlogDirPath)
 {
     if (dbPath == nullptr) {
-        LOGE("[BinlogSchemaGet] db path is null");
+        LOGE("binlog schema get db path is null");
         return nullptr;
     }
 
-    LOGD("[BinlogSchemaGet] Start get schema.");
+    LOGD("binlog schema start get schema.");
     MonitorTablesConfig *monitorConfig = static_cast<MonitorTablesConfig*>(malloc(sizeof(MonitorTablesConfig)));
     if (monitorConfig == nullptr) {
-        LOGE("BinlogSchemaGet: malloc monitorConfig failed");
+        LOGE("malloc monitorConfig failed");
         return nullptr;
     }
     (void)memset_s(monitorConfig, sizeof(MonitorTablesConfig), 0, sizeof(MonitorTablesConfig));
 
-    monitorConfig->tables = static_cast<MonitorTableCol*>(malloc(MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol)));
+    monitorConfig->tables =
+        static_cast<MonitorTableCol*>(malloc(DBConstant::MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol)));
     if (monitorConfig->tables == nullptr) {
-        LOGE("BinlogSchemaGet: malloc tables failed");
+        LOGE("malloc tables failed");
         free(monitorConfig);
         return nullptr;
     }
-    (void)memset_s(monitorConfig->tables, MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol), 0,
-        MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol));
+    (void)memset_s(monitorConfig->tables, DBConstant::MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol), 0,
+        DBConstant::MAX_MONITOR_TABLE_COUNT * sizeof(MonitorTableCol));
 
     int errCode = GetMonitorConfigFromFile(monitorConfig, dbPath,
         (binlogDirPath != nullptr) ? std::string(binlogDirPath) : std::string());
     if (errCode != E_OK) {
-        LOGE("GetMonitorConfigFromFile failed. err=%d", errCode);
+        LOGE("get monitor config from file failed. err=%d", errCode);
         FreeMonitorConfig(monitorConfig);
         return nullptr;
     }
@@ -1417,7 +1438,7 @@ BinlogJsonStatus DataDonationUtils::BinlogSchemaStatusGet(const char *dbPath, co
     BinlogJsonStatus status;
     status.mtime = 0;
     if (dbPath == nullptr) {
-        LOGE("[BinlogSchemaStatusGet] db path is null");
+        LOGE("binlog schema status get db path is null");
         return status;
     }
     uint64_t mtime = 0;
@@ -1428,10 +1449,11 @@ BinlogJsonStatus DataDonationUtils::BinlogSchemaStatusGet(const char *dbPath, co
     }
     int errCode = StatJsonFromFile(dbPath, DATA_NOTIFY_SCHEMA_FILE, binlogDir, mtime, size);
     if (errCode == -E_NOT_FOUND || (errCode == E_OK && size == 0)) {
-        LOGD("[BinlogSchemaStatusGet] stat search schema, notify schema errCode[%d]", errCode);
         errCode = StatJsonFromFile(dbPath, DATA_DONATION_SCHEMA_FILE, binlogDir, mtime, size);
     }
-    LOGD("[BinlogSchemaStatusGet] stat res[%d] mtime[%" PRIu64 "] size[%" PRIu64 "]", errCode, mtime, size);
+    if (errCode != E_OK) {
+        LOGE("stat res[%d] mtime[%" PRIu64 "] size[%" PRIu64 "]", errCode, mtime, size);
+    }
     status.mtime = static_cast<sqlite3_uint64>(mtime);
     return status;
 }
@@ -1464,23 +1486,28 @@ int DataDonationUtils::StatJsonFromFile(const std::string &dbPath, const std::st
     int errCode = E_OK;
     std::string configPath;
     if (!GetSchemaPathByDbPath(dbPath, fileName, binlogDirPath, configPath)) {
-        LOGE("[StatJsonFromFile] db path is invalid");
+        LOGE("db path is invalid");
         return -E_INVALID_DB;
     }
     bool isExists = OS::CheckPathExistence(configPath);
     if (!isExists) {
-        LOGD("[StatJsonFromFile] json[%s] not found", DBCommon::StringMiddleMasking(configPath).c_str());
+        LOGD("json[%s] not found", DBCommon::StringMiddleMasking(configPath).c_str());
         return -E_NOT_FOUND;
     }
     struct stat fileStat;
     errCode = stat(configPath.c_str(), &fileStat);
     if (errCode != 0) {
-        LOGE("[StatJsonFromFile] stat json[%s] failed[%d]", DBCommon::StringMiddleMasking(configPath).c_str(), errCode);
+        LOGE("stat json[%s] failed[%d]", DBCommon::StringMiddleMasking(configPath).c_str(), errCode);
         return errCode;
     }
     #ifdef __linux__
-    mtime = static_cast<uint64_t>(fileStat.st_mtim.tv_sec) * DBConstant::TIME_SECOND_TO_NS +
-        static_cast<uint64_t>(fileStat.st_mtim.tv_nsec);
+    auto u64Sec = static_cast<uint64_t>(fileStat.st_mtim.tv_sec);
+    auto u64NSec = static_cast<uint64_t>(fileStat.st_mtim.tv_nsec);
+    if (u64Sec > ((UINT64_MAX - u64NSec) / DBConstant::TIME_SECOND_TO_NS)) {
+        LOGE("stat json[%s] with huge mtime", DBCommon::StringMiddleMasking(configPath).c_str());
+        return -E_INVALID_DATA;
+    }
+    mtime = u64Sec * DBConstant::TIME_SECOND_TO_NS + u64NSec;
     #else
     mtime = static_cast<uint64_t>(fileStat.st_mtime);
     #endif
@@ -1488,4 +1515,4 @@ int DataDonationUtils::StatJsonFromFile(const std::string &dbPath, const std::st
     return errCode;
 }
 }   // namespace DistributedDB
-#endif
+#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)

@@ -137,6 +137,7 @@ protected:
         Key hashKey;
         std::vector<Type> primaryKeyValList;
         Timestamp timestamp;
+        std::vector<Type> dupLocalPkVals;
         bool recordConflict = false;
     };
     struct ResumeTaskInfo {
@@ -273,6 +274,9 @@ protected:
     std::map<std::string, Assets> TagAssetsInSingleRecord(VBucket &coveredData, VBucket &beCoveredData,
         bool setNormalStatus, bool isForcePullAseets, int &errCode);
 
+    // Collect local assets and mark them DELETE for record-level delete strategy.
+    std::map<std::string, Assets> CollectLocalAssetsForDelete(const VBucket &localAssetInfo);
+
     int TagStatus(bool isExist, SyncParam &param, size_t idx, DataInfo &dataInfo, VBucket &localAssetInfo);
 
     int HandleTagAssets(const Key &hashKey, const DataInfo &dataInfo, size_t idx, SyncParam &param,
@@ -322,6 +326,9 @@ protected:
     bool IsDataContainDuplicateAsset(const std::vector<Field> &assetFields, VBucket &data);
 
     int UpdateChangedData(SyncParam &param, DownloadList &assetsDownloadList);
+
+    static int FillDupLocalPkToAssets(DownloadList &assetsDownloadList, const std::vector<VBucket> &downloadData,
+        const std::vector<std::string> &dupLocalPkNames);
 
     void UpdateCloudWaterMark(TaskId taskId, const SyncParam &param);
 

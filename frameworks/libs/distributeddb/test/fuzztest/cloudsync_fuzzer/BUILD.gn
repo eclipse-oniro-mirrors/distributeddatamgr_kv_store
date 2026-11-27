@@ -70,12 +70,16 @@ ohos_fuzztest("CloudsyncFuzzTest") {
 
   ldflags = [ "--coverage" ]
 
-  cflags_cc = [ "--coverage", "-Werror=vla" ]
+  cflags_cc = [
+    "--coverage",
+    "-Werror=vla",
+  ]
 
   fuzz_config_file = "../cloudsync_fuzzer"
 
   sources = distributeddb_src
   sources += distributeddb_cloud_src
+  sources += distributeddb_device_src
   sources += [
     "../../../test/fuzztest/cloudsync_fuzzer/cloudsync_fuzzer.cpp",
     "../../../test/fuzztest/common/distributeddb_tools_test.cpp",
@@ -118,13 +122,6 @@ ohos_fuzztest("CloudsyncFuzzTest") {
     "sqlite:sqlite",
     "zlib:shared_libz",
   ]
-  if (is_ohos && is_standard_system && !is_arkui_x &&
-      defined(global_parts_info) &&
-      defined(global_parts_info.resourceschedule_qos_manager)) {
-    external_deps += [ "qos_manager:pi_mutex" ]
-  } else {
-    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
-  }
   external_deps += external_deps_hilog
 }
 

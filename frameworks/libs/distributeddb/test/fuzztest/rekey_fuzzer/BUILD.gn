@@ -70,12 +70,16 @@ ohos_fuzztest("ReKeyFuzzTest") {
 
   ldflags = [ "--coverage" ]
 
-  cflags_cc = [ "--coverage", "-Werror=vla" ]
+  cflags_cc = [
+    "--coverage",
+    "-Werror=vla",
+  ]
 
   fuzz_config_file = "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/fuzztest/rekey_fuzzer"
 
   sources = distributeddb_src
   sources += distributeddb_cloud_src
+  sources += distributeddb_device_src
   sources += [
     "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/fuzztest/common/distributeddb_tools_test.cpp",
     "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/unittest/common/common/distributeddb_data_generate_unit_test.cpp",
@@ -113,13 +117,6 @@ ohos_fuzztest("ReKeyFuzzTest") {
     "sqlite:sqlite",
     "zlib:shared_libz",
   ]
-  if (is_ohos && is_standard_system && !is_arkui_x &&
-      defined(global_parts_info) &&
-      defined(global_parts_info.resourceschedule_qos_manager)) {
-    external_deps += [ "qos_manager:pi_mutex" ]
-  } else {
-    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
-  }
   external_deps += external_deps_hilog
 }
 

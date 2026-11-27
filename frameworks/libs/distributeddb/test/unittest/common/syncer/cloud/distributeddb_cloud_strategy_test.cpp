@@ -557,6 +557,13 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest010, TestSize.Level0)
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::INSERT);
     statusInfo.isExistInLocal = true;
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::UPDATE);
+    cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::CLEAR_GID);
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        upsert["col"] = std::string("value");
+        return ConflictRet::UPSERT;
+    });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::UPDATE);
 }
 
 /**
@@ -628,6 +635,21 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     });
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::CLEAR_GID);
+    auto before = cloudData.size();
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        upsert["#_col"] = Nil();
+        return ConflictRet::NOT_HANDLE;
+    });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::ONLY_UPDATE_GID);
+    EXPECT_EQ(cloudData.size(), before);
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        return ConflictRet::INTEGRATE;
+    });
+    statusInfo.isExistInLocal = false;
+    cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::CLEAR_GID);
 }
 
 /**
@@ -684,5 +706,53 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest013, TestSize.Level1)
 
     cloudInfo.flag = 0;
     EXPECT_EQ(pullStrategy->TagSyncDataStatus(true, false, localInfo, cloudInfo), OpType::INSERT);
+}
+
+/**
+ * @tc.name: TagOpTyeTest014
+ * @tc.desc: Verify custom pull strategy when local data is deleted.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest014, TestSize.Level0)
+{
+    auto strategy = StrategyFactory::BuildSyncStrategy(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL);
+    ASSERT_NE(strategy, nullptr);
+    auto handler = std::make_shared<TestCloudConflictHandler>();
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
+        return ConflictRet::NOT_HANDLE;
+    });
+    strategy->SetCloudConflictHandler(handler);
+    DataStatusInfo statusInfo;
+    statusInfo.isExistInLocal = true;
+    VBucket localData;
+    VBucket cloudData;
+    LogInfo localInfo;
+    LogInfo cloudInfo;
+    localInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    cloudInfo.flag = 0;
+    cloudInfo.version = "v2"; // cloud has update
+    /**
+     * @tc.steps: local deleted with gid, cloud has update
+     * @tc.expected: ONLY_UPDATE_GID, sync-ed record still needs update
+     */
+    localInfo.cloudGid = "gid";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::ONLY_UPDATE_GID);
+    /**
+     * @tc.steps: local deleted with empty gid, cloud has update
+     * @tc.expected: NOT_HANDLE, never sync-ed so skip update
+     */
+    localInfo.cloudGid = "";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::NOT_HANDLE);
+    /**
+     * @tc.steps: local deleted with gid, cloud version matches
+     * @tc.expected: NOT_HANDLE, already up-to-date
+     */
+    localInfo.cloudGid = "gid";
+    cloudInfo.version = "";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::NOT_HANDLE);
 }
 }

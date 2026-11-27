@@ -604,9 +604,14 @@ int SQLiteSingleVerStorageEngine::TryToOpenMainDatabase(bool isWrite, sqlite3 *&
     if (OS::CheckPathExistence(GetDbDir(option.subdir, DbType::CACHE) + "/" + DBConstant::SINGLE_VER_CACHE_STORE +
         DBConstant::DB_EXTENSION)) {
         // In status cacheDb crash
+        errCode = PreInitCacheDB(option);
+        if (errCode != E_OK) {
+            LOGW("[SingleVerEngine]Init cache db failed %d, ignore it", errCode);
+            return E_OK; // not care err to return, only use for print log
+        }
         errCode = AttachMainDbAndCacheDb(db, EngineState::MAINDB);
         if (errCode != E_OK) {
-            LOGE("[SingleVerEngine][GetMain] Attach main db and cache db failed!, errCode = [%d]", errCode);
+            LOGE("[SingleVerEngine]Attach main db and cache db failed!, errCode = [%d]", errCode);
             return E_OK; // not care err to return, only use for print log
         }
         executorState_ = ExecutorState::MAIN_ATTACH_CACHE;
@@ -1161,5 +1166,21 @@ int SQLiteSingleVerStorageEngine::UpgradeLocalMetaData()
         return schemaChangedFunc();
     }
     return E_OK;
+}
+
+int SQLiteSingleVerStorageEngine::PreInitCacheDB(const OpenDbProperties &option)
+{
+    sqlite3 *cacheDB = nullptr;
+    auto cacheOption = option;
+    auto errCode = GetCacheDbHandle(cacheDB, cacheOption);
+    if (errCode != E_OK) {
+        LOGW("[SingleVerEngine]Pre init cache db failed %d", errCode);
+        return errCode;
+    }
+    errCode = sqlite3_close_v2(cacheDB);
+    if (errCode != E_OK) {
+        LOGW("[SingleVerEngine]Close init cache db failed %d", errCode);
+    }
+    return errCode;
 }
 }

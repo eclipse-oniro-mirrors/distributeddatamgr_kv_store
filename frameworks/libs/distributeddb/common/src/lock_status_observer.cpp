@@ -35,7 +35,7 @@ int LockStatusObserver::Start()
 
     int errCode = PrepareNotifierChain();
     if (errCode != E_OK) {
-        LOGE("PrepareNotifierChain failed, errorCode = %d", errCode);
+        LOGE("prepare notifier chain failed, errorCode = %d", errCode);
         return errCode;
     }
     isStarted_ = true;
@@ -73,7 +73,7 @@ int LockStatusObserver::PrepareNotifierChain()
 
     int errCode = lockStatusChangedNotifier_->RegisterEventType(LOCK_STATUS_CHANGE_EVENT);
     if (errCode != E_OK) {
-        LOGE("RegisterEventType failed, errCode = %d", errCode);
+        LOGE("register event type failed, errCode = %d", errCode);
         RefObject::KillAndDecObjRef(lockStatusChangedNotifier_);
         lockStatusChangedNotifier_ = nullptr;
     }
