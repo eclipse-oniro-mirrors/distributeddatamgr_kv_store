@@ -558,6 +558,42 @@ ohos_unittest("SecurityManagerTest") {
   deps += deps_samgr
 }
 
+ohos_unittest("KvDumpStackScenarioTest") {
+  module_out_path = module_output_path
+
+  sources = [
+    "../../kvdb/src/kv_hiview_reporter_mock.cpp",
+    "dump_stack_scenario_test.cpp",
+  ]
+
+  configs = [ ":module_private_config" ]
+
+  external_deps = [
+    "bounds_checking_function:libsec_shared",
+    "c_utils:utils",
+    "googletest:gtest",
+  ]
+  external_deps += external_deps_safwk
+  external_deps += external_deps_hilog
+  external_deps += external_deps_ipc_single
+  external_deps += external_deps_samgr
+
+  ldflags = [ "-Wl,--wrap=ioctl" ]
+
+  cflags = [
+    "-fno-access-control",
+  ]
+
+  deps = [
+    ":kvdb_src_file",
+    "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/:distributeddb",
+  ]
+  deps += deps_safwk
+  deps += deps_hilog
+  deps += deps_ipc_single
+  deps += deps_samgr
+}
+
 ohos_unittest("StoreFactoryMockTest") {
   module_out_path = module_output_path
   sources = [
@@ -916,6 +952,8 @@ group("unittest") {
   if (!use_libfuzzer) {
     deps += [ ":SecurityManagerTest" ]
   }
+
+  deps += [ ":KvDumpStackScenarioTest" ]
 
   if (dm_service_enable) {
     deps += [
