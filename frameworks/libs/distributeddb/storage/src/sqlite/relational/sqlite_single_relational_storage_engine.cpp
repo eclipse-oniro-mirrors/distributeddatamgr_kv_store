@@ -15,12 +15,16 @@
 #ifdef RELATIONAL_STORE
 #include "sqlite_single_relational_storage_engine.h"
 
+#include <utility>
+
 #include "db_common.h"
 #include "db_errno.h"
+#include "data_donation_utils.h"
+#include "log_table_manager_factory.h"
 #include "res_finalizer.h"
+#include "runtime_context.h"
 #include "sqlite_relational_database_upgrader.h"
 #include "sqlite_single_ver_relational_storage_executor.h"
-#include "sqlite_relational_utils.h"
 
 
 namespace DistributedDB {
@@ -38,12 +42,17 @@ StorageExecutor *SQLiteSingleRelationalStorageEngine::NewSQLiteStorageExecutor(s
     return new (std::nothrow) SQLiteSingleVerRelationalStorageExecutor(dbHandle, isWrite, mode);
 }
 
-int SQLiteSingleRelationalStorageEngine::Upgrade(sqlite3 *db)
+int SQLiteSingleRelationalStorageEngine::Upgrade(sqlite3 *db, bool needMetaTable)
 {
-    int errCode = SQLiteRelationalUtils::CreateRelationalMetaTable(db);
-    if (errCode != E_OK) {
-        LOGE("Create relational store meta table failed. err=%d", errCode);
-        return errCode;
+    if (needMetaTable) {
+        int errCode = SQLiteRelationalUtils::CreateRelationalMetaTable(db);
+        if (errCode != E_OK) {
+            LOGE("Create relational store meta table failed. err=%d", errCode);
+            return errCode;
+        }
+    } else {
+        LOGD("[RelationalEngine][Upgrade] skip upgrade when needMetaTable is false.");
+        return E_OK;
     }
     LOGD("[RelationalEngine][Upgrade] upgrade relational store.");
     auto upgrader = std::make_unique<SqliteRelationalDatabaseUpgrader>(db);
@@ -107,7 +116,8 @@ int SQLiteSingleRelationalStorageEngine::CreateNewExecutor(bool isWrite, Storage
         return errCode;
     }
     do {
-        errCode = Upgrade(db); // create meta_data table.
+        bool needMetaTable = GetRelationalProperties().IsMetadataTableNeeded();
+        errCode = Upgrade(db, needMetaTable); // create meta_data table.
         if (errCode != E_OK) {
             break;
         }
@@ -158,6 +168,7 @@ namespace {
 const std::string DEVICE_TYPE = "device";
 const std::string CLOUD_TYPE = "cloud";
 const std::string SYNC_TABLE_TYPE = "sync_table_type_";
+constexpr const char *ASYNC_GEN_LOG_TASK_PREFIX = "async_generate_log_task_";
 
 int SaveSchemaToMetaTable(SQLiteSingleVerRelationalStorageExecutor *handle, const RelationalSchemaObject &schema)
 {
@@ -212,20 +223,24 @@ int SaveSyncTableTypeAndDropFlagToMeta(SQLiteSingleVerRelationalStorageExecutor 
 }
 }
 
-int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const std::string &tableName,
-    const std::string &identity, bool &schemaChanged, TableSyncType syncType, bool trackerSchemaChanged)
+int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const CreateDistributedTableParam &param,
+    bool &schemaChanged)
 {
+    const auto &tableName = param.tableName;
+    const auto &syncType = param.syncType;
     std::lock_guard<std::mutex> autoLock(createDistributedTableMutex_);
     RelationalSchemaObject schema = GetSchema();
+    auto tableInfo = schema.GetTable(tableName);
+    tableInfo.SetCloudTable(param.cloudTable);
     bool isUpgraded = false;
-    if (DBCommon::CaseInsensitiveCompare(schema.GetTable(tableName).GetTableName(), tableName)) {
-        LOGI("distributed table bas been created.");
+    if (DBCommon::CaseInsensitiveCompare(tableInfo.GetTableName(), tableName)) {
+        LOGI("upgrade dtable.");
         if (schema.GetTable(tableName).GetTableSyncType() != syncType) {
             LOGE("table sync type mismatch.");
             return -E_TYPE_MISMATCH;
         }
         isUpgraded = true;
-        int errCode = UpgradeDistributedTable(tableName, schemaChanged, syncType);
+        int errCode = UpgradeDistributedTable(tableInfo, schemaChanged, syncType);
         if (errCode != E_OK) {
             LOGE("Upgrade distributed table failed. %d", errCode);
             return errCode;
@@ -238,12 +253,26 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const std::strin
         schemaChanged = true;
     }
 
-    int errCode = CreateDistributedTable(tableName, isUpgraded, identity, schema, syncType);
+    int errCode = CreateDistributedTable(param, isUpgraded, schema);
     if (errCode != E_OK) {
         LOGE("CreateDistributedTable failed. %d", errCode);
         return errCode;
     }
-    if (isUpgraded && (schemaChanged || trackerSchemaChanged)) {
+    if (param.isAsync) {
+        errCode = TriggerGenLogTask(param.identity);
+        if (errCode != E_OK) {
+            LOGE("Start async generate cloud log info task failed. %d", errCode);
+            RefObject::DecObjRef(this);
+            return errCode;
+        }
+    } else {
+        errCode = GenCloudLogInfoIfNeeded(param.tableName, param.identity);
+        if (errCode != E_OK) {
+            LOGE("Generate cloud log info failed. %d", errCode);
+            return errCode;
+        }
+    }
+    if (isUpgraded && (schemaChanged || param.isTrackerSchemaChanged)) {
         // Used for upgrading the stock data of the trackerTable
         errCode = GenLogInfoForUpgrade(tableName, schemaChanged);
     }
@@ -265,7 +294,8 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedSharedTable(SQLiteSing
         return -E_NOT_SUPPORT;
     }
     bool isUpgraded = schema.GetTable(sharedTableName).GetTableName() == sharedTableName;
-    int errCode = CreateDistributedTable(handle, isUpgraded, "", table, schema);
+    CreateDistributedTableParam param;
+    int errCode = CreateDistributedTable(handle, isUpgraded, param, table, schema);
     if (errCode != E_OK) {
         LOGE("create distributed table failed. %d", errCode);
         return errCode;
@@ -275,9 +305,11 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedSharedTable(SQLiteSing
     return errCode;
 }
 
-int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const std::string &tableName, bool isUpgraded,
-    const std::string &identity, RelationalSchemaObject &schema, TableSyncType tableSyncType)
+int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const CreateDistributedTableParam &param,
+    bool isUpgraded, RelationalSchemaObject &schema)
 {
+    const auto &tableName = param.tableName;
+    const auto &tableSyncType = param.syncType;
     LOGD("Create distributed table.");
     int errCode = E_OK;
     auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
@@ -297,16 +329,21 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const std::strin
     table.SetTableSyncType(tableSyncType);
     table.SetTrackerTable(GetTrackerSchema().GetTrackerTable(tableName));
     table.SetDistributedTable(schema.GetDistributedTable(tableName));
+    table.SetCloudTable(param.cloudTable);
     if (isUpgraded) {
         table.SetSourceTableReference(schema.GetTable(tableName).GetTableReference());
     }
-    if (!table.GetTrackerTable().IsEmpty() && tableSyncType == TableSyncType::DEVICE_COOPERATION &&
+    if (param.isAsync && !table.GetTrackerTable().GetTableName().empty()) {
+        LOGE("[CreateDistributedTable] not support async create distributed table on tracker table");
+        return -E_NOT_SUPPORT;
+    }
+    if (!table.GetTrackerTable().IsEmpty() && param.syncType == TableSyncType::DEVICE_COOPERATION &&
         GetRelationalProperties().GetDistributedTableMode() == DistributedTableMode::SPLIT_BY_DEVICE) {
         LOGE("not support create distributed table with split mode on tracker table.");
         (void)handle->Rollback();
         return -E_NOT_SUPPORT;
     }
-    errCode = CreateDistributedTable(handle, isUpgraded, identity, table, schema);
+    errCode = CreateDistributedTable(handle, isUpgraded, param, table, schema);
     if (errCode != E_OK) {
         LOGE("create distributed table failed. %d", errCode);
         (void)handle->Rollback();
@@ -320,7 +357,7 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const std::strin
 }
 
 int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(SQLiteSingleVerRelationalStorageExecutor *&handle,
-    bool isUpgraded, const std::string &identity, TableInfo &table, RelationalSchemaObject &schema)
+    bool isUpgraded, const CreateDistributedTableParam &param, TableInfo &table, RelationalSchemaObject &schema)
 {
     auto mode = GetRelationalProperties().GetDistributedTableMode();
     TableSyncType tableSyncType = table.GetTableSyncType();
@@ -330,7 +367,7 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(SQLiteSingleVerR
         LOGE("init cursor to meta failed. %d", errCode);
         return errCode;
     }
-    errCode = handle->CreateDistributedTable(mode, isUpgraded, identity, table);
+    errCode = handle->CreateDistributedTable(mode, isUpgraded, param.identity, table, param.isAsync);
     if (errCode != E_OK) {
         LOGE("create distributed table failed. %d", errCode);
         return errCode;
@@ -349,15 +386,18 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(SQLiteSingleVerR
     errCode = SaveSyncTableTypeAndDropFlagToMeta(handle, tableName, tableSyncType);
     if (errCode != E_OK) {
         LOGE("Save sync table type or drop flag to meta table failed. %d", errCode);
+        return errCode;
     }
-    return errCode;
+    if (param.isAsync) {
+        return AddAsyncGenLogTask(handle, tableName);
+    }
+    return E_OK;
 }
 
-int SQLiteSingleRelationalStorageEngine::UpgradeDistributedTable(const std::string &tableName, bool &schemaChanged,
+int SQLiteSingleRelationalStorageEngine::UpgradeDistributedTable(const TableInfo &tableInfo, bool &schemaChanged,
     TableSyncType syncType)
 {
     LOGD("Upgrade distributed table.");
-    RelationalSchemaObject schema = GetSchema();
     int errCode = E_OK;
     auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
         errCode));
@@ -371,8 +411,11 @@ int SQLiteSingleRelationalStorageEngine::UpgradeDistributedTable(const std::stri
         return errCode;
     }
 
+    // Get the latest schema after starting transaction to ensure consistency
+    RelationalSchemaObject schema = GetSchema();
+
     auto mode = GetRelationalProperties().GetDistributedTableMode();
-    errCode = handle->UpgradeDistributedTable(tableName, mode, schemaChanged, schema, syncType);
+    errCode = handle->UpgradeDistributedTable(tableInfo, mode, schemaChanged, schema, syncType);
     if (errCode != E_OK) {
         LOGE("Upgrade distributed table failed. %d", errCode);
         (void)handle->Rollback();
@@ -409,7 +452,7 @@ int SQLiteSingleRelationalStorageEngine::CleanDistributedDeviceTable(std::vector
     errCode = handle->CheckAndCleanDistributedTable(schema_.GetTableNames(), missingTables);
     if (errCode == E_OK) {
         if (missingTables.empty()) {
-            LOGI("Missing table is empty.");
+            LOGD("Missing table is empty.");
             ReleaseExecutor(handle);
             return errCode;
         }
@@ -480,8 +523,13 @@ int SQLiteSingleRelationalStorageEngine::SetTrackerTable(const TrackerSchema &sc
     if (errCode != E_OK) {
         return errCode;
     }
+    errCode = ReInitTrackerSchemaFromMeta(handle);
+    if (errCode != E_OK) {
+        (void)handle->Rollback();
+        return errCode;
+    }
     RelationalSchemaObject tracker = GetTrackerSchema();
-    tracker.InsertTrackerSchema(schema);
+    tracker.MergeTrackerSchema(schema);
     int ret = handle->CreateTrackerTable(tracker.GetTrackerTable(schema.tableName), tableInfo, isFirstCreate);
     if (ret != E_OK && ret != -E_WITH_INVENTORY_DATA) {
         (void)handle->Rollback();
@@ -494,9 +542,6 @@ int SQLiteSingleRelationalStorageEngine::SetTrackerTable(const TrackerSchema &sc
         return errCode;
     }
 
-    if (schema.trackerColNames.empty() && !schema.isTrackAction) {
-        tracker.RemoveTrackerSchema(schema);
-    }
     errCode = SaveTrackerSchemaToMetaTable(handle, tracker);
     if (errCode != E_OK) {
         (void)handle->Rollback();
@@ -515,25 +560,32 @@ int SQLiteSingleRelationalStorageEngine::SetTrackerTable(const TrackerSchema &sc
 void SQLiteSingleRelationalStorageEngine::CacheTrackerSchema(const TrackerSchema &schema)
 {
     std::lock_guard lock(trackerSchemaMutex_);
-    trackerSchema_.InsertTrackerSchema(schema);
-    if (!schema.isTrackAction && schema.trackerColNames.empty()) {
-        // if isTrackAction be false and trackerColNames is empty, will remove the tracker schema.
-        trackerSchema_.RemoveTrackerSchema(schema);
-    }
+    trackerSchema_.MergeTrackerSchema(schema);
 }
 
 int SQLiteSingleRelationalStorageEngine::GetOrInitTrackerSchemaFromMeta()
 {
-    RelationalSchemaObject trackerSchema;
     int errCode = E_OK;
     auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
         errCode));
     if (handle == nullptr) {
         return errCode;
     }
-    errCode = handle->GetOrInitTrackerSchemaFromMeta(trackerSchema);
+    errCode = ReInitTrackerSchemaFromMeta(handle);
+    ReleaseExecutor(handle);
+    return errCode;
+}
+
+int SQLiteSingleRelationalStorageEngine::ReInitTrackerSchemaFromMeta(
+    SQLiteSingleVerRelationalStorageExecutor *handle)
+{
+    RelationalSchemaObject trackerSchema;
+    auto errCode = handle->GetOrInitTrackerSchemaFromMeta(trackerSchema);
+    if (errCode == -E_NOT_FOUND) {
+        SetTrackerSchema(trackerSchema);
+        return E_OK;
+    }
     if (errCode != E_OK) {
-        ReleaseExecutor(handle);
         return errCode;
     }
     const TableInfoMap tableInfoMap = trackerSchema.GetTrackerTables();
@@ -545,21 +597,18 @@ int SQLiteSingleRelationalStorageEngine::GetOrInitTrackerSchemaFromMeta()
             errCode = CleanTrackerDeviceTable({ trackerTableName }, trackerSchema, handle);
             if (errCode != E_OK) {
                 LOGE("cancel tracker table failed during db opening. %d", errCode);
-                ReleaseExecutor(handle);
                 return errCode;
             }
         } else if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
             LOGE("the tracker schema does not match the tracker schema. %d", errCode);
-            ReleaseExecutor(handle);
             return errCode;
         }
     }
     SetTrackerSchema(trackerSchema);
-    ReleaseExecutor(handle);
     return E_OK;
 }
 
-int SQLiteSingleRelationalStorageEngine::SaveTrackerSchema(const std::string &tableName, bool isFirstCreate)
+int SQLiteSingleRelationalStorageEngine::SaveTrackerSchema(const TrackerSchema &schema, bool isFirstCreate)
 {
     int errCode = E_OK;
     auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
@@ -567,14 +616,40 @@ int SQLiteSingleRelationalStorageEngine::SaveTrackerSchema(const std::string &ta
     if (handle == nullptr) {
         return errCode;
     }
-    RelationalSchemaObject tracker = GetTrackerSchema();
-    errCode = SaveTrackerSchemaToMetaTable(handle, tracker);
-    if (errCode != E_OK || !isFirstCreate) {
-        ReleaseExecutor(handle);
+    ResFinalizer finalizer([&handle, this] { this->ReleaseExecutor(handle); });
+    errCode = handle->StartTransaction(TransactType::IMMEDIATE);
+    if (errCode != E_OK) {
         return errCode;
     }
-    errCode = handle->CheckInventoryData(DBCommon::GetLogTableName(tableName));
-    ReleaseExecutor(handle);
+    errCode = ReInitTrackerSchemaFromMeta(handle);
+    if (errCode != E_OK) {
+        (void)handle->Rollback();
+        return errCode;
+    }
+    RelationalSchemaObject tracker = GetTrackerSchema();
+    tracker.MergeTrackerSchema(schema);
+    errCode = SaveTrackerSchemaToMetaTable(handle, tracker);
+    if (errCode != E_OK) {
+        (void)handle->Rollback();
+        return errCode;
+    }
+    if (!isFirstCreate) {
+        errCode = handle->Commit();
+        if (errCode == E_OK) {
+            SetTrackerSchema(tracker);
+        }
+        return errCode;
+    }
+    errCode = handle->CheckInventoryData(DBCommon::GetLogTableName(schema.tableName));
+    if (errCode != E_OK && errCode != -E_WITH_INVENTORY_DATA) {
+        (void)handle->Rollback();
+        return errCode;
+    }
+    auto ret = handle->Commit();
+    if (ret != E_OK) {
+        return ret;
+    }
+    SetTrackerSchema(tracker);
     return errCode;
 }
 
@@ -588,6 +663,35 @@ int SQLiteSingleRelationalStorageEngine::ExecuteSql(const SqlCondition &conditio
     }
     errCode = handle->ExecuteSql(condition, records);
     ReleaseExecutor(handle, true);
+    return errCode;
+}
+
+int SQLiteSingleRelationalStorageEngine::QuerySubscribeOutput(
+    const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
+{
+    int errCode = E_OK;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
+        errCode, true));
+    if (handle == nullptr) {
+        return errCode;
+    }
+
+    sqlite3 *db = nullptr;
+    if (handle->GetDbHandle(db) != E_OK) {
+        LOGE("[QuerySubscribeOutput] Invalid db");
+        ReleaseExecutor(handle);
+        return -E_INVALID_DB;
+    }
+
+    {
+        std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+        errCode = dataDonationCache_.Query(handle, cursorIn, cursorOut, dataOut);
+    }
+    ReleaseExecutor(handle, true);
+
+    if (errCode != E_OK && errCode != -E_SUBSCRIBE_QUERY_END) {
+        LOGE("[QuerySubscribeOutput] Query data err: %d", errCode);
+    }
     return errCode;
 }
 
@@ -689,6 +793,52 @@ int SQLiteSingleRelationalStorageEngine::CleanTrackerData(const std::string &tab
         isOnlyTrackTable = true;
     }
     errCode = handle->CleanTrackerData(tableName, cursor, isOnlyTrackTable);
+    ReleaseExecutor(handle);
+    return errCode;
+}
+
+int SQLiteSingleRelationalStorageEngine::SetSubscribeCursor(const DBSubscribeCursor &cursorIn)
+{
+    if (cursorIn.queryType == SubQueryType::GET_ALL) {
+        std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+        int errCode = dataDonationCache_.FlushGetAllCursorCache();
+        LOGI("[SetSubscribeCursor] GET_ALL flushed, errCode=%d", errCode);
+        return errCode;
+    }
+
+    DdCursor ddCursor;
+    ddCursor.type = static_cast<DonationType>(cursorIn.queryType);
+    ddCursor.cursor = cursorIn.cursor;
+    DdData ddData = {};
+    int errCode = E_OK;
+    {
+        std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+        errCode = dataDonationCache_.UpdateCursor(ddCursor, ddData);
+    }
+    if (errCode == -E_SUBSCRIBE_QUERY_END) {
+        return E_OK;
+    }
+    if (errCode != E_OK) {
+        return errCode;
+    }
+
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
+        errCode));
+    if (handle == nullptr) {
+        return errCode;
+    }
+
+    sqlite3 *db = nullptr;
+    if (handle->GetDbHandle(db) != E_OK) {
+        LOGE("[SetSubscribeCursor] invalid db");
+        ReleaseExecutor(handle);
+        return -E_INVALID_DB;
+    }
+    BinlogSearchHwmT searchHwm;
+    searchHwm.readFileIndex = ddData.fileIdx;
+    searchHwm.readPos = ddData.cursor;
+    errCode = SQLiteUtils::MapSQLiteErrno(
+        sqlite3_set_search_hwm_binlog(db, &searchHwm, BinlogHwmSetModeE::BINLOG_PERSIST_MODE));
     ReleaseExecutor(handle);
     return errCode;
 }
@@ -1003,6 +1153,156 @@ int SQLiteSingleRelationalStorageEngine::CleanTrackerDeviceTable(const std::vect
     return errCode;
 }
 
+int SQLiteSingleRelationalStorageEngine::GetAsyncGenLogTasks(std::vector<std::pair<int, std::string>> &asyncGenLogTasks)
+{
+    int errCode = E_OK;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(false, OperatePerm::NORMAL_PERM,
+        errCode));
+    if (handle == nullptr) {
+        return errCode;
+    }
+    ResFinalizer finalizer([&handle, this] { this->ReleaseExecutor(handle); });
+    return GetAsyncGenLogTasks(handle, asyncGenLogTasks);
+}
+
+int SQLiteSingleRelationalStorageEngine::GetAsyncGenLogTasks(const SQLiteSingleVerRelationalStorageExecutor *handle,
+    std::vector<std::pair<int, std::string>> &asyncGenLogTasks)
+{
+    std::map<Key, Value> asyncTaskMap;
+    Key keyPrefix;
+    DBCommon::StringToVector(ASYNC_GEN_LOG_TASK_PREFIX, keyPrefix);
+    int errCode = handle->GetKvDataByPrefixKey(keyPrefix, asyncTaskMap);
+    if (errCode != E_OK) {
+        LOGE("[GetAsyncGenLogTasks] Get async gen log task failed: %d", errCode);
+        return errCode;
+    }
+
+    uint32_t taskPrefixLen = std::string(ASYNC_GEN_LOG_TASK_PREFIX).size();
+    for (const auto &task : std::as_const(asyncTaskMap)) {
+        std::string taskTableName;
+        DBCommon::VectorToString(task.second, taskTableName);
+        std::string taskName;
+        DBCommon::VectorToString(task.first, taskName);
+        if (taskName.size() < taskPrefixLen) {
+            LOGW("[GetAsyncGenLogTasks] Invalid async gen log task name: %s", taskName.c_str());
+            continue;
+        }
+        std::string taskId = taskName.substr(taskPrefixLen);
+        if (!DBCommon::IsStringAllDigit(taskId)) {
+            LOGW("[GetAsyncGenLogTasks] Invalid async gen log task ID: %s", taskName.c_str());
+            continue;
+        }
+        int curTaskId = std::strtol(taskId.c_str(), nullptr, DBConstant::STR_TO_LL_BY_DEVALUE);
+        asyncGenLogTasks.push_back(std::make_pair(curTaskId, std::string(taskTableName)));
+    }
+    std::sort(asyncGenLogTasks.begin(), asyncGenLogTasks.end());
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::AddAsyncGenLogTask(const SQLiteSingleVerRelationalStorageExecutor *handle,
+    const std::string &tableName)
+{
+    std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+    int errCode = GetAsyncGenLogTasks(handle, asyncGenLogTasks);
+    if (errCode != E_OK) {
+        LOGE("[AddAsyncGenLogTask] Get async gen log task failed: %d", errCode);
+        return errCode;
+    }
+    int curMaxTaskId = 0;
+    for (const auto &task : asyncGenLogTasks) {
+        curMaxTaskId = std::max(curMaxTaskId, task.first);
+        if (tableName == task.second) {
+            return E_OK;
+        }
+    }
+    curMaxTaskId++;
+
+    Key curTaskKey;
+    DBCommon::StringToVector(std::string(ASYNC_GEN_LOG_TASK_PREFIX) + std::to_string(curMaxTaskId), curTaskKey);
+    Value curTaskVal;
+    DBCommon::StringToVector(tableName, curTaskVal);
+    errCode = handle->PutKvData(curTaskKey, curTaskVal);
+    if (errCode != E_OK) {
+        LOGE("[AddAsyncGenLogTask] Put async gen log task of table %s failed: %d",
+            DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), errCode);
+        return errCode;
+    }
+    std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+    if (genLogTaskStatus_ == GenLogTaskStatus::RUNNING) {
+        genLogTaskStatus_ = GenLogTaskStatus::RUNNING_APPENDED;
+    }
+    return errCode;
+}
+
+int SQLiteSingleRelationalStorageEngine::GenCloudLogInfo(const std::string &identity)
+{
+    std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+    bool isTaskAppend = false;
+    do {
+        asyncGenLogTasks.clear();
+        int errCode = GetAsyncGenLogTasks(asyncGenLogTasks);
+        if (errCode != E_OK) {
+            LOGE("[GenCloudLogInfo] Get async gen log task failed: %d", errCode);
+            return errCode;
+        }
+        if (asyncGenLogTasks.empty()) {
+            break;
+        }
+        errCode = GenCloudLogInfoWithTables(identity, asyncGenLogTasks);
+        if (errCode != E_OK) {
+            LOGE("[GenCloudLogInfo] Generate cloud log failed: %d", errCode);
+            return errCode;
+        }
+        std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+        if (genLogTaskStatus_ == GenLogTaskStatus::RUNNING_APPENDED) {
+            genLogTaskStatus_ = GenLogTaskStatus::RUNNING;
+            isTaskAppend = true;
+        } else if (genLogTaskStatus_ == GenLogTaskStatus::DB_CLOSED) {
+            return E_OK;
+        } else {
+            genLogTaskStatus_ = GenLogTaskStatus::IDLE;
+        }
+    } while (isTaskAppend);
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::GenCloudLogInfoWithTables(const std::string &identity,
+    const std::vector<std::pair<int, std::string>> &taskTables)
+{
+    int errCode = E_OK;
+    auto schema = GetSchema();
+    for (const auto &[taskId, tableName] : taskTables) {
+        LOGI("[GenCloudLogInfoWithTables] start gen log of table %s",
+            DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
+        TableInfo table = schema.GetTable(tableName);
+        if (table.GetTableName().empty()) {
+            LOGW("[GenCloudLogInfoWithTables] gen log for no exist table, skip");
+            continue;
+        }
+        auto mode = GetRelationalProperties().GetDistributedTableMode();
+        std::unique_ptr<SqliteLogTableManager> tableManager =
+            LogTableManagerFactory::GetTableManager(table, mode, table.GetTableSyncType());
+        errCode = GeneLogInfoForExistedDataInBatch(identity, table, tableManager);
+        if (errCode != E_OK) {
+            LOGE("[GenCloudLogInfoWithTables] Generate log of table %s for exist data failed: %d",
+                DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), errCode);
+            return errCode;
+        }
+        errCode = RemoveAsyncGenLogTask(taskId);
+        if (errCode != E_OK) {
+            LOGW("[GenCloudLogInfoWithTables] Remove task of table %s for exist data failed: %d",
+                DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), errCode);
+        }
+        {
+            std::unique_lock<std::mutex> lock(genLogTaskCvMutex_);
+            genLogTaskCv_.notify_all();
+        }
+        LOGI("[GenCloudLogInfoWithTables] finish gen log of table %s",
+            DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
+    }
+    return E_OK;
+}
+
 int SQLiteSingleRelationalStorageEngine::GenLogInfoForUpgrade(const std::string &tableName, bool schemaChanged)
 {
     int errCode = E_OK;
@@ -1026,6 +1326,135 @@ int SQLiteSingleRelationalStorageEngine::GenLogInfoForUpgrade(const std::string 
         return errCode;
     }
     return handle->Commit();
+}
+
+int SQLiteSingleRelationalStorageEngine::GeneLogInfoForExistedDataInBatch(const std::string &identity,
+    const TableInfo &tableInfo, std::unique_ptr<SqliteLogTableManager> &logMgrPtr)
+{
+    int changedCount = 0;
+    int batchNum = 0;
+    int recordBatchNum = 10; // print log when gen 10 batch
+    do {
+        if (IsNeedStopGenLogTask()) {
+            LOGI("gen log task interrupted.");
+            return -E_TASK_INTERRUPTED;
+        }
+        changedCount = 0;
+        int errCode = GeneLogInfoForExistedData(identity, tableInfo, logMgrPtr,
+            SQLiteRelationalUtils::BATCH_GEN_LOG_SIZE, changedCount);
+        if (errCode != E_OK) {
+            LOGE("[GeneLogInfoForExistedDataInBatch] Generate one batch log failed: %d", errCode);
+            return errCode;
+        }
+        batchNum++;
+        if (batchNum == recordBatchNum) {
+            LOGI("[GeneLogInfoForExistedDataInBatch] Generate 10 batch log finished");
+            batchNum = 0;
+        }
+        std::this_thread::sleep_for(CloudDbConstant::ASYNC_GEN_LOG_INTERVAL);
+    } while (changedCount != 0);
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::GeneLogInfoForExistedData(const std::string &identity,
+    const TableInfo &tableInfo, std::unique_ptr<SqliteLogTableManager> &logMgrPtr, uint32_t limitNum, int &changedCount)
+{
+    int errCode = E_OK;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true,
+        OperatePerm::NORMAL_PERM, errCode));
+    if (handle == nullptr) {
+        return errCode;
+    }
+    ResFinalizer finalizer([handle, this] {
+        SQLiteSingleVerRelationalStorageExecutor *releaseHandle = handle;
+        this->ReleaseExecutor(releaseHandle);
+    });
+    errCode = handle->StartTransaction(TransactType::IMMEDIATE);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    auto transactionStart = std::chrono::steady_clock::now();
+    sqlite3 *db = nullptr;
+    if (handle->GetDbHandle(db) != E_OK) {
+        LOGE("[GeneOneBatchLogInfoForExistedData] invalid db");
+        (void)handle->Rollback();
+        return -E_INVALID_DB;
+    }
+    SQLiteRelationalUtils::GenLogParam param = {
+        db, handle->IsMemory(), false, limitNum
+    };
+    errCode = SQLiteRelationalUtils::GeneLogInfoForExistedData(identity, tableInfo, logMgrPtr, param);
+    if (errCode != E_OK) {
+        (void)handle->Rollback();
+        LOGE("[GeneOneBatchLogInfoForExistedData] Generate one batch log failed: %d", errCode);
+        return errCode;
+    }
+    changedCount = sqlite3_changes(db);
+    errCode = handle->SetLogTriggerStatus(true);
+    if (errCode != E_OK) {
+        (void)handle->Rollback();
+        return errCode;
+    }
+    auto duration = std::chrono::steady_clock::now() - transactionStart;
+    if (duration > CloudDbConstant::LONG_TIME_TRANSACTION) {
+        LOGI("[GeneOneBatchLogInfoForExistedData] Generate one batch log have cost %" PRId64 "ms.", duration.count());
+    }
+    return handle->Commit();
+}
+
+int SQLiteSingleRelationalStorageEngine::GenCloudLogInfoIfNeeded(const std::string &tableName,
+    const std::string &identity)
+{
+    std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+    int errCode = GetAsyncGenLogTasks(asyncGenLogTasks);
+    if (errCode != E_OK) {
+        LOGE("[GenCloudLogInfoIfNeeded] get async gen log tasks failed: %d", errCode);
+        return errCode;
+    }
+
+    for (const auto &[taskId, taskTableName] : asyncGenLogTasks) {
+        if (tableName != taskTableName) {
+            continue;
+        }
+        TableInfo tableInfo = GetSchema().GetTable(tableName);
+        auto mode = GetRelationalProperties().GetDistributedTableMode();
+        std::unique_ptr<SqliteLogTableManager> tableManager =
+            LogTableManagerFactory::GetTableManager(tableInfo, mode, tableInfo.GetTableSyncType());
+        int changedCount = 0;
+        errCode = GeneLogInfoForExistedData(identity, tableInfo, tableManager, 0u, changedCount);
+        if (errCode != E_OK) {
+            LOGE("[GenCloudLogInfoIfNeeded] gen log failed: %d, changedCount: %d", errCode, changedCount);
+            return errCode;
+        }
+        return RemoveAsyncGenLogTask(taskId);
+    }
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::RemoveAsyncGenLogTask(int taskId)
+{
+    int errCode = E_OK;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true,
+        OperatePerm::NORMAL_PERM, errCode));
+    if (handle == nullptr) {
+        LOGE("[RemoveAsyncGenLogTask] Get handle failed to remove async gen log task: %d", errCode);
+        return errCode;
+    }
+
+    Key curTaskKey;
+    DBCommon::StringToVector(std::string(ASYNC_GEN_LOG_TASK_PREFIX) + std::to_string(taskId), curTaskKey);
+    errCode = handle->DeleteMetaData({curTaskKey});
+    ReleaseExecutor(handle);
+    if (errCode != E_OK) {
+        LOGE("[RemoveAsyncGenLogTask] Remove async gen log task %d failed: %d", taskId, errCode);
+    }
+    return errCode;
+}
+
+bool SQLiteSingleRelationalStorageEngine::IsNeedStopGenLogTask()
+{
+    std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+    return (genLogTaskStatus_ == GenLogTaskStatus::DB_CLOSED) || (genLogTaskStatus_ == GenLogTaskStatus::INTERRUPTED);
 }
 
 std::map<std::string, std::map<std::string, bool>> SQLiteSingleRelationalStorageEngine::GetReachableWithShared(
@@ -1065,9 +1494,6 @@ std::map<std::string, int> SQLiteSingleRelationalStorageEngine::GetTableWeightWi
 
 int SQLiteSingleRelationalStorageEngine::UpdateExtendField(const DistributedDB::TrackerSchema &schema)
 {
-    if (schema.extendColNames.empty()) {
-        return E_OK;
-    }
     int errCode = E_OK;
     auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true,
         OperatePerm::NORMAL_PERM, errCode));
@@ -1207,6 +1633,178 @@ int SQLiteSingleRelationalStorageEngine::SetDistributedSchemaInTraction(Relation
     return errCode;
 }
 
+void SQLiteSingleRelationalStorageEngine::StopGenLogTask(bool isCloseDb)
+{
+    if (isCloseDb) {
+        SetGenLogTaskStatus(GenLogTaskStatus::DB_CLOSED);
+    } else {
+        SetGenLogTaskStatus(GenLogTaskStatus::INTERRUPTED);
+    }
+}
+
+int SQLiteSingleRelationalStorageEngine::StopGenLogTaskWithTables(const std::vector<std::string> &tables)
+{
+    if (tables.empty()) {
+        StopGenLogTask();
+        return E_OK;
+    }
+    std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+    int errCode = GetAsyncGenLogTasks(asyncGenLogTasks);
+    if (errCode != E_OK) {
+        LOGE("[StopGenLogTaskWithTables] get async gen log tasks failed: %d", errCode);
+        return errCode;
+    }
+    std::set<std::string> tableSet(tables.begin(), tables.end());
+    for (const auto &[taskId, tableName] : asyncGenLogTasks) {
+        if (tableSet.count(tableName) > 0) {
+            LOGI("[StopGenLogTaskWithTables] exist table async gen log when stop task");
+            StopGenLogTask();
+            break;
+        }
+    }
+    return E_OK;
+}
+
+void SQLiteSingleRelationalStorageEngine::ResetGenLogTaskStatus()
+{
+    std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+    if (genLogTaskStatus_ == GenLogTaskStatus::INTERRUPTED) {
+        genLogTaskStatus_ = GenLogTaskStatus::IDLE;
+    }
+}
+
+void SQLiteSingleRelationalStorageEngine::SetGenLogTaskStatus(GenLogTaskStatus status)
+{
+    std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+    if (genLogTaskStatus_ == GenLogTaskStatus::DB_CLOSED) {
+        return;
+    }
+    genLogTaskStatus_ = status;
+}
+
+int SQLiteSingleRelationalStorageEngine::WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables,
+    const std::string &identity)
+{
+    int errCode = E_OK;
+    auto waitStart = std::chrono::steady_clock::now();
+    std::chrono::microseconds duration(0);
+    do {
+        std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+        if (IsNeedStopWaitGenLogTask(tables, asyncGenLogTasks, errCode)) {
+            return errCode;
+        }
+        bool isNeedStartGenLogTask = false;
+        {
+            std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+            isNeedStartGenLogTask = (genLogTaskStatus_ == GenLogTaskStatus::IDLE);
+            if (isNeedStartGenLogTask) {
+                genLogTaskStatus_ = GenLogTaskStatus::RUNNING_BEFORE_SYNC;
+            }
+        }
+        if (isNeedStartGenLogTask) {
+            errCode = GenCloudLogInfoWithTables(identity, asyncGenLogTasks);
+            {
+                std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+                if (genLogTaskStatus_ == GenLogTaskStatus::RUNNING_BEFORE_SYNC) {
+                    genLogTaskStatus_ = GenLogTaskStatus::IDLE;
+                }
+            }
+            if (errCode != E_OK) {
+                LOGE("[WaitAsyncGenLogTaskFinished] Trigger async gen log task failed: %d", errCode);
+                return errCode;
+            }
+            std::unique_lock<std::mutex> lock(genLogTaskCvMutex_);
+            genLogTaskCv_.notify_all();
+            break;
+        } else {
+            std::unique_lock<std::mutex> lock(genLogTaskCvMutex_);
+            genLogTaskCv_.wait_for(lock, SYNC_WAIT_GEN_LOG_ONCE_TIME);
+            duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                waitStart);
+            LOGI("[WaitAsyncGenLogTaskFinished] Waiting for the log generation task to finished before cloud sync.");
+        }
+    } while (duration < SYNC_WAIT_GEN_LOG_MAX_TIME);
+    if (duration >= SYNC_WAIT_GEN_LOG_MAX_TIME) {
+        LOGE("[WaitAsyncGenLogTaskFinished] Waiting for the log generation task timeout");
+        return -E_TIMEOUT;
+    }
+    return E_OK;
+}
+
+bool SQLiteSingleRelationalStorageEngine::IsNeedStopWaitGenLogTask(const std::vector<std::string> &tables,
+    std::vector<std::pair<int, std::string>> &asyncGenLogTasks, int &errCode)
+{
+    if (IsNeedStopGenLogTask()) {
+        errCode = -E_TASK_INTERRUPTED;
+        return true;
+    }
+    std::set<std::string> tableSet(tables.begin(), tables.end());
+    errCode = GetAsyncGenLogTasksWithTables(tableSet, asyncGenLogTasks);
+    if (errCode != E_OK) {
+        LOGE("[WaitAsyncGenLogTaskFinished] Check async gen log task failed: %d", errCode);
+        return true;
+    }
+    return asyncGenLogTasks.empty();
+}
+
+int SQLiteSingleRelationalStorageEngine::GetAsyncGenLogTasksWithTables(const std::set<std::string> &tables,
+    std::vector<std::pair<int, std::string>> &tasks)
+{
+    std::vector<std::pair<int, std::string>> asyncGenLogTasks;
+    int errCode = GetAsyncGenLogTasks(asyncGenLogTasks);
+    if (errCode != E_OK) {
+        LOGE("[CheckAsyncGenLogTasks] Get async gen log task failed: %d", errCode);
+        return errCode;
+    }
+    for (const auto &task : asyncGenLogTasks) {
+        if (tables.find(task.second) != tables.end()) {
+            tasks.push_back(task);
+        }
+    }
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::TriggerGenLogTask(const std::string &identity)
+{
+    RefObject::IncObjRef(this);
+    int errCode = RuntimeContext::GetInstance()->ScheduleTask([this, identity]() {
+        bool isNeedStartTask = false;
+        {
+            std::lock_guard<std::mutex> lock(genLogTaskStatusMutex_);
+            if (genLogTaskStatus_ == GenLogTaskStatus::IDLE ||
+                genLogTaskStatus_ == GenLogTaskStatus::RUNNING_BEFORE_SYNC) {
+                genLogTaskStatus_ = GenLogTaskStatus::RUNNING;
+                isNeedStartTask = true;
+            }
+        }
+        if (isNeedStartTask) {
+            int ret = GenCloudLogInfo(identity);
+            if (ret != E_OK && ret != -E_TASK_INTERRUPTED) {
+                LOGE("[TriggerGenLogTask] Gen cloud log info failed: %d", ret);
+                SetGenLogTaskStatus(GenLogTaskStatus::IDLE);
+            }
+        }
+        RefObject::DecObjRef(this);
+    });
+    return errCode;
+}
+
+std::pair<int, TableInfo> SQLiteSingleRelationalStorageEngine::AnalyzeTable(const std::string &tableName)
+{
+    std::pair<int, TableInfo> res;
+    auto &[errCode, _] = res;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(false, OperatePerm::NORMAL_PERM,
+        errCode));
+    if (handle == nullptr) {
+        return res;
+    }
+    ResFinalizer resFinalizer([this, handle]() {
+        auto rdbHandle = handle;
+        ReleaseExecutor(rdbHandle);
+    });
+    return handle->AnalyzeTable(tableName);
+}
+
 #ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleRelationalStorageEngine::PutCloudGid(const std::string &tableName, std::vector<VBucket> &data)
 {
@@ -1268,6 +1866,83 @@ int SQLiteSingleRelationalStorageEngine::CheckTableExists(const std::string &tab
         ReleaseExecutor(releaseHandle);
     });
     return handle->CheckTableExists(tableName, isCreated);
+}
+
+void SQLiteSingleRelationalStorageEngine::SetBinlogDirPath(const std::string &path)
+{
+    std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+    dataDonationCache_.SetBinlogDirPath(path);
+}
+
+int SQLiteSingleRelationalStorageEngine::SetSubscribeSchema(const SubscribeSchema &schema)
+{
+    DataDonationCache schemaCache;
+    int errCode = schemaCache.SetSchema(schema);
+    if (errCode != E_OK) {
+        LOGE("[RDBEngine] Set subscribe schema err: %d", errCode);
+        return errCode;
+    }
+
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(true, OperatePerm::NORMAL_PERM,
+        errCode, true));
+    ResFinalizer finalizer([this, errCode, handle]() {
+        {
+            auto releaseHandle = handle;
+            ReleaseExecutor(releaseHandle, true);
+            if (errCode == E_OK) {
+                return;
+            }
+            std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+            dataDonationCache_.SetSchema({});
+        }
+    });
+    if (handle == nullptr) {
+        return errCode;
+    }
+
+    sqlite3 *db = nullptr;
+    errCode = handle->GetDbHandle(db);
+    if (errCode != E_OK || db == nullptr) {
+        LOGE("[SetSubscribeSchema] Get db handle failed:%d", errCode);
+        return errCode;
+    }
+
+    // Read binlogDirPath from the old cache (before replacement) for both schema saving
+    // and state migration to the new cache, so the path survives cache replacement.
+    std::string binlogDirPath;
+    {
+        std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+        binlogDirPath = dataDonationCache_.GetBinlogDirPath();
+    }
+    errCode = DataDonationUtils::SaveSubscribeSchema(db, schema, binlogDirPath);
+    if (errCode != E_OK) {
+        LOGE("[SetSubscribeSchema] Save data donation schema failed:%d", errCode);
+        return errCode;
+    }
+    DataDonationUtils::SetGetSchemaCallback(db);
+
+    {
+        std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
+        schemaCache.SetBinlogDirPath(binlogDirPath);
+        dataDonationCache_ = std::move(schemaCache);
+    }
+
+    return E_OK;
+}
+
+int SQLiteSingleRelationalStorageEngine::SetTrackerMatrixInfo(const MatrixFileInfo &info)
+{
+    int errCode = E_OK;
+    bool isExternal = true;
+    auto *handle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(FindExecutor(false, OperatePerm::NORMAL_PERM,
+        errCode, isExternal));
+    if (handle == nullptr) {
+        return errCode;
+    }
+    ResFinalizer finalizer([this, &handle, isExternal]() {
+        this->ReleaseExecutor(handle, isExternal);
+    });
+    return handle->SetTrackerMatrixInfo(info);
 }
 }
 #endif

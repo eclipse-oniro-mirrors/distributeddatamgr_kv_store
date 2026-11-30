@@ -11,9 +11,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import("//build/test.gni")
+import("//foundation/distributeddatamgr/kv_store/kv_store_deps.gni")
 import("../distributeddb.gni")
 
-module_output_path = "kv_store/distributeddb"
+module_output_path = "kv_store/kv_store"
 
 ###############################################################################
 config("gaussdb_rd_config") {
@@ -92,6 +93,7 @@ config("module_private_config") {
     "../gaussdb_rd/include/grd_base",
     "../gaussdb_rd/include/grd_document",
     "../gaussdb_rd/include/grd_kv",
+    "../gaussdb_rd/src/common/include",
   ]
 
   defines = [
@@ -116,6 +118,14 @@ config("module_private_config") {
     "USE_DISTRIBUTEDDB_CLOUD",
     "USE_DISTRIBUTEDDB_DEVICE",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    defines += [ "USE_HITLS" ]
+  }
 }
 
 ###############################################################################
@@ -160,6 +170,11 @@ ohos_source_set("src_file") {
 
   configs = [ ":module_private_config" ]
 
+  deps = []
+  deps += deps_hilog
+  deps += deps_hisysevent
+  deps += deps_hitrace_meter
+
   ldflags = [ "-Wl,--exclude-libs,ALL" ]
   configs += [ ":gaussdb_rd_config" ]
   public_configs = [ ":gaussdb_rd_public_config" ]
@@ -167,16 +182,33 @@ ohos_source_set("src_file") {
   external_deps = [
     "cJSON:cjson",
     "c_utils:utils",
+    "bounds_checking_function:libsec_shared",
     "googletest:gmock_main",
     "googletest:gtest_main",
-    "hilog:libhilog",
-    "hisysevent:libhisysevent",
-    "hitrace:hitrace_meter",
     "jsoncpp:jsoncpp",
-    "openssl:libcrypto_shared",
     "sqlite:sqlite",
     "zlib:libz",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+  } else {
+    external_deps += [ "openssl:libcrypto_shared" ]
+  }
+  if (is_ohos && is_standard_system && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.resourceschedule_qos_manager)) {
+    external_deps += [ "qos_manager:pi_mutex" ]
+  } else {
+    include_dirs = [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
+  }
+  external_deps += external_deps_hilog
+  external_deps += external_deps_hisysevent
+  external_deps += external_deps_hitrace_meter
   part_name = "kv_store"
   subsystem_name = "distributeddatamgr"
 }
@@ -193,21 +225,41 @@ template("distributeddb_unittest") {
     }
     configs = [ ":module_private_config" ]
     deps += [ ":src_file" ]
+    deps += deps_hilog
+    deps += deps_hisysevent
+    deps += deps_hitrace_meter
 
     ldflags = [ "-Wl,--exclude-libs,ALL" ]
 
     external_deps = [
       "c_utils:utils",
+      "bounds_checking_function:libsec_shared",
       "googletest:gmock_main",
       "googletest:gtest_main",
-      "hilog:libhilog",
-      "hisysevent:libhisysevent",
-      "hitrace:hitrace_meter",
       "jsoncpp:jsoncpp",
-      "openssl:libcrypto_shared",
       "sqlite:sqlite",
       "zlib:libz",
     ]
+    if (is_ohos && !is_arkui_x &&
+        defined(global_parts_info) &&
+        defined(global_parts_info.thirdparty_openhitls)) {
+      USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+    }
+    if (USE_HITLS_GN) {
+      external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+    } else {
+      external_deps += [ "openssl:libcrypto_shared" ]
+    }
+    if (is_ohos && is_standard_system && !is_arkui_x &&
+        defined(global_parts_info) &&
+        defined(global_parts_info.resourceschedule_qos_manager)) {
+      external_deps += [ "qos_manager:pi_mutex" ]
+    } else {
+      include_dirs = [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
+    }
+    external_deps += external_deps_hilog
+    external_deps += external_deps_hisysevent
+    external_deps += external_deps_hitrace_meter
   }
 }
 
@@ -311,6 +363,10 @@ distributeddb_unittest("DistributedDBCloudInterfacesRelationalExtTest") {
 
 distributeddb_unittest("DistributedDBCommonTest") {
   sources = [ "unittest/common/common/distributeddb_common_test.cpp" ]
+}
+
+distributeddb_unittest("DistributedDBValueHashCalcTest") {
+  sources = [ "unittest/common/common/distributeddb_value_hash_calc_test.cpp" ]
 }
 
 distributeddb_unittest("DistributedDBInterfacesNBDelegateLocalBatchTest") {
@@ -674,6 +730,23 @@ distributeddb_unittest("DistributedDBCloudDBProxyTest") {
       [ "unittest/common/syncer/cloud/distributeddb_cloud_db_proxy_test.cpp" ]
 }
 
+distributeddb_unittest("DistributedDBCloudDBProxyErrorDetailTest") {
+  sources = [
+    "unittest/common/syncer/cloud/distributeddb_cloud_db_proxy_error_detail_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBCloudSyncerErrorDetailTest") {
+  sources = [
+    "unittest/common/syncer/cloud/distributeddb_cloud_syncer_error_detail_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBDbErrnoDetailTest") {
+  sources =
+      [ "unittest/common/syncer/cloud/distributeddb_db_errno_detail_test.cpp" ]
+}
+
 distributeddb_unittest("DistributedDBCloudAssetCompareTest") {
   sources = [
     "unittest/common/syncer/cloud/distributeddb_cloud_asset_compare_test.cpp",
@@ -923,10 +996,24 @@ distributeddb_unittest("DistributedDBRDBPermissionSyncTest") {
   ]
 }
 
+distributeddb_unittest("DistributedDBRDBConflictHandlerTest") {
+  sources = [ "unittest/common/store_test/rdb/distributeddb_rdb_conflict_handler_test.cpp" ]
+}
+
 distributeddb_unittest("DistributedDBRDBComplexCloudTest") {
   sources = [
     "unittest/common/store_test/rdb/distributeddb_rdb_complex_cloud_test.cpp",
   ]
+}
+
+distributeddb_unittest("DistributedDBRDBCloudErrorTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_rdb_cloud_error_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBSkipDownloadAssetsTest") {
+  sources = [ "unittest/common/store_test/rdb/distributeddb_skip_download_assets_test.cpp" ]
 }
 
 distributeddb_unittest("DistributedDBRDBSqliteUtilsTest") {
@@ -951,6 +1038,21 @@ distributeddb_unittest("DistributedDBCloudInterfacesRelationalExtClientTest") {
   }
 }
 
+distributeddb_unittest("DistributedDBRDBAssetConflictTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_rdb_asset_conflict_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBKvCloudQueryTest") {
+  sources =
+      [ "unittest/common/store_test/kv/distributeddb_kv_cloud_query_test.cpp" ]
+}
+
+distributeddb_unittest("DistributedDBStorageEngineDelayReleaseTest") {
+  sources = [ "unittest/common/store_test/kv/distributeddb_storage_engine_delay_release_test.cpp" ]
+}
+
 config("tokenizer_config_unittest") {
   visibility = [ ":*" ]
   include_dirs = [ "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/common/include" ]
@@ -963,6 +1065,14 @@ config("tokenizer_config_unittest") {
     "USE_SQLITE_SYMBOLS",
     "SQLITE_ENABLE_DROPTABLE_CALLBACK",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    defines += [ "USE_HITLS" ]
+  }
 }
 
 ohos_unittest("tokenizer_test") {
@@ -980,27 +1090,58 @@ ohos_unittest("tokenizer_test") {
   sources += [ "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/common/src/log_print.cpp" ]
 
   configs = [ ":tokenizer_config_unittest" ]
-  cflags_cc = [
-    "-Werror=vla",
-  ]
+  cflags_cc = [ "-Werror=vla" ]
+
+  deps = []
+  deps += deps_hilog
+  deps += deps_hisysevent
+  deps += deps_hitrace_meter
 
   external_deps = [
     "c_utils:utils",
+    "bounds_checking_function:libsec_shared",
     "googletest:gmock_main",
     "googletest:gtest_main",
-    "hilog:libhilog",
-    "hisysevent:libhisysevent",
-    "hitrace:hitrace_meter",
     "jsoncpp:jsoncpp",
-    "openssl:libcrypto_shared",
     "sqlite:sqlite",
     "zlib:libz",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+  } else {
+    external_deps += [ "openssl:libcrypto_shared" ]
+  }
+  external_deps += external_deps_hilog
+  external_deps += external_deps_hisysevent
+  external_deps += external_deps_hitrace_meter
 }
 
 distributeddb_unittest("DistributedDBRDBKnowledgeTest") {
   sources =
       [ "unittest/common/store_test/rdb/distributeddb_rdb_knowledge_test.cpp" ]
+}
+
+distributeddb_unittest("DistributedDBRDBAbnormalTableTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_rdb_abnormal_table_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBDataDonationSqlTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_data_donation_sql_test.cpp",
+  ]
+}
+
+distributeddb_unittest("DistributedDBRdbFullCloudSyncTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_rdb_full_cloud_sync_test.cpp",
+  ]
 }
 
 ###############################################################################
@@ -1018,6 +1159,7 @@ group("unittest") {
     ":DistributedDBCloudAsyncDownloadAssetsTest",
     ":DistributedDBCloudCheckSyncTest",
     ":DistributedDBCloudDBProxyTest",
+    ":DistributedDBCloudDBProxyErrorDetailTest",
     ":DistributedDBCloudInterfacesReferenceTest",
     ":DistributedDBCloudInterfacesRelationalExtClientTest",
     ":DistributedDBCloudInterfacesRelationalExtTest",
@@ -1036,6 +1178,7 @@ group("unittest") {
     ":DistributedDBCloudSyncerDownloadAssetsOnlyTest",
     ":DistributedDBCloudSyncerDownloadAssetsTest",
     ":DistributedDBCloudSyncerDownloadTest",
+    ":DistributedDBCloudSyncerErrorDetailTest",
     ":DistributedDBCloudSyncerLockTest",
     ":DistributedDBCloudSyncerProgressManagerTest",
     ":DistributedDBCloudSyncerUploadTest",
@@ -1049,6 +1192,7 @@ group("unittest") {
     ":DistributedDBCommunicatorTest",
     ":DistributedDBDataCompressionTest",
     ":DistributedDBDataTransformerTest",
+    ":DistributedDBDbErrnoDetailTest",
     ":DistributedDBDeviceIdentifierTest",
     ":DistributedDBEventLoopTimerTest",
     ":DistributedDBFilePackageTest",
@@ -1084,6 +1228,7 @@ group("unittest") {
     ":DistributedDBKVCompressTest",
     ":DistributedDBKVDataStatusTest",
     ":DistributedDBKVNotifyTest",
+    ":DistributedDBKvCloudQueryTest",
     ":DistributedDBKvCloudSyncTest",
     ":DistributedDBKvDeviceSyncTest",
     ":DistributedDBKvMultiUserSyncTest",
@@ -1094,9 +1239,12 @@ group("unittest") {
     ":DistributedDBNotificationChainTest",
     ":DistributedDBParcelTest",
     ":DistributedDBQueryObjectHelperTest",
+    ":DistributedDBRDBAbnormalTableTest",
+    ":DistributedDBRDBAssetConflictTest",
     ":DistributedDBRDBCollaborationTest",
     ":DistributedDBRDBComplexCloudTest",
     ":DistributedDBRDBCompressTest",
+    ":DistributedDBRDBConflictHandlerTest",
     ":DistributedDBRDBDataStatusTest",
     ":DistributedDBRDBDropTableTest",
     ":DistributedDBRDBKnowledgeClientTest",
@@ -1105,6 +1253,7 @@ group("unittest") {
     ":DistributedDBRDBPermissionSyncTest",
     ":DistributedDBRDBSqliteUtilsTest",
     ":DistributedDBRDBUpgradeTest",
+    ":DistributedDBRdbFullCloudSyncTest",
     ":DistributedDBRelationalCloudSyncableStorageTest",
     ":DistributedDBRelationalEncryptedDbTest",
     ":DistributedDBRelationalGetDataTest",
@@ -1132,6 +1281,7 @@ group("unittest") {
     ":DistributedDBSqliteRelationalUtilsTest",
     ":DistributedDBSqliteUtilsTest",
     ":DistributedDBStorageIndexOptimizeTest",
+    ":DistributedDBStorageEngineDelayReleaseTest",
     ":DistributedDBStorageMemorySingleVerNaturalStoreTest",
     ":DistributedDBStorageQuerySyncTest",
     ":DistributedDBStorageRegisterConflictTest",
@@ -1146,12 +1296,14 @@ group("unittest") {
     ":DistributedDBSyncerDeviceManagerTest",
     ":DistributedDBThreadPoolTest",
     ":DistributedDBTimeSyncTest",
+    ":DistributedDBValueHashCalcTest",
     ":RuntimeContextProcessSystemApiAdapterImplTest",
     ":tokenizer_test",
   ]
 
   if (defined(global_parts_info.distributeddatamgr_kv_store_lite)) {
     deps += [
+      ":DistributedDBDataDonationSqlTest",
       ":DistributedDBInterfacesDatabaseRdKernelTest",
       ":DistributedDBInterfacesImportAndExportRdTest",
       ":DistributedDBInterfacesNBDelegateRdTest",

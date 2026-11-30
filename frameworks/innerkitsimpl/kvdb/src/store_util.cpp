@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "kv_hmfs_tag_util.h"
 #include "log_print.h"
 #include "types.h"
 #include "acl.h"
@@ -31,6 +32,8 @@ constexpr int32_t MIN_SIZE = HEAD_SIZE + END_SIZE + 3;
 constexpr int32_t SERVICE_GID = 3012;
 constexpr const char *REPLACE_CHAIN = "***";
 constexpr const char *DEFAULT_ANONYMOUS = "******";
+constexpr const char *DB_FILE_PATH = "main/gen_natural_store.db";
+constexpr const char *META_DB_PATH = "meta/meta.db";
 std::atomic<uint64_t> StoreUtil::sequenceId_ = 0;
 using DBStatus = DistributedDB::DBStatus;
 std::map<DBStatus, Status> StoreUtil::statusMap_ = {
@@ -179,7 +182,9 @@ bool StoreUtil::CreateFile(const std::string &name)
         ZLOGE("Fopen error:%{public}d, path:%{public}s", errno, Anonymous(name).c_str());
         return false;
     }
-    close(fp);
+    uint64_t tag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001610);
+    fdsan_exchange_owner_tag(fp, 0, tag);
+    fdsan_close_with_tag(fp, tag);
     return true;
 }
 
@@ -214,7 +219,14 @@ std::vector<StoreUtil::FileInfo> StoreUtil::GetFiles(const std::string &path)
         if (dp->d_type == DT_REG) {
             struct stat fileStat;
             auto fullName = path + "/" + dp->d_name;
-            stat(fullName.c_str(), &fileStat);
+            if (lstat(fullName.c_str(), &fileStat) != 0) {
+                ZLOGE("lstat failed:%{public}d, path:%{public}s", errno, Anonymous(fullName).c_str());
+                continue;
+            }
+            if (!S_ISREG(fileStat.st_mode)) {
+                ZLOGW("not a regular file, path:%{public}s", Anonymous(fullName).c_str());
+                continue;
+            }
             FileInfo fileInfo = { "", 0, 0 };
             fileInfo.name = dp->d_name;
             fileInfo.modifyTime = fileStat.st_mtim.tv_sec;
@@ -224,6 +236,25 @@ std::vector<StoreUtil::FileInfo> StoreUtil::GetFiles(const std::string &path)
     }
     closedir(dirp);
     return fileInfos;
+}
+
+std::string StoreUtil::GetDBPath(const std::string &baseDir, const std::string &storeId)
+{
+    std::string storeDir;
+    (void)DistributedDB::KvStoreDelegateManager::GetDatabaseDir(storeId, storeDir);
+    return baseDir + "/kvdb/" + storeDir + "/";
+}
+
+std::string StoreUtil::GetStoreDir(const std::string &baseDir, const std::string &storeId)
+{
+    return GetDBPath(baseDir, storeId) + "single_ver/";
+}
+
+void StoreUtil::ClearDbFileTags(const std::string &baseDir, const std::string &storeId)
+{
+    std::string storeDir = GetStoreDir(baseDir, storeId);
+    KvHmfsTagUtil::ClearDbFileTags(storeDir + DB_FILE_PATH);
+    KvHmfsTagUtil::ClearDbFileTags(storeDir + META_DB_PATH);
 }
 
 bool StoreUtil::Rename(const std::string &oldName, const std::string &newName)
@@ -312,7 +343,6 @@ bool StoreUtil::RemoveRWXForOthers(const std::string &path)
 
     if (chmod(path.c_str(), (buf.st_mode & ~S_IRWXO)) < 0) {
         ZLOGE("The chmod error:%{public}d, path:%{public}s", errno, Anonymous(path).c_str());
-        return false;
     }
     return true;
 }

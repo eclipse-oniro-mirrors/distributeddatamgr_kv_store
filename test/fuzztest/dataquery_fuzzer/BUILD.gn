@@ -15,10 +15,11 @@
 import("//build/config/features.gni")
 import("//build/test.gni")
 import("//foundation/distributeddatamgr/kv_store/kv_store.gni")
+import("//foundation/distributeddatamgr/kv_store/kv_store_deps.gni")
 
 ##############################fuzztest##########################################
 ohos_fuzztest("DataQueryFuzzTest") {
-  module_out_path = "distributeddatamgr_kv_store/distributeddatamgr_kv_store"
+  module_out_path = "kv_store/kv_store"
 
   include_dirs = [
     "../../../frameworks/common",
@@ -42,11 +43,12 @@ ohos_fuzztest("DataQueryFuzzTest") {
   ]
 
   deps = [ "${kv_store_base_path}/interfaces/innerkits/distributeddata:distributeddata_inner" ]
+  deps += deps_hilog
 
   external_deps = [
     "c_utils:utils",
-    "hilog:libhilog",
   ]
+  external_deps += external_deps_hilog
 }
 
 ###############################################################################

@@ -619,6 +619,14 @@ int SQLiteUtils::GetColumnBlobValue(sqlite3_stmt *statement, int index, std::vec
 
 int SQLiteUtils::GetCountBySql(sqlite3 *db, const std::string &sql, int &count)
 {
+    int64_t bigCount = 0;
+    auto errCode = GetCountBySql(db, sql, bigCount);
+    count = static_cast<int>(bigCount);
+    return errCode;
+}
+
+int SQLiteUtils::GetCountBySql(sqlite3 *db, const std::string &sql, int64_t &count)
+{
     sqlite3_stmt *stmt = nullptr;
     int errCode = SQLiteUtils::GetStatement(db, sql, stmt);
     if (errCode != E_OK) {
@@ -627,7 +635,7 @@ int SQLiteUtils::GetCountBySql(sqlite3 *db, const std::string &sql, int &count)
     }
     errCode = SQLiteUtils::StepWithRetry(stmt, false);
     if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_ROW)) {
-        count = static_cast<int>(sqlite3_column_int(stmt, 0));
+        count = sqlite3_column_int(stmt, 0);
         errCode = E_OK;
     } else {
         LOGE("[SQLiteUtils][GetCountBySql] Query local data count failed: %d", errCode);
@@ -723,5 +731,44 @@ int SQLiteUtils::BindType(sqlite3_stmt *statement, const Type &type, int cid)
             return -E_INVALID_ARGS;
         }
     }
+}
+
+int SQLiteUtils::TransactionProcess(sqlite3 *db, TransactType type, const std::function<int()> &func)
+{
+    if (func == nullptr) {
+        LOGE("[SQLiteUtils][TransactionProcess] func is nullptr");
+        return -E_INVALID_ARGS;
+    }
+    auto errCode = BeginTransaction(db, type);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    errCode = func();
+    if (errCode != E_OK) {
+        auto ret = RollbackTransaction(db);
+        if (ret != E_OK) {
+            LOGW("[SQLiteUtils][TransactionProcess] Rollback transaction failed: %d", ret);
+        }
+        return errCode;
+    }
+    errCode = CommitTransaction(db);
+    if (errCode != E_OK) {
+        LOGE("[SQLiteUtils][TransactionProcess] Commit transaction failed: %d", errCode);
+    }
+    return errCode;
+}
+
+int SQLiteUtils::ExecuteRawSQL(sqlite3 *db, const std::vector<std::pair<std::string, std::function<void()>>> &sql)
+{
+    for (const auto &[sqlStr, func] : sql) {
+        auto errCode = ExecuteRawSQL(db, sqlStr);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        if (func) {
+            func();
+        }
+    }
+    return E_OK;
 }
 } // namespace DistributedDB

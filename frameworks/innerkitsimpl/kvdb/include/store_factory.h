@@ -47,6 +47,7 @@ private:
     static constexpr uint64_t MAX_WAL_SIZE = 200 * 1024 * 1024; // the max size of WAL is 200MB
 
     StoreFactory();
+    ~StoreFactory();
     std::shared_ptr<DBManager> GetDBManager(const std::string &path, const AppId &appId,
         int32_t subUser = 0, uint32_t roleType = 0);
     DBOption GetDBOption(const Options &options, const DBPassword &dbPassword) const;
@@ -57,7 +58,7 @@ private:
     bool ExecuteRekey(const std::string &storeId, const std::string &path, DBPassword &dbPassword, DBStore *dbStore);
     Status IsPwdValid(const std::string &storeId, std::shared_ptr<DBManager> dbManager, const Options &options,
         DBPassword &dbPassword);
-    Status SetDbConfig(std::shared_ptr<DBStore> dbStore);
+    Status SetDbConfig(std::shared_ptr<DBStore> dbStore, int32_t thresholdKB);
     std::string GenerateKey(const std::string &keyPrefix, const std::string &storeId) const;
     Status CloseInner(const AppId &appId, const StoreId &storeId, const std::string &keyPrefix, bool isForce);
     ConcurrentMap<std::string, std::shared_ptr<DBManager>> dbManagers_;

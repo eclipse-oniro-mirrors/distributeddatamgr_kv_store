@@ -626,6 +626,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest001(bool needDown
     InitDataStatusTest(needDownload);
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     WaitForSync(count);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest003()
@@ -659,6 +660,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest003()
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     WaitForSync(count);
     g_virtualAssetLoader->ForkDownload(nullptr);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest004()
@@ -674,7 +676,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest004()
         if (count == 2) { // 2 is compensated sync
             std::string sql = "select count(*) from " + DBCommon::GetLogTableName(ASSETS_TABLE_NAME) + " WHERE "
                 " (status = 3 and data_key in (2,3,12,13)) or (status = 0)";
-            CloudDBSyncUtilsTest::CheckCount(db, sql, 19); // 19 is match count
+            CloudDBSyncUtilsTest::CheckCount(db, sql, 19); // 19 is match count, contains local delete 1 cloud data
             g_processCondition.notify_one();
         }
     });
@@ -704,6 +706,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest004()
     WaitForSync(count);
     g_virtualAssetLoader->ForkDownload(nullptr);
     g_virtualCloudDb->ForkQuery(nullptr);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest005()
@@ -739,6 +742,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest005()
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     WaitForSync(count);
     g_virtualAssetLoader->ForkDownload(nullptr);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest006()
@@ -776,6 +780,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest006()
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     WaitForSync(count);
     g_virtualAssetLoader->ForkDownload(nullptr);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest007()
@@ -805,6 +810,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest007()
     InitDataStatusTest(true);
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK, DBStatus::CLOUD_ERROR);
     WaitForSync(count);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 /*
@@ -1589,7 +1595,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, DownloadAssetForDupDataTest
         ASSERT_EQ(assets.size(), 2u); // 2 is asset num
         for (size_t i = 0; i < assets.size(); ++i) {
             EXPECT_EQ(assets[i].hash, ASSET_COPY.hash);
-            EXPECT_EQ(assets[i].status, AssetStatus::NORMAL);
+            EXPECT_EQ(assets[i].status, AssetStatus::DOWNLOADING);
         }
     }
     int errCode;
@@ -2086,6 +2092,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ConsistentFlagTest003, Test
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     WaitForSync(count);
     CheckConsistentCount(db, localCount);
+    g_cloudStoreHook->SetSyncFinishHook(nullptr);
 }
 
 /**

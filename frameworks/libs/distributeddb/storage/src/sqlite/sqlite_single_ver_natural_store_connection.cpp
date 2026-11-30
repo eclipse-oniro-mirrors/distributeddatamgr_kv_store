@@ -99,11 +99,11 @@ int SQLiteSingleVerNaturalStoreConnection::Get(const IOption &option, const Key 
     }
 
     DBDfxAdapter::StartTracing();
-    bool isInWhitelist = IsInWhitelist();
+    bool isHighPerformaceReadMode = IsHighPerformaceReadMode();
     // need to check if the transaction started
-    if (!isInWhitelist || transactionExeFlag_.load()) {
+    if (!isHighPerformaceReadMode || transactionExeFlag_.load()) {
         {
-            std::lock_guard<std::mutex> lock(transactionMutex_);
+            std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
             if (writeHandle_ != nullptr) {
                 LOGD("Transaction started already.");
                 Timestamp recordTimestamp;
@@ -167,7 +167,7 @@ int SQLiteSingleVerNaturalStoreConnection::GetEntries(const IOption &option, con
     }
     DBDfxAdapter::StartTracing();
     {
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGD("Transaction started already.");
             errCode = writeHandle_->GetEntries(queryObj, entries);
@@ -216,7 +216,7 @@ int SQLiteSingleVerNaturalStoreConnection::GetCount(const IOption &option, const
     }
     DBDfxAdapter::StartTracing();
     {
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGD("Transaction started already.");
             errCode = writeHandle_->GetCount(queryObj, count);
@@ -274,7 +274,7 @@ void SQLiteSingleVerNaturalStoreConnection::ReleaseSnapshot(IKvDBSnapshot *&snap
 
 int SQLiteSingleVerNaturalStoreConnection::StartTransaction()
 {
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
     if (writeHandle_ != nullptr) {
         LOGD("Transaction started already.");
         return -E_TRANSACT_STATE;
@@ -290,7 +290,7 @@ int SQLiteSingleVerNaturalStoreConnection::StartTransaction()
 int SQLiteSingleVerNaturalStoreConnection::Commit(SingleVerNaturalStoreCommitNotifyData *&committedData,
     SingleVerNaturalStoreCommitNotifyData *&localCommittedData)
 {
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
     if (writeHandle_ == nullptr) {
         LOGE("single version database is null or the transaction has not been started");
         return -E_INVALID_DB;
@@ -323,7 +323,7 @@ void SQLiteSingleVerNaturalStoreConnection::NotifyDataAfterCommit(SingleVerNatur
 
 int SQLiteSingleVerNaturalStoreConnection::RollBack()
 {
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
     if (writeHandle_ == nullptr) {
         LOGE("Invalid handle for rollback or the transaction has not been started.");
         return -E_INVALID_DB;
@@ -373,6 +373,8 @@ int SQLiteSingleVerNaturalStoreConnection::Pragma(int cmd, void *parameter)
             return PragmaSetMaxLogSize(static_cast<uint64_t *>(parameter));
         case PRAGMA_EXEC_CHECKPOINT:
             return ForceCheckPoint();
+        case PRAGMA_REMOVE_LOCAL_DATA_BY_KEY_PATTERN:
+            return PragmaRemoveLocalDataByKeyPattern(parameter);
         default:
             // Call of others.
             errCode = PragmaNext(cmd, parameter);
@@ -388,6 +390,8 @@ int SQLiteSingleVerNaturalStoreConnection::PragmaNext(int cmd, void *parameter)
     switch (cmd) {
         case PRAGMA_SET_MAX_VALUE_SIZE:
             return SetMaxValueSize(*static_cast<uint32_t *>(parameter));
+        case PRAGMA_SET_HIGH_PERFORMANCE_READ_MODE:
+            return PragmaSetHighPerformanceReadMode(parameter);
         default:
             // Call Pragma() of super class.
             errCode = SyncAbleKvDBConnection::Pragma(cmd, parameter);
@@ -701,7 +705,7 @@ int SQLiteSingleVerNaturalStoreConnection::PreClose(bool isCloseImmediately)
 
     // check if transaction closed
     {
-        std::lock_guard<std::mutex> transactionLock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> transactionLock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGW("Transaction started, need to rollback before close.");
             int errCode = RollbackInner();
@@ -762,6 +766,54 @@ int SQLiteSingleVerNaturalStoreConnection::SetMaxValueSize(uint32_t maxValueSize
         return -E_INVALID_ARGS;
     }
     return naturalStore->SetMaxValueSize(maxValueSize);
+}
+
+int SQLiteSingleVerNaturalStoreConnection::PragmaRemoveLocalDataByKeyPattern(void *parameter)
+{
+    auto *param = static_cast<PragmaRemoveLocalDataInfo *>(parameter);
+    if (param == nullptr) {
+        return -E_INVALID_ARGS;
+    }
+    param->deletedCount = 0;
+    if (param->limit == 0) {
+        return -E_INVALID_ARGS;
+    }
+    SQLiteSingleVerNaturalStore *naturalStore = GetDB<SQLiteSingleVerNaturalStore>();
+    if (naturalStore == nullptr) {
+        return -E_INVALID_DB;
+    }
+
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
+    int errCode = E_OK;
+    bool isAuto = false;
+    if (writeHandle_ == nullptr) {
+        isAuto = true;
+        errCode = StartTransactionInner(TransactType::IMMEDIATE);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+    }
+    errCode = writeHandle_->RemoveLocalDataByKeyPattern(param->limit, param->deletedCount);
+
+    std::string appId = kvDB_->GetMyProperties().GetStringProp(DBProperties::APP_ID, "");
+    std::string storeId = kvDB_->GetMyProperties().GetStringProp(DBProperties::STORE_ID, "");
+    LOGI("[RemoveLocalDataByKeyPattern] appId: %s storeId: %s deletedCount: %u, errCode: %d",
+        DBCommon::StringMiddleMaskingWithLen(appId).c_str(),
+        DBCommon::StringMiddleMaskingWithLen(storeId).c_str(),
+        param->deletedCount, errCode);
+
+    if (isAuto) {
+        if (errCode != E_OK) {
+            int rollbackErrCode = RollbackInner();
+            return (rollbackErrCode != E_OK) ? rollbackErrCode : errCode;
+        } else {
+            SingleVerNaturalStoreCommitNotifyData *committedData = nullptr;
+            SingleVerNaturalStoreCommitNotifyData *localCommittedData = nullptr;
+            errCode = CommitInner(committedData, localCommittedData);
+            NotifyDataAfterCommit(committedData, localCommittedData);
+        }
+    }
+    return errCode;
 }
 
 int SQLiteSingleVerNaturalStoreConnection::ForceCheckPoint() const
@@ -872,7 +924,7 @@ int SQLiteSingleVerNaturalStoreConnection::PutBatchInner(const IOption &option, 
     }
     // check whether sync started to get SystemTime
     naturalStore->WakeUpSyncer();
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
     bool isAuto = false;
     int errCode = E_OK;
     if (writeHandle_ == nullptr) {
@@ -929,7 +981,7 @@ int SQLiteSingleVerNaturalStoreConnection::DeleteBatchInner(const IOption &optio
     }
     // check whether sync started to get SystemTime
     naturalStore->WakeUpSyncer();
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
     bool isAuto = false;
     int errCode = E_OK;
 
@@ -1500,7 +1552,7 @@ int SQLiteSingleVerNaturalStoreConnection::PublishLocal(const PragmaPublishInfo 
         if (IsTransactionStarted()) {
             return -E_NOT_SUPPORT;
         }
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         errCode = StartTransactionInner(TransactType::IMMEDIATE);
         if (errCode != E_OK) {
             return errCode;
@@ -1632,7 +1684,7 @@ int SQLiteSingleVerNaturalStoreConnection::UnpublishToLocal(const Key &key, bool
         naturalStore->WakeUpSyncer();
     }
 
-    std::lock_guard<std::mutex> lock(transactionMutex_);
+    std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
 
     errCode = StartTransactionInner(TransactType::IMMEDIATE);
     if (errCode != E_OK) {
@@ -1828,6 +1880,19 @@ int SQLiteSingleVerNaturalStoreConnection::PragmaResultSetCacheMaxSize(PragmaDat
     return E_OK;
 }
 
+int SQLiteSingleVerNaturalStoreConnection::PragmaSetHighPerformanceReadMode(void *parameter)
+{
+    if (parameter == nullptr) {
+        return -E_INVALID_ARGS;
+    }
+    bool enable = *(static_cast<bool *>(parameter));
+    if (kvDB_ == nullptr) {
+        return -E_INVALID_DB;
+    }
+    kvDB_->SetHighPerformanceReadMode(enable);
+    return E_OK;
+}
+
 // use for getkvstore migrating cache data
 int SQLiteSingleVerNaturalStoreConnection::PragmaTriggerToMigrateData(const SecurityOption &secOption) const
 {
@@ -1918,7 +1983,7 @@ int SQLiteSingleVerNaturalStoreConnection::GetEntriesInner(bool isGetValue, cons
 
     DBDfxAdapter::StartTracing();
     {
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGD("[SQLiteSingleVerNaturalStoreConnection] Transaction started already.");
             errCode = writeHandle_->GetEntries(isGetValue, type, keyPrefix, entries);
@@ -1948,7 +2013,7 @@ int SQLiteSingleVerNaturalStoreConnection::UpdateKey(const DistributedDB::Update
     }
     int errCode = E_OK;
     {
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGD("[Connection] Transaction started already.");
             errCode = writeHandle_->UpdateKey(callback);
@@ -2121,7 +2186,7 @@ int SQLiteSingleVerNaturalStoreConnection::GetEntries(const std::string &device,
         getDevice = device;
     }
     {
-        std::lock_guard<std::mutex> lock(transactionMutex_);
+        std::lock_guard<PiMutex<std::mutex>> lock(transactionMutex_);
         if (writeHandle_ != nullptr) {
             LOGD("[SQLiteSingleVerNaturalStoreConnection] Transaction started already.");
             return writeHandle_->GetEntries(getDevice, entries);
@@ -2159,14 +2224,12 @@ int SQLiteSingleVerNaturalStoreConnection::RemoveDeviceDataByCmd(void *parameter
     return naturalStore->RemoveDeviceData(*deviceName, false, false);
 }
 
-bool SQLiteSingleVerNaturalStoreConnection::IsInWhitelist() const
+bool SQLiteSingleVerNaturalStoreConnection::IsHighPerformaceReadMode() const
 {
     if (kvDB_ == nullptr) {
         return false;
     }
-
-    std::string appId = kvDB_->GetMyProperties().GetStringProp(DBProperties::APP_ID, "");
-    return appId == DBConstant::DISTRIBUTED_DEFAULT_APP_ID;
+    return kvDB_->GetHighPerformanceReadMode();
 }
 DEFINE_OBJECT_TAG_FACILITIES(SQLiteSingleVerNaturalStoreConnection)
 }

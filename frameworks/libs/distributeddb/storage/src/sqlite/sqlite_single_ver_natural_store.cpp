@@ -378,6 +378,7 @@ int SQLiteSingleVerNaturalStore::GetAndInitStorageEngine(const KvDBProperties &k
         if (storageEngine_ == nullptr) {
             return errCode;
         }
+        RefObject::IncObjRef(storageEngine_);
     }
 
     if (storageEngine_->IsEngineCorrupted()) { // LCOV_EXCL_BR_LINE
@@ -1041,7 +1042,8 @@ int SQLiteSingleVerNaturalStore::RemoveDeviceData(const std::string &deviceName,
         errCode = removeFunc();
     } else {
 #ifdef USE_DISTRIBUTEDDB_CLOUD
-        errCode = syncer->StopSyncTask(removeFunc);
+        errCode = syncer->StopSyncTask(removeFunc, -E_CLOUD_ERROR,
+            ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
         DecObjRef(syncer);
 #endif
     }
@@ -1061,7 +1063,8 @@ int SQLiteSingleVerNaturalStore::RemoveDeviceData(const std::string &deviceName,
         errCode = removeFunc();
     } else {
 #ifdef USE_DISTRIBUTEDDB_CLOUD
-        errCode = syncer->StopSyncTask(removeFunc);
+        errCode = syncer->StopSyncTask(removeFunc, -E_CLOUD_ERROR,
+            ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
         DecObjRef(syncer);
 #endif
     }
@@ -1090,7 +1093,8 @@ int SQLiteSingleVerNaturalStore::RemoveDeviceData(const std::string &deviceName,
         errCode = removeFunc();
     } else {
 #ifdef USE_DISTRIBUTEDDB_CLOUD
-        errCode = syncer->StopSyncTask(removeFunc);
+        errCode = syncer->StopSyncTask(removeFunc, -E_CLOUD_ERROR,
+            ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
         DecObjRef(syncer);
 #endif
     }
@@ -1291,6 +1295,7 @@ void SQLiteSingleVerNaturalStore::ReleaseResources()
         if (storageEngine_ != nullptr) {
             storageEngine_->ClearEnginePasswd();
             (void)StorageEngineManager::ReleaseStorageEngine(storageEngine_);
+            RefObject::DecObjRef(storageEngine_);
             storageEngine_ = nullptr;
         }
     }
@@ -1832,7 +1837,6 @@ int SQLiteSingleVerNaturalStore::GetSchema(SchemaObject &schema) const
         errCode = schema.ParseFromSchemaString(schemaValue);
     } else {
         std::string label = MyProp().GetStringProp(DBProperties::IDENTIFIER_DATA, "");
-        LOGI("[SqlSinStore] [%.3s] Get schema error:%d.", label.c_str(), errCode);
     }
     ReleaseHandle(handle);
     return errCode;

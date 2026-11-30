@@ -313,12 +313,7 @@ int RelationalSyncAbleStorage::GetLockStatusByGid(const std::string &tableName, 
 
 bool RelationalSyncAbleStorage::IsExistTableContainAssets()
 {
-    std::shared_ptr<DataBaseSchema> cloudSchema = nullptr;
-    int errCode = GetCloudDbSchema(cloudSchema);
-    if (errCode != E_OK) {
-        LOGE("Cannot get cloud schema: %d when check contain assets table", errCode);
-        return false;
-    }
+    std::shared_ptr<DataBaseSchema> cloudSchema = GetCloudDbSchema();
     if (cloudSchema == nullptr) {
         LOGE("Not set cloud schema when check contain assets table");
         return false;
@@ -434,20 +429,20 @@ int RelationalSyncAbleStorage::StartTransactionForAsyncDownload(TransactType typ
 int RelationalSyncAbleStorage::GetCloudTableWithoutShared(std::vector<TableSchema> &tables)
 {
     const auto tableInfos = GetSchemaInfo().GetTables();
-    for (const auto &[tableName, info] : tableInfos) {
-        if (info.GetSharedTableMark()) {
+    std::shared_ptr<DataBaseSchema> cloud = GetCloudDbSchema();
+    if (cloud == nullptr) {
+        LOGE("[RDBStorage] Not set cloud schema");
+        return -E_CLOUD_ERROR;
+    }
+    for (const auto &table : cloud->tables) {
+        auto iter = tableInfos.find(table.name);
+        if (iter == tableInfos.end()) {
             continue;
         }
-        TableSchema schema;
-        int errCode = GetCloudTableSchema(tableName, schema);
-        if (errCode == -E_NOT_FOUND) {
+        if (iter->second.GetSharedTableMark()) {
             continue;
         }
-        if (errCode != E_OK) {
-            LOGW("[RDBStorage] Get cloud table failed %d", errCode);
-            return errCode;
-        }
-        tables.push_back(schema);
+        tables.push_back(table);
     }
     return E_OK;
 }
@@ -554,10 +549,7 @@ CloudSyncConfig RelationalSyncAbleStorage::GetCloudSyncConfig() const
 void RelationalSyncAbleStorage::SetCloudSyncConfig(const CloudSyncConfig &config)
 {
     std::lock_guard<std::mutex> autoLock(configMutex_);
-    cloudSyncConfig_ = config;
-    LOGI("[RelationalSyncAbleStorage] SetCloudSyncConfig value:[%" PRId32 ", %" PRId32 ", %" PRId32 ", %d]",
-        cloudSyncConfig_.maxUploadCount, cloudSyncConfig_.maxUploadSize,
-        cloudSyncConfig_.maxRetryConflictTimes, cloudSyncConfig_.isSupportEncrypt);
+    DBCommon::SetCloudSyncConfigProperty(config, cloudSyncConfig_);
 }
 
 bool RelationalSyncAbleStorage::IsTableExistReference(const std::string &table)
@@ -693,6 +685,35 @@ int RelationalSyncAbleStorage::ConvertLogToLocal(const std::string &tableName, c
     errCode =  handle->ConvertLogToLocal(tableName, gids);
     ReleaseHandle(handle);
     return errCode;
+}
+
+int RelationalSyncAbleStorage::WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables)
+{
+    if (storageEngine_ == nullptr) {
+        LOGE("[WaitAsyncGenLogTaskFinished] Storage is null");
+        return -E_INVALID_DB;
+    }
+    std::string localIdentity;
+    int errCode = syncAbleEngine_->GetLocalIdentity(localIdentity);
+    if (errCode != E_OK) {
+        LOGE("Get local identity failed: %d", errCode);
+        return errCode;
+    }
+    if (localIdentity.empty()) {
+        LOGE("Get empty local identity");
+        return -E_INVALID_ARGS;
+    }
+    return storageEngine_->WaitAsyncGenLogTaskFinished(tables, localIdentity);
+}
+
+int RelationalSyncAbleStorage::ResetGenLogTaskStatus()
+{
+    if (storageEngine_ == nullptr) {
+        LOGE("[SetGenLogTaskStatus] Storage is null");
+        return -E_INVALID_DB;
+    }
+    storageEngine_->ResetGenLogTaskStatus();
+    return E_OK;
 }
 
 int RelationalSyncAbleStorage::PutCloudGid(const std::string &tableName, std::vector<VBucket> &data)
@@ -924,6 +945,21 @@ int RelationalSyncAbleStorage::GetGidRecordCount(const std::string &tableName, u
     });
     return readHandle->GetGidRecordCount(tableName, count);
 }
+
+int RelationalSyncAbleStorage::ResetUploadStatus(const std::string &table)
+{
+    int errCode = E_OK;
+    auto *writeHandle = static_cast<SQLiteSingleVerRelationalStorageExecutor *>(
+        storageEngine_->FindExecutor(true, OperatePerm::NORMAL_PERM, errCode));
+    if (writeHandle == nullptr) {
+        return errCode;
+    }
+    ResFinalizer finalizer([this, writeHandle] {
+        auto handle = writeHandle;
+        ReleaseHandle(handle);
+    });
+    return writeHandle->ResetUploadStatus(table);
+}
 #endif
 
 void RelationalSyncAbleStorage::SetLocalHashDevId(const std::string &devId)
@@ -936,6 +972,32 @@ std::string RelationalSyncAbleStorage::GetLocalHashDevId() const
 {
     std::lock_guard<std::mutex> lock(localDevMutex_);
     return localHashDevId_;
+}
+
+bool RelationalSyncAbleStorage::IsSkipDownloadAssets() const
+{
+    std::lock_guard<std::mutex> lock(configMutex_);
+    return cloudSyncConfig_.skipDownloadAssets.value_or(false);
+}
+
+std::vector<std::string> RelationalSyncAbleStorage::GetLocalPkNames(const std::string &tableName)
+{
+    if (storageEngine_ == nullptr) {
+        LOGE("[GetLocalPkNames] Storage is null");
+        return {};
+    }
+    TableInfo tableInfo = storageEngine_->GetSchema().GetTable(tableName);
+    if (!tableInfo.IsValid()) {
+        LOGE("[GetLocalPkNames] table %s is not valid", tableName.c_str());
+        return {};
+    }
+    return SQLiteRelationalUtils::GetLocalPkNames(tableInfo);
+}
+
+AssetConflictPolicy RelationalSyncAbleStorage::GetAssetConflictPolicy() const
+{
+    std::lock_guard<std::mutex> lock(configMutex_);
+    return cloudSyncConfig_.assetPolicy.value_or(AssetConflictPolicy::CONFLICT_POLICY_DEFAULT);
 }
 }
 #endif

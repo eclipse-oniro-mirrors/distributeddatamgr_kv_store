@@ -59,7 +59,7 @@ union ValueUnion {
 }
 
 union DataShareValueUnion {
-    @null EMPTY;
+    EMPTY: @null unit;
     INT64: i64;
     F64: f64;
     STRING: String;
@@ -117,6 +117,8 @@ struct Options {
     securityLevel: Optional<SecurityLevel>;
     schema: Optional<Schema>;
     rootDir: Optional<String>;
+    walStartCheckpointSize: Optional<i32>;
+    dumpStackOnFileDeletion: Optional<bool>;
 }
 
 struct BackupConfig {
@@ -125,7 +127,7 @@ struct BackupConfig {
 }
 
 union OneUndef {
-    @undefined UNDEFINED;
+    UNDEFINED: @undefined unit;
 }
 
 @class
@@ -336,6 +338,10 @@ interface SingleKVStore {
     @gen_promise("deleteBackupEx")
     DeleteBackupExSync(backupConfig: BackupConfig): void;
 
+    @gen_async("rekey")
+    @gen_promise("rekey")
+    RekeySync(): void;
+
     @gen_async("startTransaction")
     @gen_promise("startTransaction")
     StartTransactionSync(): void;
@@ -360,17 +366,17 @@ interface SingleKVStore {
     @gen_promise("setSyncParam")
     SetSyncParamSync(defaultAllowedDelayMs: i32): void;
 
-    @overload("sync")
+    @rename("sync")
     Sync(deviceIds: Array<String>, mode: SyncMode, delayMs: Optional<i32>): void;
 
-    @overload("sync")
+    @rename("sync")
     SyncByQuery(deviceIds: Array<String>, query: Query, mode: SyncMode, delayMs: Optional<i32>): void;
 
-    OnDataChange(type: SubscribeType, f: (info: ChangeNotification) => void, @sts_last opq: Opaque): void;
-    OffDataChange(opq: Optional<@sts_type("Function1<String, void>") Opaque>): void;
+    OnDataChange(type: SubscribeType, f: (info: ChangeNotification) => void): void;
+    OffDataChange(opq: Optional<(info: ChangeNotification) => void>): void;
 
-    OnSyncComplete(f: (info: Array<Opaque>) => void, @sts_last opq: Opaque): void;
-    OffSyncComplete(opq: Optional<@sts_type("Function1<Array<[string, int]>, void>") Opaque>): void;
+    OnSyncComplete(f: (info: Array<Opaque>) => void): void;
+    OffSyncComplete(opq: Optional<(info: Array<Opaque>) => void>): void;
 
     @gen_async("getSecurityLevel")
     @gen_promise("getSecurityLevel")
@@ -436,6 +442,6 @@ interface KVManager {
     @gen_promise("getAllKVStoreId")
     GetAllKVStoreIdSync(appId: String): Array<String>;
 
-    OnDistributedDataServiceDie(f: (para: OneUndef) => void, @sts_last opq: Opaque): void;
-    OffDistributedDataServiceDie(opq: Optional<@sts_type("Function1<undefined, void>") Opaque>): void;
+    OnDistributedDataServiceDie(f: (para: OneUndef) => void): void;
+    OffDistributedDataServiceDie(opq: Optional<(para: OneUndef) => void>): void;
 }

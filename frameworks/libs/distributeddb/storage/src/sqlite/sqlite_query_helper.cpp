@@ -153,6 +153,7 @@ SqliteQueryHelper::SqliteQueryHelper(const QueryObjInfo &info)
       hasPrefixKey_(info.hasPrefixKey_),
       isNeedOrderbyKey_(false),
       isRelationalQuery_(info.isRelationalQuery_),
+      isAppendCondition_(true),
       sortType_(info.sortType_)
 {}
 
@@ -575,6 +576,9 @@ int SqliteQueryHelper::BindTimeRange(sqlite3_stmt *&statement, int &index, uint6
 
 int SqliteQueryHelper::BindObjNodes(sqlite3_stmt *&statement, int &index) const
 {
+    if (!isAppendCondition_) {
+        return E_OK;
+    }
     int errCode = E_OK;
     int ret = E_OK;
     for (const QueryObjNode &objNode : queryObjNodes_) {
@@ -1196,20 +1200,29 @@ std::string SqliteQueryHelper::GetGidRelationalCloudQuerySql(const std::vector<F
 void SqliteQueryHelper::AppendCloudQuery(bool isCloudForcePush, bool isCompensatedTask, std::string &sql,
     CloudWaterType mode)
 {
+    std::string deleteBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_DELETE);
+    std::string localBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_LOCAL);
+    std::string forcePushIgnoreBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_FORCE_PUSH_IGNORE);
+    std::string logicDeleteBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_LOGIC_DELETE);
+    std::string inconsistencyBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_DEVICE_CLOUD_INCONSISTENCY);
+    std::string uploadFinishedBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_UPLOAD_FINISHED);
+    std::string archivedBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_ARCHIVED);
     sql += CloudStorageUtils::GetLeftJoinLogSql(tableName_, false);
     sql += " WHERE ";
-    // let data after remove device data at flag_only and logic delete mode and deleted by others to upload to cloud.
-    if (mode == CloudWaterType::INSERT) {
-        sql += "(b.cloud_gid == '' and (b.flag & 0x20 != 0) and (b.flag & 0x02 = 0) and (b.flag & 0x08 != 0x08) and";
-        sql += " (b.flag & 0x01 = 0) and (b.status = 0)) OR ";
-    }
     if (mode == CloudWaterType::DELETE && isCompensatedTask) {
         // deleted data does not have primary key, requires gid to compensate sync
-        sql += "(b.status = 1 AND (b.flag & 0x01 = 0x01) AND b.cloud_gid != '') OR ";
+        sql += "(b.status = 1 AND (b.flag & " + deleteBit + " = " + deleteBit + ") AND b.cloud_gid != '') OR ";
+    }
+    sql += "(";
+    // let data after remove device data at flag_only and logic delete mode and deleted by others to upload to cloud.
+    if (mode == CloudWaterType::INSERT) {
+        sql += "(b.cloud_gid == '' and (b.flag & " + inconsistencyBit + " != 0) and (b.flag & " + localBit +
+            " = 0) and (b.flag & " + logicDeleteBit + " != " + logicDeleteBit + ") and";
+        sql += " (b.flag & " + deleteBit + " = 0) and (b.status = 0)) OR ";
     }
     if (mode == CloudWaterType::DELETE || mode == CloudWaterType::UPDATE) {
         if (queryObjNodes_.empty() && isCompensatedTask) {
-            sql += "0 ";
+            sql += "0 )";
             return;
         }
         if (!isCompensatedTask) {
@@ -1217,16 +1230,18 @@ void SqliteQueryHelper::AppendCloudQuery(bool isCloudForcePush, bool isCompensat
         }
     }
     if (isCloudForcePush) {
-        sql += " (b.flag & 0x04 != 0x04)";
+        sql += " (b.flag & " + forcePushIgnoreBit + " != " + forcePushIgnoreBit + ") AND (b.flag & " +
+            archivedBit + " != " + archivedBit + ")";
     } else {
-        sql += "(b.flag & 0x02 = 0x02)";
+        sql += "(b.flag & " + localBit + " = " + localBit + ")";
         if (!isCompensatedTask) {
             // local data and flag is not upload finished.
-            sql += " AND (b.flag & 0x400 != 0x400)";
+            sql += " AND (b.flag & " + uploadFinishedBit + " != " + uploadFinishedBit + ")";
         }
     }
-    sql += " AND (b.flag & 0x08 != 0x08) AND (b.cloud_gid != '' or"; // actually, b.cloud_gid will not be null.
-    sql += " (b.cloud_gid == '' and (b.flag & 0x01 = 0))) ";
+    sql += " AND (b.flag & " + logicDeleteBit + " != " + logicDeleteBit +
+        ") AND (b.cloud_gid != '' or"; // actually, b.cloud_gid will not be null.
+    sql += " (b.cloud_gid == '' and (b.flag & " + deleteBit + " = 0)))) ";
 }
 
 void SqliteQueryHelper::AppendCloudQueryToGetDiffData(std::string &sql, const CloudWaterType mode, bool isKv)
@@ -1251,18 +1266,22 @@ void SqliteQueryHelper::AppendCloudQueryToGetDiffData(std::string &sql, const Cl
 
 void SqliteQueryHelper::AppendCloudGidQuery(bool isCloudForcePush, bool isCompensatedTask, std::string &sql)
 {
+    std::string deleteBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_DELETE);
+    std::string forcePushIgnoreBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_FORCE_PUSH_IGNORE);
+    std::string archivedBit = DBCommon::FlagToStr(LogInfoFlag::FLAG_ARCHIVED);
     sql += CloudStorageUtils::GetLeftJoinLogSql(tableName_, false);
     sql += " WHERE ";
     if (isCompensatedTask) {
         // deleted data does not have primary key, requires gid to compensate sync
-        sql += "(b.status = 1 AND (b.flag & 0x01 = 0x01)) ";
+        sql += "(b.status = 1 AND (b.flag & " + deleteBit + " = " + deleteBit + ")) ";
         if (queryObjNodes_.empty()) {
             return;
         }
         sql += "OR ";
     }
     // actually, b.cloud_gid will not be null.
-    sql += isCloudForcePush ? " (b.flag & 0x04 != 0x04) AND (b.cloud_gid != '') " : " (b.cloud_gid != '') ";
+    sql += isCloudForcePush ? " (b.flag & " + forcePushIgnoreBit + " != " + forcePushIgnoreBit + ") AND (b.flag & " +
+        archivedBit + " != " + archivedBit + ") AND (b.cloud_gid != '') " : " (b.cloud_gid != '') ";
 }
 
 int SqliteQueryHelper::GetCloudQueryStatement(bool useTimestampAlias, sqlite3 *dbHandle, std::string &sql,
@@ -1274,7 +1293,9 @@ int SqliteQueryHelper::GetCloudQueryStatement(bool useTimestampAlias, sqlite3 *d
         LOGE("To query sql fail! errCode[%d]", errCode);
         return errCode;
     }
-    sql += querySql_;
+    if (isAppendCondition_) {
+        sql += querySql_;
+    }
     errCode = SQLiteUtils::GetStatement(dbHandle, sql, statement);
     if (errCode != E_OK) {
         LOGE("[Query] Get statement fail!");
@@ -1301,7 +1322,7 @@ std::pair<int, sqlite3_stmt *> SqliteQueryHelper::GetKvCloudQueryStmt(sqlite3 *d
     int &errCode = res.first;
     std::string sql = GetKvCloudQuerySql(false, forcePush);
     AppendCloudQueryToGetDiffData(sql, mode, true);
-    AppendKvQueryObjectOnSql(sql);
+    AppendKvQueryObjectOnSql(mode, sql);
     sql += "order by modify_time asc";
     errCode = SQLiteUtils::GetStatement(db, sql, stmt);
     if (errCode != E_OK) {
@@ -1322,10 +1343,10 @@ std::pair<int, sqlite3_stmt *> SqliteQueryHelper::GetKvCloudQueryStmt(sqlite3 *d
         return res;
     }
     int index = BIND_CLOUD_TIMESTAMP + 1;
-    errCode = BindKeysToStmt(keys_, stmt, index);
+    errCode = BindConditionToCloudStmt(mode, stmt, index);
     if (errCode != E_OK) {
         SQLiteUtils::ResetStatement(stmt, true, ret);
-        LOGE("[SqliteQueryHelper] Bind user failed %d reset %d", errCode, ret);
+        LOGE("[SqliteQueryHelper] Bind condition failed %d reset %d", errCode, ret);
     }
     return res;
 }
@@ -1373,7 +1394,7 @@ int SqliteQueryHelper::GetAndBindGidKvCloudQueryStatement(const std::string &use
     sqlite3_stmt *&stmt)
 {
     std::string sql = SELECT_CLOUD_GID_SQL;
-    AppendKvQueryObjectOnSql(sql);
+    AppendKvQueryObjectOnSql(CloudWaterType::INSERT, sql);
     int errCode = SQLiteUtils::GetStatement(dbHandle, sql, stmt);
     if (errCode != E_OK) {
         LOGE("[SqliteQueryHelper] Get gid stmt failed %d", errCode);
@@ -1387,9 +1408,9 @@ int SqliteQueryHelper::GetAndBindGidKvCloudQueryStatement(const std::string &use
         LOGE("[SqliteQueryHelper] Bind user failed %d when query gid", errCode);
         return errCode;
     }
-    errCode = BindKeysToStmt(keys_, stmt, index);
+    errCode = BindConditionToCloudStmt(CloudWaterType::INSERT, stmt, index);
     if (errCode != E_OK) {
-        LOGE("[SqliteQueryHelper] Bind keys to query gid stmt failed %d", errCode);
+        LOGE("[SqliteQueryHelper] Bind condition to query gid stmt failed %d", errCode);
         SQLiteUtils::ResetStatement(stmt, true, ret);
     }
     return errCode;
@@ -1400,7 +1421,7 @@ int SqliteQueryHelper::GetCountKvCloudDataStatement(sqlite3 *db, bool forcePush,
 {
     std::string sql = SqliteQueryHelper::GetKvCloudQuerySql(true, forcePush);
     SqliteQueryHelper::AppendCloudQueryToGetDiffData(sql, mode, true);
-    AppendKvQueryObjectOnSql(sql);
+    AppendKvQueryObjectOnSql(mode, sql);
     int errCode = SQLiteUtils::GetStatement(db, sql, stmt);
     if (errCode != E_OK) {
         LOGE("[SqliteQueryHelper] Count data stmt failed %d", errCode);
@@ -1409,7 +1430,7 @@ int SqliteQueryHelper::GetCountKvCloudDataStatement(sqlite3 *db, bool forcePush,
 }
 
 std::pair<int, int64_t> SqliteQueryHelper::BindCountKvCloudDataStatement(sqlite3 *db, bool isMemory,
-    const Timestamp &timestamp, const std::string &user, sqlite3_stmt *&stmt)
+    CloudWaterType mode, const std::string &user, sqlite3_stmt *&stmt) const
 {
     ResFinalizer finalizer([stmt]() {
         sqlite3_stmt *statement = stmt;
@@ -1426,15 +1447,15 @@ std::pair<int, int64_t> SqliteQueryHelper::BindCountKvCloudDataStatement(sqlite3
         LOGE("[SqliteQueryHelper] Bind user failed %d when get upload count", errCode);
         return res;
     }
-    errCode = SQLiteUtils::BindInt64ToStatement(stmt, BIND_CLOUD_TIMESTAMP, static_cast<int64_t>(timestamp));
+    errCode = SQLiteUtils::BindInt64ToStatement(stmt, BIND_CLOUD_TIMESTAMP, 0);
     if (errCode != E_OK) {
         LOGE("[SqliteQueryHelper] Bind begin time failed %d when get upload count", errCode);
         return res;
     }
     int keysIndex = BIND_CLOUD_TIMESTAMP + 1;
-    errCode = BindKeysToStmt(keys_, stmt, keysIndex);
+    errCode = BindConditionToCloudStmt(mode, stmt, keysIndex);
     if (errCode != E_OK) {
-        LOGE("[SqliteQueryHelper] Bind keys failed %d when get upload count", errCode);
+        LOGE("[SqliteQueryHelper] Bind condition failed %d when get upload count", errCode);
         return res;
     }
     errCode = SQLiteUtils::StepNext(stmt, isMemory);
@@ -1442,15 +1463,50 @@ std::pair<int, int64_t> SqliteQueryHelper::BindCountKvCloudDataStatement(sqlite3
         count = 0;
         return res;
     }
+    if (errCode != E_OK) {
+        LOGE("StepNext failed %d when get upload count", errCode);
+        return res;
+    }
     count = sqlite3_column_int64(stmt, CLOUD_QUERY_COUNT_INDEX);
     LOGD("[SqliteCloudKvExecutorUtils] Get total upload count %" PRId64, count);
     return res;
 }
 
-void SqliteQueryHelper::AppendKvQueryObjectOnSql(std::string &sql)
+void SqliteQueryHelper::AppendKvQueryObjectOnSql(CloudWaterType mode, std::string &sql)
 {
     if (!keys_.empty()) {
         sql += " AND " + MapKeysInToSql(keys_.size());
     }
+    if (mode == CloudWaterType::DELETE) {
+        return;
+    }
+    if (hasPrefixKey_) {
+        sql += " AND key >= ? AND key <= ? ";
+    }
+}
+
+void SqliteQueryHelper::SetAppendCondition(bool isAppendCondition)
+{
+    isAppendCondition_ = isAppendCondition;
+}
+
+int SqliteQueryHelper::BindConditionToCloudStmt(CloudWaterType mode, sqlite3_stmt *&stmt, int &index) const
+{
+    int errCode = BindKeysToStmt(keys_, stmt, index);
+    if (errCode != E_OK) {
+        LOGE("[SqliteQueryHelper] Bind keys failed %d", errCode);
+        return errCode;
+    }
+    if (mode == CloudWaterType::DELETE) {
+        return E_OK;
+    }
+    if (!hasPrefixKey_) {
+        return E_OK;
+    }
+    errCode = SQLiteUtils::BindPrefixKey(stmt, index++, prefixKey_);
+    if (errCode != E_OK) {
+        LOGE("[SqliteQueryHelper] Bind prefix key failed %d", errCode);
+    }
+    return errCode;
 }
 }

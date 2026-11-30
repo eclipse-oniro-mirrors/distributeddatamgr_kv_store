@@ -26,6 +26,11 @@ std::shared_ptr<KVDBServiceClient> KVDBServiceClient::GetInstance()
     return BKVDBServiceClient::kVDBServiceClient->GetInstance();
 }
 
+bool KVDBServiceClient::CleanUp()
+{
+    return true;
+}
+
 sptr<KVDBNotifierClient> KVDBServiceClient::GetServiceAgent(const AppId &appId)
 {
     if (BKVDBServiceClient::kVDBServiceClient == nullptr) {
@@ -51,6 +56,7 @@ Status KVDBServiceClient::BeforeCreate(const AppId &appId, const StoreId &storeI
 Status KVDBServiceClient::AfterCreate(
     const AppId &appId, const StoreId &storeId, const Options &options, const std::vector<uint8_t> &password)
 {
+    KVDBServiceClientMock::afterCreateDumpStackOnFileDeletion = options.dumpStackOnFileDeletion;
     return KVDBServiceClientMock::status;
 }
 

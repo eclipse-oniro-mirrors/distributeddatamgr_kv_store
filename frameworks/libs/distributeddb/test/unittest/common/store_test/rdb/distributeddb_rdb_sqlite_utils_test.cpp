@@ -16,6 +16,7 @@
 #include "rdb_general_ut.h"
 
 #include "sqlite_relational_utils.h"
+#include "sqlite_relational_store_connection.h"
 #ifdef USE_DISTRIBUTEDDB_CLOUD
 using namespace testing::ext;
 using namespace DistributedDB;
@@ -139,13 +140,14 @@ HWTEST_F(DistributedDBRDBSqliteUtilsTest, PutCloudGid002, TestSize.Level2)
 HWTEST_F(DistributedDBRDBSqliteUtilsTest, GetOneBatchCloudNotExistRecord001, TestSize.Level2)
 {
     std::vector<SQLiteRelationalUtils::CloudNotExistRecord> record;
-    EXPECT_EQ(SQLiteRelationalUtils::GetOneBatchCloudNotExistRecord(CLOUD_SYNC_TABLE_A, nullptr, record, {"id"}, {true, false}),
-        -E_INVALID_DB);
+    int errCode = SQLiteRelationalUtils::GetOneBatchCloudNotExistRecord(CLOUD_SYNC_TABLE_A,
+        nullptr, record, {"id"}, {true, false});
+    EXPECT_EQ(errCode, -E_INVALID_DB);
     auto db = GetSqliteHandle(info1_);
     ASSERT_NE(db, nullptr);
     std::string sql = "CREATE TABLE IF NOT EXISTS " + DBCommon::GetTmpLogTableName(CLOUD_SYNC_TABLE_A) +
                       "(ID integer primary key autoincrement, cloud_gid TEXT UNIQUE ON CONFLICT IGNORE)";
-    int errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
+    errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
     ASSERT_EQ(errCode, E_OK);
     sql = std::string("INSERT INTO ") + CLOUD_SYNC_TABLE_A + " VALUES(1, 1, 'str1', 'asset')";
     errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
@@ -154,8 +156,9 @@ HWTEST_F(DistributedDBRDBSqliteUtilsTest, GetOneBatchCloudNotExistRecord001, Tes
     errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
     ASSERT_EQ(errCode, E_OK);
     RuntimeContext::GetInstance()->SetCloudTranslate(nullptr);
-    EXPECT_EQ(SQLiteRelationalUtils::GetOneBatchCloudNotExistRecord(CLOUD_SYNC_TABLE_A, db, record, {"stringCol2"}, {true, false}),
-        -E_NOT_INIT);
+    errCode = SQLiteRelationalUtils::GetOneBatchCloudNotExistRecord(CLOUD_SYNC_TABLE_A,
+        db, record, {"stringCol2"}, {true, false});
+    EXPECT_EQ(errCode, -E_NOT_INIT);
 }
 
 /**
@@ -277,6 +280,20 @@ HWTEST_F(DistributedDBRDBSqliteUtilsTest, SharedTable003, TestSize.Level0)
         }
     };
     EXPECT_EQ(SQLiteRelationalUtils::CheckUserCreateSharedTable(db, table, "TEST"), -E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: Connection001
+ * @tc.desc: Test connection with null store.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBSqliteUtilsTest, Connection001, TestSize.Level0)
+{
+    auto connection = new(std::nothrow) SQLiteRelationalStoreConnection(nullptr);
+    ASSERT_NE(connection, nullptr);
+    EXPECT_EQ(connection->GetDataDir(), std::string(""));
+    RefObject::KillAndDecObjRef(connection);
 }
 }
 #endif

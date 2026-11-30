@@ -249,6 +249,7 @@ int RDBGeneralUt::InitDatabase(const StoreInfo &info)
     errCode = RDBDataGenerator::InitDatabaseWithSchemaInfo(schemaInfo, *db);
     if (errCode != SQLITE_OK) {
         LOGE("[RDBGeneralUt] Init database failed %d", errCode);
+        sqlite3_close_v2(db);
         return errCode;
     }
     {
@@ -301,6 +302,38 @@ int RDBGeneralUt::ExecuteSQL(const std::string &sql, const StoreInfo &info)
         return -E_INVALID_DB;
     }
     return SQLiteUtils::ExecuteRawSQL(db, sql);
+}
+
+void RDBGeneralUt::SetBinlogSchemaAndChangeCallback(sqlite3 *db, const char *binlogDirPath)
+{
+    Sqlite3BinlogConfig binLogConfig = {
+        .mode = Sqlite3BinlogMode::ROW_FOR_SEARCH,
+        .fullCallbackThreshold = 2,
+        .maxFileSize = 1024 * 1024 * 4,
+        .xErrorCallback = []([[gnu::unused]] void *pCtx, int errNo, char *errMsg, const char *dbPath) {
+            if (dbPath == nullptr) {
+                LOGW("SQLiteUtilspath is null");
+                return;
+            }
+            std::string dbPathStr(dbPath);
+            LOGW("binlog failed, mark invalid %s, errNo:%d, errMsg:%s",
+                dbPathStr.c_str(), errNo, errMsg == nullptr ? "" : errMsg);
+        },
+        .xLogFullCallback = nullptr,
+        .callbackCtx = nullptr,
+        .binlogDirPath = binlogDirPath,
+    };
+    int errCode = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_BINLOG, &binLogConfig);
+    if (errCode != SQLITE_OK) {
+        LOGE(" Enable binlog failed:%d", errCode);
+    } else {
+        LOGI("Enable binlog OK");
+    }
+    sqlite3_set_json_parse_callback_binlog(db, &DataDonationUtils::BinlogSchemaGet);
+    sqlite3_free_json_parse_callback_binlog(db, &DataDonationUtils::FreeMonitorConfig);
+    sqlite3_set_xChange_callback_binlog(db,  [] (const char *dbPath, char *tableName) ->void {
+                                                printf("xChangeCallback dbPath:%s tableName:%s\n", dbPath, tableName);
+                                                });
 }
 
 int RDBGeneralUt::CreateDistributedTable(const StoreInfo &info, const std::string &table, TableSyncType type)
@@ -492,6 +525,18 @@ void RDBGeneralUt::SetCloudDbConfig(const StoreInfo &info) const
         info.storeId.c_str(), info.userId.c_str());
 }
 
+CloudSyncOption RDBGeneralUt::GetCloudSyncOption()
+{
+    CloudSyncOption option;
+    option.devices = { "CLOUD" };
+    option.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
+    option.syncFlowType = SyncFlowType::NORMAL;
+    option.priorityTask = true;
+    option.compensatedSyncOnly = false;
+    option.waitTime = DBConstant::MAX_TIMEOUT;
+    return option;
+}
+
 void RDBGeneralUt::CloudBlockSync(const StoreInfo &from, const Query &query, DBStatus exceptStatus,
     DBStatus callbackExpect)
 {
@@ -501,17 +546,25 @@ void RDBGeneralUt::CloudBlockSync(const StoreInfo &from, const Query &query, DBS
 void RDBGeneralUt::CloudBlockSync(const StoreInfo &from, const Query &query, SyncMode mode, DBStatus exceptStatus,
     DBStatus callbackExpect)
 {
+    CloudSyncOption option;
+    option.devices = { "CLOUD" };
+    option.mode = mode;
+    option.syncFlowType = SyncFlowType::NORMAL;
+    option.query = query;
+    option.priorityTask = true;
+    option.compensatedSyncOnly = false;
+    option.waitTime = DBConstant::MAX_TIMEOUT;
+    CloudBlockSync(from, option, exceptStatus, callbackExpect);
+}
+
+void RDBGeneralUt::CloudBlockSync(const StoreInfo &from, const CloudSyncOption &option,
+    DBStatus expectStatus, DBStatus callbackExpect)
+{
     LOGI("[RDBGeneralUt] Begin cloud sync, app %s store %s user %s", from.appId.c_str(),
         from.storeId.c_str(), from.userId.c_str());
     auto delegate = GetDelegate(from);
     ASSERT_NE(delegate, nullptr);
-    DistributedDB::CloudSyncOption option;
-    option.devices = { "CLOUD" };
-    option.mode = mode;
-    option.query = query;
-    option.priorityTask = true;
-    option.waitTime = DBConstant::MAX_TIMEOUT;
-    RelationalTestUtils::CloudBlockSync(option, delegate, exceptStatus, callbackExpect);
+    RelationalTestUtils::CloudBlockSync(option, delegate, expectStatus, callbackExpect);
 }
 
 int RDBGeneralUt::GetCloudDataCount(const std::string &tableName) const
@@ -641,5 +694,65 @@ int RDBGeneralUt::PutMetaData(const StoreInfo &store, const Key &key, const Valu
         return -E_INTERNAL_ERROR;
     }
     return SQLiteRelationalUtils::PutKvData(db, false, key, value);
+}
+
+void RDBGeneralUt::SetCloudConflictHandler(const StoreInfo &store, const ConflictCallback &callback)
+{
+    auto delegate = GetDelegate(store);
+    ASSERT_NE(delegate, nullptr);
+    auto handler = std::make_shared<TestCloudConflictHandler>();
+    handler->SetCallback(callback);
+    EXPECT_EQ(delegate->SetCloudConflictHandler(handler), OK);
+}
+
+void RDBGeneralUt::SetCloudSyncConfig(const StoreInfo &store, const CloudSyncConfig &config, DBStatus expectDBStatus)
+{
+    auto delegate = GetDelegate(store);
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_EQ(delegate->SetCloudSyncConfig(config), expectDBStatus);
+}
+
+void RDBGeneralUt::GetAssetsBySQL(const StoreInfo &store, const std::string &sql, std::vector<Assets> &res)
+{
+    auto db = GetSqliteHandle(store);
+    ASSERT_NE(db, nullptr);
+    EXPECT_EQ(RDBDataGenerator::GetAssetsBySQL(db, sql, res), E_OK);
+}
+
+void RDBGeneralUt::GetAssetsMap(const StoreInfo &store, const std::string &sql, const std::string &colName,
+    std::map<std::string, std::set<std::string>> &assetsMap)
+{
+    std::vector<Assets> assets;
+    EXPECT_NO_FATAL_FAILURE(GetAssetsBySQL(store, sql, assets));
+    for (const auto &item : assets) {
+        for (const auto &asset : item) {
+            assetsMap["assets"].insert(asset.name);
+        }
+    }
+}
+
+void RDBGeneralUt::CheckAssets(const StoreInfo &store, const std::string &sql, bool isEmpty,
+    const CheckAssetFunc &checkFunc)
+{
+    ASSERT_NE(checkFunc, nullptr);
+    std::vector<Assets> assets;
+    ASSERT_NO_FATAL_FAILURE(GetAssetsBySQL(store, sql, assets));
+    EXPECT_EQ(isEmpty, assets.empty());
+    for (const auto &item : assets) {
+        for (const auto &asset : item) {
+            checkFunc(asset);
+        }
+    }
+}
+
+void RDBGeneralUt::InsertLocalRecordBatch(const StoreInfo &info, const std::string &tableName,
+    int64_t begin, int64_t count)
+{
+    for (int64_t i = begin; i < begin + count; ++i) {
+        std::string sql = "INSERT INTO " + tableName + " VALUES(" + std::to_string(i) +
+            ", 'local_insert_" + std::to_string(i) + "', " +
+            std::to_string(static_cast<double>(i) + 0.5) + ")";
+        EXPECT_EQ(ExecuteSQL(sql, info), E_OK);
+    }
 }
 }

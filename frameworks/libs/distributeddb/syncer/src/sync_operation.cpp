@@ -55,7 +55,6 @@ SyncOperation::SyncOperation(uint32_t syncId, const ISyncer::SyncParam &param)
 
 SyncOperation::~SyncOperation()
 {
-    RefObject::DecObjRef(context_);
     LOGD("SyncOperation::~SyncOperation()");
     Finalize();
 }
@@ -65,7 +64,7 @@ int SyncOperation::Initialize()
     LOGD("[SyncOperation] Init SyncOperation id:%d.", syncId_);
     std::map<std::string, DeviceSyncProcess> tempSyncProcessMap;
     {
-        AutoLock lockGuard(this);
+        std::lock_guard<std::mutex> lock(dataMutex_);
         for (const std::string &deviceId : devices_) {
             statuses_.insert(std::pair<std::string, int>(deviceId, OP_WAITING));
             DeviceSyncProcess processInfo;
@@ -109,7 +108,7 @@ void SyncOperation::SetOnSyncFinished(const OnSyncFinished &callback)
 void SyncOperation::SetStatus(const std::string &deviceId, int status, int commErrCode)
 {
     LOGD("[SyncOperation] SetStatus dev %s{private} status %d commErrCode %d", deviceId.c_str(), status, commErrCode);
-    AutoLock lockGuard(this);
+    std::lock_guard<std::mutex> lock(dataMutex_);
     if (IsKilled()) {
         LOGE("[SyncOperation] SetStatus failed, the SyncOperation has been killed!");
         return;
@@ -141,7 +140,7 @@ void SyncOperation::SetStatus(const std::string &deviceId, int status, int commE
 void SyncOperation::SetUnfinishedDevStatus(int status)
 {
     LOGD("[SyncOperation] SetUnfinishedDevStatus status %d", status);
-    AutoLock lockGuard(this);
+    std::lock_guard<std::mutex> lock(dataMutex_);
     if (IsKilled()) {
         LOGE("[SyncOperation] SetUnfinishedDevStatus failed, the SyncOperation has been killed!");
         return;
@@ -160,7 +159,7 @@ void SyncOperation::SetUnfinishedDevStatus(int status)
 
 int SyncOperation::GetStatus(const std::string &deviceId) const
 {
-    AutoLock lockGuard(this);
+    std::lock_guard<std::mutex> lock(dataMutex_);
     auto iter = statuses_.find(deviceId);
     if (iter != statuses_.end()) {
         return iter->second;
@@ -197,7 +196,7 @@ void SyncOperation::Finished()
     std::map<std::string, int> tmpStatus;
     std::map<std::string, DeviceSyncProcess> tmpProcessMap;
     {
-        AutoLock lockGuard(this);
+        std::lock_guard<std::mutex> lock(dataMutex_);
         if (IsKilled() || isFinished_) {
             return;
         }
@@ -274,13 +273,6 @@ bool SyncOperation::IsAutoControlCmd() const
     return isAutoSubscribe_;
 }
 
-void SyncOperation::SetSyncContext(RefObject *context)
-{
-    RefObject::DecObjRef(context_);
-    context_ = context;
-    RefObject::IncObjRef(context);
-}
-
 bool SyncOperation::CanCancel()
 {
     return canCancel_;
@@ -316,7 +308,7 @@ void SyncOperation::UpdateFinishedCount(const std::string &deviceId, uint32_t co
     if (this->userSyncProcessCallback_) {
         std::map<std::string, DeviceSyncProcess> tmpMap;
         {
-            AutoLock lockGuard(this);
+            std::lock_guard<std::mutex> lock(dataMutex_);
             if (IsKilled()) {
                 return;
             }
@@ -332,7 +324,7 @@ void SyncOperation::SetSyncProcessTotal(const std::string &deviceId, uint32_t to
 {
     if (this->userSyncProcessCallback_) {
         {
-            AutoLock lockGuard(this);
+            std::lock_guard<std::mutex> lock(dataMutex_);
             if (IsKilled()) {
                 return;
             }
@@ -344,13 +336,23 @@ void SyncOperation::SetSyncProcessTotal(const std::string &deviceId, uint32_t to
 
 bool SyncOperation::CheckIsAllFinished() const
 {
-    AutoLock lockGuard(this);
+    std::lock_guard<std::mutex> lock(dataMutex_);
     for (const auto &iter : statuses_) {
         if (iter.second < OP_FINISHED_ALL) {
             return false;
         }
     }
     return true;
+}
+
+bool SyncOperation::CheckIsFinished(const std::string &dev) const
+{
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    auto status = statuses_.find(dev);
+    if (status == statuses_.end()) {
+        return true;
+    }
+    return status->second >= OP_FINISHED_ALL;
 }
 
 void SyncOperation::Finalize()
@@ -464,6 +466,10 @@ DBStatus SyncOperation::DBStatusTrans(int operationStatus)
         { static_cast<int>(OP_NOTADB_OR_CORRUPTED),           INVALID_PASSWD_OR_CORRUPTED_DB },
         { static_cast<int>(OP_DB_CLOSING),                    OK },
         { static_cast<int>(OP_NEED_CORRECT_TARGET_USER),      NEED_CORRECT_TARGET_USER },
+        { static_cast<int>(OP_DISTRIBUTED_SCHEMA_NOT_FOUND), DISTRIBUTED_SCHEMA_NOT_FOUND },
+        { static_cast<int>(OP_TABLE_FIELD_MISMATCH),         TABLE_FIELD_MISMATCH },
+        { static_cast<int>(OP_DISTRIBUTED_SCHEMA_MISMATCH),  DISTRIBUTED_SCHEMA_MISMATCH },
+        { static_cast<int>(OP_CONSTRAINT_FAILURE),           CONSTRAINT },
         { static_cast<int>(OP_FAILED),                        DB_ERROR },
     };
     const auto &result = std::find_if(std::begin(syncOperationStatusNodes), std::end(syncOperationStatusNodes),

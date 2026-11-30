@@ -167,6 +167,16 @@ void RelationalSchemaObject::RemoveTrackerSchema(const TrackerSchema &schema)
     GenerateTrackerSchemaString();
 }
 
+void RelationalSchemaObject::MergeTrackerSchema(const TrackerSchema &schema)
+{
+    if (!schema.isTrackAction && schema.trackerColNames.empty()) {
+        // if isTrackAction be false and trackerColNames is empty, will remove the tracker schema.
+        RemoveTrackerSchema(schema);
+    } else {
+        InsertTrackerSchema(schema);
+    }
+}
+
 void RelationalSchemaObject::GenerateTrackerSchemaString()
 {
     schemaString_ = {};
@@ -1194,6 +1204,22 @@ bool RelationalSchemaObject::CheckDistributedSchemaChange(const DistributedSchem
             return true;
         }
     }
+    // Check tableSyncPolicies change
+    std::map<std::string, std::vector<FieldSyncPolicy>, CaseInsensitiveComparator> localPolicies;
+    for (const auto &policy : dbSchema_.tableSyncPolicies) {
+        localPolicies[policy.tableName] = policy.fieldSyncPolicies;
+    }
+    if (localPolicies.size() != schema.tableSyncPolicies.size()) {
+        return true;
+    }
+    for (const auto &policy : schema.tableSyncPolicies) {
+        if (localPolicies.find(policy.tableName) == localPolicies.end()) {
+            return true;
+        }
+        if (CheckFieldSyncPolicyChange(localPolicies[policy.tableName], policy.fieldSyncPolicies)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -1221,9 +1247,72 @@ bool RelationalSchemaObject::CheckDistributedFieldChange(const std::vector<Distr
     return false;
 }
 
+bool RelationalSchemaObject::CheckFieldSyncPolicyChange(const std::vector<FieldSyncPolicy> &source,
+    const std::vector<FieldSyncPolicy> &target)
+{
+    std::map<std::string, FieldSyncPolicy, CaseInsensitiveComparator> fields;
+    for (const auto &field : source) {
+        fields[field.colName] = field;
+    }
+    if (fields.size() != target.size()) {
+        return true;
+    }
+    for (const auto &field : target) {
+        if (fields.find(field.colName) == fields.end()) {
+            return true;
+        }
+        auto srcConstraints = fields[field.colName].equalConstraints;
+        auto tgtConstraints = field.equalConstraints;
+        if (srcConstraints.size() != tgtConstraints.size()) {
+            return true;
+        }
+        // Sort before comparing to eliminate order sensitivity
+        auto constraintLess = [](const EqualConstraint &a, const EqualConstraint &b) {
+            return a.notNull != b.notNull ? a.notNull < b.notNull : a.hasDefault < b.hasDefault;
+        };
+        std::sort(srcConstraints.begin(), srcConstraints.end(), constraintLess);
+        std::sort(tgtConstraints.begin(), tgtConstraints.end(), constraintLess);
+        for (size_t i = 0; i < srcConstraints.size(); i++) {
+            if (srcConstraints[i].notNull != tgtConstraints[i].notNull ||
+                srcConstraints[i].hasDefault != tgtConstraints[i].hasDefault) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+namespace {
+std::string BuildMaskedPolicyLog(const TableSyncPolicy &policy)
+{
+    std::string log = "table=" + DBCommon::StringMiddleMaskingWithLen(policy.tableName) +
+        ", fields=[";
+    for (const auto &field : policy.fieldSyncPolicies) {
+        log += "colName=" + DBCommon::StringMiddleMaskingWithLen(field.colName) +
+            ", constraints=[";
+        for (const auto &c : field.equalConstraints) {
+            log += "{notNull=" + std::string(c.notNull ? "true" : "false") +
+                ", hasDefault=" + std::string(c.hasDefault ? "true" : "false") + "},";
+        }
+        if (!field.equalConstraints.empty()) {
+            log.pop_back();
+        }
+        log += "],";
+    }
+    if (!policy.fieldSyncPolicies.empty()) {
+        log.pop_back();
+    }
+    log += "]";
+    return log;
+}
+}
+
 void RelationalSchemaObject::SetDistributedSchema(const DistributedSchema &schema)
 {
     dbSchema_ = schema;
+    for (const auto &policy : schema.tableSyncPolicies) {
+        LOGI("configured fieldSyncPolicies %s", BuildMaskedPolicyLog(policy).c_str());
+    }
     for (const auto &table : schema.tables) {
         if (tables_.find(table.tableName) == tables_.end()) {
             continue;
@@ -1257,7 +1346,70 @@ std::string RelationalSchemaObject::GetDistributedSchemaString()
     if (!dbSchema_.tables.empty()) {
         res.pop_back();
     }
+    res += R"(],")";
+    res += SchemaConstant::KEYWORD_FIELD_SYNC_POLICIES;
+    res += R"(":[)";
+    for (const auto &policy : dbSchema_.tableSyncPolicies) {
+        res += GetOneTableSyncPolicyString(policy) + ",";
+    }
+    if (!dbSchema_.tableSyncPolicies.empty()) {
+        res.pop_back();
+    }
     res += R"(]})";
+    return res;
+}
+
+std::string RelationalSchemaObject::GetOneTableSyncPolicyString(const TableSyncPolicy &policy)
+{
+    std::string res;
+    res += R"({")";
+    res += SchemaConstant::KEYWORD_DISTRIBUTED_TABLE_NAME;
+    res += R"(":")";
+    res += policy.tableName;
+    res += R"(", ")";
+    res += SchemaConstant::KEYWORD_DISTRIBUTED_FIELD;
+    res += R"(":[)";
+    for (const auto &field : policy.fieldSyncPolicies) {
+        res += GetOneFieldSyncPolicyString(field) + ",";
+    }
+    if (!policy.fieldSyncPolicies.empty()) {
+        res.pop_back();
+    }
+    res += R"(]})";
+    return res;
+}
+
+std::string RelationalSchemaObject::GetOneFieldSyncPolicyString(const FieldSyncPolicy &field)
+{
+    std::string res;
+    res += R"({")";
+    res += SchemaConstant::KEYWORD_DISTRIBUTED_COL_NAME;
+    res += R"(":")";
+    res += field.colName;
+    if (!field.equalConstraints.empty()) {
+        res += R"(", ")";
+        res += SchemaConstant::KEYWORD_EQUAL_CONSTRAINTS;
+        res += R"(":[)";
+        bool first = true;
+        for (const auto &constraint : field.equalConstraints) {
+            if (!first) {
+                res += ",";
+            }
+            res += R"({")";
+            res += SchemaConstant::KEYWORD_EQUAL_NOT_NULL;
+            res += R"(":)";
+            res += constraint.notNull ? "true" : "false";
+            res += R"(,")";
+            res += SchemaConstant::KEYWORD_EQUAL_HAS_DEFAULT;
+            res += R"(":)";
+            res += constraint.hasDefault ? "true" : "false";
+            res += R"(})";
+            first = false;
+        }
+        res += R"(]})";
+    } else {
+        res += R"("})";
+    }
     return res;
 }
 
@@ -1292,7 +1444,8 @@ std::string RelationalSchemaObject::GetOneDistributedTableString(const Distribut
         } else {
             res += "false";
         }
-        res += R"(},)";
+        res += R"(})";
+        res += ",";
     }
     if (!table.fields.empty()) {
         res.pop_back();
@@ -1317,7 +1470,11 @@ int RelationalSchemaObject::ParseDistributedSchema(const JsonObject &inJsonObjec
     if (errCode != E_OK) {
         return errCode;
     }
-    return ParseDistributedTables(schemaObj);
+    errCode = ParseDistributedTables(schemaObj);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    return ParseFieldSyncPolicies(schemaObj);
 }
 
 int RelationalSchemaObject::ParseDistributedVersion(const JsonObject &inJsonObject)
@@ -1448,6 +1605,123 @@ int RelationalSchemaObject::ParseDistributedField(const JsonObject &inJsonObject
     return E_OK;
 }
 
+int RelationalSchemaObject::ParseEqualConstraint(const JsonObject &inJsonObject, EqualConstraint &constraint) const
+{
+    if (!inJsonObject.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_EQUAL_NOT_NULL})) {
+        return E_OK;
+    }
+
+    FieldValue fieldValue;
+    int errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::KEYWORD_EQUAL_NOT_NULL,
+        FieldType::LEAF_FIELD_BOOL, true, fieldValue);
+    if (errCode != E_OK) {
+        LOGE("[ParseEqualConstraint] Get NOT_NULL value failed: %d.", errCode);
+        return -E_SCHEMA_PARSE_FAIL;
+    }
+    constraint.notNull = fieldValue.boolValue;
+
+    if (inJsonObject.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_EQUAL_HAS_DEFAULT})) {
+        FieldValue hasDefaultValue;
+        errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::KEYWORD_EQUAL_HAS_DEFAULT,
+            FieldType::LEAF_FIELD_BOOL, true, hasDefaultValue);
+        if (errCode != E_OK) {
+            LOGE("[ParseEqualConstraint] Get HAS_DEFAULT value failed: %d.", errCode);
+            return -E_SCHEMA_PARSE_FAIL;
+        }
+        constraint.hasDefault = hasDefaultValue.boolValue;
+    }
+    return E_OK;
+}
+
+int RelationalSchemaObject::ParseFieldSyncPolicies(const JsonObject &inJsonObject)
+{
+    if (!inJsonObject.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_FIELD_SYNC_POLICIES})) {
+        return E_OK;
+    }
+
+    std::vector<JsonObject> policiesObj;
+    int errCode = SchemaUtils::ExtractJsonObjArray(inJsonObject,
+        SchemaConstant::KEYWORD_FIELD_SYNC_POLICIES, policiesObj);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+
+    for (const auto &policyObj : policiesObj) {
+        if (!policyObj.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_DISTRIBUTED_TABLE_NAME})) {
+            continue;
+        }
+        FieldValue fieldValue;
+        errCode = GetMemberFromJsonObject(policyObj, SchemaConstant::KEYWORD_DISTRIBUTED_TABLE_NAME,
+            FieldType::LEAF_FIELD_STRING, true, fieldValue);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        TableSyncPolicy tablePolicy;
+        tablePolicy.tableName = fieldValue.stringValue;
+        errCode = ParseFieldSyncPolicyFields(policyObj, tablePolicy.fieldSyncPolicies);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        dbSchema_.tableSyncPolicies.push_back(std::move(tablePolicy));
+    }
+    return E_OK;
+}
+
+int RelationalSchemaObject::ParseFieldSyncPolicyFields(const JsonObject &inJsonObject,
+    std::vector<FieldSyncPolicy> &fields) const
+{
+    if (!inJsonObject.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_DISTRIBUTED_FIELD})) {
+        return E_OK;
+    }
+
+    std::vector<JsonObject> fieldsObj;
+    int errCode = SchemaUtils::ExtractJsonObjArray(inJsonObject, SchemaConstant::KEYWORD_DISTRIBUTED_FIELD, fieldsObj);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+
+    for (const auto &fieldObj : fieldsObj) {
+        FieldSyncPolicy field;
+        errCode = ParseFieldSyncPolicyField(fieldObj, field);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+        fields.push_back(std::move(field));
+    }
+    return E_OK;
+}
+
+int RelationalSchemaObject::ParseFieldSyncPolicyField(const JsonObject &inJsonObject, FieldSyncPolicy &field) const
+{
+    FieldValue fieldValue;
+    int errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::KEYWORD_DISTRIBUTED_COL_NAME,
+        FieldType::LEAF_FIELD_STRING, true, fieldValue);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    field.colName = fieldValue.stringValue;
+
+    // Parse equal constraints array if present: [{"NOT_NULL": true}, {"NOT_NULL": false}]
+    if (inJsonObject.IsFieldPathExist(FieldPath {SchemaConstant::KEYWORD_EQUAL_CONSTRAINTS})) {
+        std::vector<JsonObject> constraintsArray;
+        errCode = SchemaUtils::ExtractJsonObjArray(inJsonObject,
+            SchemaConstant::KEYWORD_EQUAL_CONSTRAINTS, constraintsArray);
+        if (errCode != E_OK) {
+            LOGE("[RelationalSchema][ParseFieldSyncPolicyField] Parse EQUAL_CONSTRAINTS array failed: %d.", errCode);
+            return -E_SCHEMA_PARSE_FAIL;
+        }
+        for (const auto &constraintObj : constraintsArray) {
+            EqualConstraint constraint;
+            errCode = ParseEqualConstraint(constraintObj, constraint);
+            if (errCode != E_OK) {
+                return errCode;
+            }
+            field.equalConstraints.push_back(constraint);
+        }
+    }
+    return E_OK;
+}
+
 bool RelationalSchemaObject::IsNeedSkipSyncField(const FieldInfo &fieldInfo, const std::string &tableName,
     bool ignoreTableNonExist) const
 {
@@ -1517,6 +1791,18 @@ DistributedTable RelationalSchemaObject::GetDistributedTable(const std::string &
         return DBCommon::CaseInsensitiveCompare(distributedTable.tableName, table);
     });
     if (match == dbSchema_.tables.end()) {
+        return {};
+    }
+    return *match;
+}
+
+TableSyncPolicy RelationalSchemaObject::GetFieldSyncPolicy(const std::string &table) const
+{
+    auto match = std::find_if(dbSchema_.tableSyncPolicies.begin(), dbSchema_.tableSyncPolicies.end(),
+        [&table](const TableSyncPolicy &policy) {
+        return DBCommon::CaseInsensitiveCompare(policy.tableName, table);
+    });
+    if (match == dbSchema_.tableSyncPolicies.end()) {
         return {};
     }
     return *match;

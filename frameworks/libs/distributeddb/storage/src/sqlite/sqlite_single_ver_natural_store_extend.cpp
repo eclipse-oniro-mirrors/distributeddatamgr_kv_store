@@ -81,6 +81,7 @@ int SQLiteSingleVerNaturalStore::StartLifeCycleTimer(const DatabaseLifeCycleNoti
             });
             if (ret != E_OK) {
                 LOGE("SQLiteSingleVerNaturalStore timer finalizer ScheduleTask, errCode %d", ret);
+                RefObject::DecObjRef(this);
             }
         },
         timerId);
@@ -428,7 +429,7 @@ int SQLiteSingleVerNaturalStore::AddSubscribe(const std::string &subscribeId, co
 int SQLiteSingleVerNaturalStore::SetMaxLogSize(uint64_t limit)
 {
     if (maxLogSize_ != limit) {
-        LOGI("Set the max log size to %" PRIu64, limit);
+        LOGD("Set the max log size to %" PRIu64, limit);
     }
     maxLogSize_.store(limit);
     return E_OK;
@@ -603,19 +604,19 @@ std::function<int(void)> SQLiteSingleVerNaturalStore::RemoveDeviceDataInner(cons
 
 void SQLiteSingleVerNaturalStore::AbortHandle()
 {
-    std::unique_lock<std::shared_mutex> lock(abortHandleMutex_);
+    std::unique_lock<PiMutex<std::mutex>> lock(abortHandleMutex_);
     abortPerm_ = OperatePerm::RESTART_SYNC_PERM;
 }
 
 void SQLiteSingleVerNaturalStore::EnableHandle()
 {
-    std::unique_lock<std::shared_mutex> lock(abortHandleMutex_);
+    std::unique_lock<PiMutex<std::mutex>> lock(abortHandleMutex_);
     abortPerm_ = OperatePerm::NORMAL_PERM;
 }
 
 int SQLiteSingleVerNaturalStore::TryHandle() const
 {
-    std::unique_lock<std::shared_mutex> lock(abortHandleMutex_);
+    std::unique_lock<PiMutex<std::mutex>> lock(abortHandleMutex_);
     if (abortPerm_ == OperatePerm::RESTART_SYNC_PERM) {
         LOGW("[SingleVerNStore] Restarting sync, handle id[%s] is busy",
             DBCommon::TransferStringToHex(storageEngine_->GetIdentifier()).c_str());

@@ -14,6 +14,7 @@
  */
 
 #include "db_common.h"
+#include "platform_specific.h"
 #include "value_hash_calc.h"
 
 namespace DistributedDB {
@@ -62,7 +63,7 @@ void DBCommon::RTrim(std::string &oriString)
 bool DBCommon::CheckIsAlnumOrUnderscore(const std::string &text)
 {
     auto iter = std::find_if_not(text.begin(), text.end(), [](char c) {
-        return (std::isalnum(c) || c == '_');
+        return (std::isalnum(static_cast<unsigned char>(c)) || c == '_');
     });
     return iter == text.end();
 }
@@ -70,14 +71,14 @@ bool DBCommon::CheckIsAlnumOrUnderscore(const std::string &text)
 std::string DBCommon::ToLowerCase(const std::string &str)
 {
     std::string res(str.length(), ' ');
-    std::transform(str.begin(), str.end(), res.begin(), ::tolower);
+    std::transform(str.begin(), str.end(), res.begin(), ToLowerChar);
     return res;
 }
 
 std::string DBCommon::ToUpperCase(const std::string &str)
 {
     std::string res(str.length(), ' ');
-    std::transform(str.begin(), str.end(), res.begin(), ::toupper);
+    std::transform(str.begin(), str.end(), res.begin(), ToUpperChar);
     return res;
 }
 
@@ -102,6 +103,19 @@ int DBCommon::CalcValueHash(const std::vector<uint8_t> &value, std::vector<uint8
     return E_OK;
 }
 
+int DBCommon::GetHashString(const std::string &str, std::string &dst)
+{
+    std::vector<uint8_t> strVec;
+    strVec.assign(str.begin(), str.end());
+    std::vector<uint8_t> hashVec;
+    int errCode = CalcValueHash(strVec, hashVec);
+    if (errCode != E_OK) {
+        LOGE("calc hash value fail, %d", errCode);
+        return errCode;
+    }
+    dst.assign(hashVec.begin(), hashVec.end());
+    return E_OK;
+}
 
 namespace {
 bool CharIn(char c, const std::string &pattern)
@@ -151,7 +165,7 @@ std::string DBCommon::TrimSpace(const std::string &input)
     res.reserve(input.length());
     bool isPreSpace = true;
     for (char c : input) {
-        if (std::isspace(c)) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
             isPreSpace = true;
         } else {
             if (!res.empty() && isPreSpace) {
@@ -183,5 +197,45 @@ std::string DBCommon::TransferHashString(const std::string &devName)
 bool DBCommon::CaseInsensitiveCompare(const std::string &first, const std::string &second)
 {
     return (strcasecmp(first.c_str(), second.c_str()) == 0);
+}
+
+bool DBCommon::IsStringAllDigit(const std::string &originStr)
+{
+    if (originStr.empty()) {
+        return false;
+    }
+    for (const auto &item : originStr) {
+        if (item < '0' || item > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+int DBCommon::CreateDirectory(const std::string &directory)
+{
+    bool isExisted = OS::CheckPathExistence(directory);
+    if (!isExisted) {
+        int errCode = OS::MakeDBDirectory(directory);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+    }
+    return E_OK;
+}
+
+std::string DBCommon::FlagToStr(LogInfoFlag flag)
+{
+    return std::to_string(static_cast<int64_t>(flag));
+}
+
+std::string DBCommon::IsSameFlagSQL(LogInfoFlag flag)
+{
+    return std::string("flag&") + FlagToStr(flag) + "!=0";
+}
+
+std::string DBCommon::IsNotSameFlagSQL(LogInfoFlag flag)
+{
+    return std::string("flag&") + FlagToStr(flag) + "=0";
 }
 } // namespace DistributedDB

@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -100,6 +101,10 @@ enum DBStatus {
     TABLE_NOT_FOUND,
     SKIP_WHEN_CLOUD_SPACE_INSUFFICIENT, // Whitelist for contact, skip when cloud space insufficient
     EXPIRED_CURSOR, // Cursor is out of date in cloud
+    TASK_INTERRUPTED, // Task(cloud sync) interrupted
+    TABLE_FIELD_MISMATCH, // Table field mismatch between local and remote
+    DISTRIBUTED_SCHEMA_MISMATCH, // Distributed schema mismatch between local and remote
+    SUBSCRIBE_QUERY_END,
     BUTT_STATUS = 27394048 // end of status
 };
 
@@ -127,7 +132,23 @@ enum PragmaCmd {
     SET_MAX_LOG_LIMIT,
     EXEC_CHECKPOINT,
     LOGIC_DELETE_SYNC_DATA,
+    LOGIC_DELETE_DEVICE_SYNC_DATA,
     SET_MAX_VALUE_SIZE,
+    REMOVE_LOCAL_DATA_BY_KEY_PATTERN,
+    SET_HIGH_PERFORMANCE_READ_MODE,
+    GET_PAGE_SIZE,
+    // SET is the production path; GET is test/diagnostics only. Pragma parameter type is ShrinkParam*.
+    SHRINK,
+};
+
+enum class ShrinkOperation : uint32_t {
+    SET = 0,
+    GET = 1,
+};
+
+struct ShrinkParam {
+    ShrinkOperation operation = ShrinkOperation::SET;
+    bool enable = false;
 };
 
 enum ResolutionPolicyType {
@@ -153,6 +174,8 @@ enum SyncMode {
     SYNC_MODE_CLOUD_MERGE = 4,
     SYNC_MODE_CLOUD_FORCE_PUSH,
     SYNC_MODE_CLOUD_FORCE_PULL,
+    SYNC_MODE_CLOUD_CUSTOM_PUSH,
+    SYNC_MODE_CLOUD_CUSTOM_PULL,
 };
 
 enum ConflictResolvePolicy {
@@ -194,10 +217,41 @@ struct TableProcessInfo {
     Info upLoadInfo;
 };
 
+enum class CloudErrorAction : uint32_t {
+    ACTION_DEFAULT = 0,
+    ACTION_RETRY_SYNC_TASK = 1,
+    ACTION_BUTT, // invalid cloud error action
+};
+
+// error detail returned by ICloudDb/IAssetLoader GetErrorDetail
+struct ErrorDetail {
+    uint32_t detailCode = 0; // 0 means not set
+    std::string errorMessage;
+};
+
+struct CloudErrorInfo {
+    CloudErrorAction cloudAction = CloudErrorAction::ACTION_DEFAULT;
+    std::string errorMessage = "";
+    // Consumer contract on the stage enrichment of external detail codes:
+    // an external code (from ICloudDb/IAssetLoader, without the internal bit22 flag) whose
+    // stage field (bits 16-21) is empty is or-ed with the framework maintained sync stage
+    // on export for debuggability (e.g. 0x2B may surface as 0x2002B during an upload);
+    // a code whose stage field is already occupied (e.g. the DBStatus public codes based on
+    // 0x1A10000) passes through untouched. Consumers matching this field against a known
+    // error table should mask the stage field first: value & ~0x3F0000. The mask recovers
+    // the exact external source value for stage-less codes (the or operation only fills
+    // empty bits), while a stage-occupied value must NOT be masked — the occupied bits are
+    // part of the external number itself, and this difference is inherent to the layout:
+    // an enriched small code and a native code that already occupies those bits collide at
+    // the same exported value and are distinguishable only by the origin knowledge.
+    uint32_t detailCode = 0; // 0 means not set
+};
+
 struct SyncProcess {
     ProcessStatus process = PREPARED;
     DBStatus errCode = OK;
     std::map<std::string, TableProcessInfo> tableProcess;
+    CloudErrorInfo cloudErrorInfo;
 };
 
 struct DeviceSyncOption {
@@ -300,6 +354,21 @@ struct DbIdParam {
     int32_t instanceId = 0;
 };
 
+struct EqualConstraint {
+    bool notNull = false; // equivalent notNull values, e.g. {true, false}
+    bool hasDefault = false; // whether has DEFAULT constraint, must be true when notNull mismatch
+};
+
+struct FieldSyncPolicy {
+    std::string colName;
+    std::vector<EqualConstraint> equalConstraints;
+};
+
+struct TableSyncPolicy {
+    std::string tableName;
+    std::vector<FieldSyncPolicy> fieldSyncPolicies;
+};
+
 struct DistributedField {
     std::string colName;
     bool isP2pSync = false; // device p2p sync with this column when it was true
@@ -315,6 +384,7 @@ struct DistributedTable {
 struct DistributedSchema {
     uint32_t version = 0;
     std::vector<DistributedTable> tables;
+    std::vector<TableSyncPolicy> tableSyncPolicies;
 };
 
 // Table mode of device data for relational store
@@ -355,7 +425,9 @@ enum AssetStatus : uint32_t {
     INSERT, // INSERT/DELETE/UPDATE are for client use
     DELETE,
     UPDATE,
+    TO_DOWNLOAD,
     // high 16 bit USE WITH BIT MASK
+    TEMP_PATH = 0x10000000, // asset download with temp path conflict policy
     HIDDEN = 0x20000000,
     DOWNLOAD_WITH_NULL = 0x40000000,
     UPLOADING = 0x80000000,
@@ -371,6 +443,7 @@ struct Asset {
     std::string createTime;
     std::string size;
     std::string hash;
+    std::string extension;
     uint32_t flag = static_cast<uint32_t>(AssetOpType::NO_CHANGE);
     uint32_t status = static_cast<uint32_t>(AssetStatus::NORMAL);
     int64_t timestamp = 0;
@@ -382,7 +455,8 @@ struct Asset {
         // force check all field
         return (version == asset.version) && (name == asset.name) && (assetId == asset.assetId) &&
             (subpath == asset.subpath) && (uri == asset.uri) && (modifyTime == asset.modifyTime) &&
-            (createTime == asset.createTime) && (size == asset.size) && (hash == asset.hash) && (flag == asset.flag) &&
+            (createTime == asset.createTime) && (size == asset.size) && (hash == asset.hash) &&
+            (extension == asset.extension) && (flag == asset.flag) &&
             (status == asset.status) && (timestamp == asset.timestamp);
     }
 };
@@ -395,6 +469,26 @@ enum class LogFlag : uint32_t {
     REMOTE = 0,
     LOCAL = 2,
     BUTT
+};
+
+struct MatrixFileInfo {
+    std::string matrixFilePath;
+    std::map<std::string, uint64_t> matrixTables;
+    uint64_t fullSyncOffset = 0u;
+};
+
+struct MatrixFileUpdateConfig {
+    bool isFullSync = false;
+};
+
+struct ConnPoolConfig {
+    bool isDelayRelease = false; // mark true will conflict with auto launch
+    uint32_t delayTime = 5000u; // valid value between [5000ms(5s), 300000ms(300s)]
+};
+
+struct SubscribeSchema {
+    std::optional<std::string> searchSchema;
+    std::optional<std::string> notifySchema;
 };
 } // namespace DistributedDB
 #endif // KV_STORE_TYPE_H

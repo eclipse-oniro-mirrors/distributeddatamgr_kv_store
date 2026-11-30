@@ -29,6 +29,7 @@ DEFINE_OBJECT_TAG_FACILITIES(GenericKvDB);
 
 GenericKvDB::GenericKvDB()
     : performance_(nullptr),
+      highPerformaceReadMode_(false),
       eventNotifyCounter_(0),
       connectionCount_(0),
       notificationChain_(nullptr),
@@ -84,6 +85,12 @@ void GenericKvDB::OnClose(const std::function<void(void)> &notifier)
     } else {
         LOGW("Register kvdb 'Close()' notifier failed, notifier is null.");
     }
+}
+
+void GenericKvDB::ClearCloseNotifiers()
+{
+    AutoLock lockGuard(this);
+    closeNotifiers_.clear();
 }
 
 std::string GenericKvDB::GetStoreId() const
@@ -454,5 +461,15 @@ void GenericKvDB::SetProperty(const Property &property)
     LOGI("KV set storeId[%s] property from [%zu] to [%zu]", DBCommon::StringMiddleMasking(storeId).c_str(),
         property_.size(), property.size());
     property_ = property;
+}
+
+void GenericKvDB::SetHighPerformanceReadMode(const bool enable)
+{
+    highPerformaceReadMode_.store(enable);
+}
+
+bool GenericKvDB::GetHighPerformanceReadMode()
+{
+    return highPerformaceReadMode_.load();
 }
 } // namespace DistributedDB

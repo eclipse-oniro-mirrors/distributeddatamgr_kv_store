@@ -15,16 +15,21 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
+#include <fstream>
 #include <mutex>
-#include <openssl/sha.h>
-#include <openssl/crypto.h>
 #include <string>
 #include <sys/time.h>
 #include <thread>
 #include <variant>
 #include <vector>
 
+#ifdef USE_HITLS
+#include "crypt_eal_init.h"
+#else
+#include <openssl/crypto.h>
+#endif
 #include "cloud/cloud_db_constant.h"
+#include "relational/data_donation_utils.h"
 #include "db_common.h"
 #include "db_constant.h"
 #include "knowledge_source_utils.h"
@@ -34,6 +39,7 @@
 #include "relational_store_client.h"
 #include "relational_store_client_utils.h"
 #include "thread_pool_stub.h"
+#include "schema_utils.h"
 #include "sqlite_utils.h"
 
 // using the "sqlite3sym.h" in OHOS
@@ -76,6 +82,7 @@ constexpr const char *BINLOG_EXCLUDELIST[] = {"calendardata.db"};
 constexpr const char *COMPRESS_WHITELIST[] = {"calendardata_slave.db", "advisor_slave.db", "DeviceControl_slave.db",
     "iotConnect_slave.db", "OhTips_slave.db", "Clock_slave.db", "quick-game-engine_slave.db",
     "dual_write_binlog_test_slave.db", "RdbTestNO_slave.db", "media_library.db"};
+constexpr const char *ENABLE_BINLOG_SEARCH = "media_library.db";
 constexpr int E_OK = 0;
 constexpr int E_ERROR = 1;
 constexpr int STR_TO_LL_BY_DEVALUE = 10;
@@ -86,59 +93,6 @@ const std::string KNOWLEDGE_TYPE = "knowledge";
 const std::string SYNC_TABLE_TYPE = "sync_table_type_";
 const std::string KNOWLEDGE_CURSOR = "knowledge_cursor_";
 const std::string COMPRESS_VFS = "compressvfs";
-class ValueHashCalc {
-public:
-    ValueHashCalc() {};
-    ~ValueHashCalc()
-    {
-        delete context_;
-        context_ = nullptr;
-    }
-
-    int Initialize()
-    {
-        context_ = new (std::nothrow) SHA256_CTX;
-        if (context_ == nullptr) {
-            return -E_ERROR;
-        }
-
-        int errCode = SHA256_Init(context_);
-        if (errCode == 0) {
-            return -E_ERROR;
-        }
-        return E_OK;
-    }
-
-    int Update(const std::vector<uint8_t> &value)
-    {
-        if (context_ == nullptr) {
-            return -E_ERROR;
-        }
-        int errCode = SHA256_Update(context_, value.data(), value.size());
-        if (errCode == 0) {
-            return -E_ERROR;
-        }
-        return E_OK;
-    }
-
-    int GetResult(std::vector<uint8_t> &value)
-    {
-        if (context_ == nullptr) {
-            return -E_ERROR;
-        }
-
-        value.resize(SHA256_DIGEST_LENGTH);
-        int errCode = SHA256_Final(value.data(), context_);
-        if (errCode == 0) {
-            return -E_ERROR;
-        }
-
-        return E_OK;
-    }
-
-private:
-    SHA256_CTX *context_ = nullptr;
-};
 
 using Timestamp = uint64_t;
 using TimeOffset = int64_t;
@@ -337,7 +291,7 @@ public:
             return inst;
         }
         timeHelperInstance_ = std::make_shared<TimeHelperManager>();
-        LOGI("[TimeHelper] init");
+        LOGD("[TimeHelper] init");
         return timeHelperInstance_;
     }
 
@@ -449,34 +403,6 @@ int RegisterFunction(sqlite3 *db, const std::string &funcName, int nArg, void *u
         func.xFunc, func.xStep, func.xFinal, func.xDestroy);
 }
 
-int CalcValueHash(const std::vector<uint8_t> &value, std::vector<uint8_t> &hashValue)
-{
-    ValueHashCalc hashCalc;
-    int errCode = hashCalc.Initialize();
-    if (errCode != E_OK) {
-        return -E_ERROR;
-    }
-
-    errCode = hashCalc.Update(value);
-    if (errCode != E_OK) {
-        return -E_ERROR;
-    }
-
-    errCode = hashCalc.GetResult(hashValue);
-    if (errCode != E_OK) {
-        return -E_ERROR;
-    }
-
-    return E_OK;
-}
-
-void StringToUpper(std::string &str)
-{
-    std::transform(str.cbegin(), str.cend(), str.begin(), [](unsigned char c) {
-        return std::toupper(c);
-    });
-}
-
 void CalcHashKey(sqlite3_context *ctx, int argc, sqlite3_value **argv)
 {
     // 1 means that the function only needs one parameter, namely key
@@ -494,10 +420,10 @@ void CalcHashKey(sqlite3_context *ctx, int argc, sqlite3_value **argv)
             return;
         }
         std::string colStr(colChar);
-        StringToUpper(colStr);
+        RelationalStoreClientUtils::StringToUpper(colStr);
         std::vector<uint8_t> value;
         value.assign(colStr.begin(), colStr.end());
-        errCode = CalcValueHash(value, hashValue);
+        errCode = DBCommon::CalcValueHash(value, hashValue);
     } else if (collateType == DistributedDB::CollateType::COLLATE_RTRIM) {
         auto colChar = reinterpret_cast<const char *>(sqlite3_value_text(argv[0]));
         if (colChar == nullptr) {
@@ -508,7 +434,7 @@ void CalcHashKey(sqlite3_context *ctx, int argc, sqlite3_value **argv)
         DBCommon::RTrim(colStr);
         std::vector<uint8_t> value;
         value.assign(colStr.begin(), colStr.end());
-        errCode = CalcValueHash(value, hashValue);
+        errCode = DBCommon::CalcValueHash(value, hashValue);
     } else {
             auto keyBlob = static_cast<const uint8_t *>(sqlite3_value_blob(argv[0]));
             if (keyBlob == nullptr) {
@@ -518,7 +444,7 @@ void CalcHashKey(sqlite3_context *ctx, int argc, sqlite3_value **argv)
 
             int blobLen = sqlite3_value_bytes(argv[0]);
             std::vector<uint8_t> value(keyBlob, keyBlob + blobLen);
-            errCode = CalcValueHash(value, hashValue);
+            errCode = DBCommon::CalcValueHash(value, hashValue);
     }
 
     if (errCode != E_OK) {
@@ -674,20 +600,6 @@ void GetLastTime(sqlite3_context *ctx, int argc, sqlite3_value **argv)
     sqlite3_result_int64(ctx, (sqlite3_int64)TimeHelperManager::GetInstance()->GetLastTime(identity));
 }
 
-int GetHashString(const std::string &str, std::string &dst)
-{
-    std::vector<uint8_t> strVec;
-    strVec.assign(str.begin(), str.end());
-    std::vector<uint8_t> hashVec;
-    int errCode = CalcValueHash(strVec, hashVec);
-    if (errCode != E_OK) {
-        LOGE("calc hash value fail, %d", errCode);
-        return errCode;
-    }
-    dst.assign(hashVec.begin(), hashVec.end());
-    return E_OK;
-}
-
 static bool GetDbFileName(sqlite3 *db, std::string &fileName)
 {
     if (db == nullptr) {
@@ -709,7 +621,7 @@ static bool GetDbHashString(sqlite3 *db, std::string &hashFileName)
         LOGE("Get db fileName failed.");
         return false;
     }
-    return GetHashString(fileName, hashFileName) == E_OK;
+    return DBCommon::GetHashString(fileName, hashFileName) == E_OK;
 }
 
 void CloudDataChangedObserver(sqlite3_context *ctx, int argc, sqlite3_value **argv)
@@ -867,57 +779,6 @@ void DataChangedObserver(sqlite3_context *ctx, int argc, sqlite3_value **argv)
     sqlite3_result_int64(ctx, static_cast<sqlite3_int64>(1)); // 1 is result ok
 }
 
-std::string GetInsertTrigger(const std::string &tableName, bool isRowid, const std::string &primaryKey)
-{
-    std::string insertTrigger = "CREATE TEMP TRIGGER IF NOT EXISTS ";
-    insertTrigger += "naturalbase_rdb_" + tableName + "_local_ON_INSERT AFTER INSERT\n";
-    insertTrigger += "ON '" + tableName + "'\n";
-    insertTrigger += "BEGIN\n";
-    if (isRowid || primaryKey.empty()) { // LCOV_EXCL_BR_LINE
-        insertTrigger += "SELECT data_change('" + tableName + "', 'rowid', NEW._rowid_, 0);\n";
-    } else {
-        insertTrigger += "SELECT data_change('" + tableName + "', ";
-        insertTrigger += "'" + primaryKey + "', ";
-        insertTrigger += "NEW." + primaryKey + ", 0);\n";
-    }
-    insertTrigger += "END;";
-    return insertTrigger;
-}
-
-std::string GetUpdateTrigger(const std::string &tableName, bool isRowid, const std::string &primaryKey)
-{
-    std::string updateTrigger = "CREATE TEMP TRIGGER IF NOT EXISTS ";
-    updateTrigger += "naturalbase_rdb_" + tableName + "_local_ON_UPDATE AFTER UPDATE\n";
-    updateTrigger += "ON '" + tableName + "'\n";
-    updateTrigger += "BEGIN\n";
-    if (isRowid || primaryKey.empty()) { // LCOV_EXCL_BR_LINE
-        updateTrigger += "SELECT data_change('" + tableName + "', 'rowid', NEW._rowid_, 1);\n";
-    } else {
-        updateTrigger += "SELECT data_change('" + tableName + "', ";
-        updateTrigger += "'" + primaryKey + "', ";
-        updateTrigger += "NEW." + primaryKey + ", 1);\n";
-    }
-    updateTrigger += "END;";
-    return updateTrigger;
-}
-
-std::string GetDeleteTrigger(const std::string &tableName, bool isRowid, const std::string &primaryKey)
-{
-    std::string deleteTrigger = "CREATE TEMP TRIGGER IF NOT EXISTS ";
-    deleteTrigger += "naturalbase_rdb_" + tableName + "_local_ON_DELETE AFTER DELETE\n";
-    deleteTrigger += "ON '" + tableName + "'\n";
-    deleteTrigger += "BEGIN\n";
-    if (isRowid || primaryKey.empty()) { // LCOV_EXCL_BR_LINE
-        deleteTrigger += "SELECT data_change('" + tableName + "', 'rowid', OLD._rowid_, 2);\n";
-    } else {
-        deleteTrigger += "SELECT data_change('" + tableName + "', ";
-        deleteTrigger += "'" + primaryKey + "', ";
-        deleteTrigger += "OLD." + primaryKey + ", 2);\n";
-    }
-    deleteTrigger += "END;";
-    return deleteTrigger;
-}
-
 int GetPrimaryKeyName(sqlite3 *db, const std::string &tableName, std::string &primaryKey)
 {
     if (db == nullptr) {
@@ -953,11 +814,11 @@ int GetTriggerSqls(sqlite3 *db, const std::map<std::string, bool> &tableInfos, s
                 return errCode;
             }
         }
-        std::string sql = GetInsertTrigger(tableInfo.first, tableInfo.second, primaryKey);
+        std::string sql = RelationalStoreClientUtils::GetInsertTrigger(tableInfo.first, tableInfo.second, primaryKey);
         triggerSqls.push_back(sql);
-        sql = GetUpdateTrigger(tableInfo.first, tableInfo.second, primaryKey);
+        sql = RelationalStoreClientUtils::GetUpdateTrigger(tableInfo.first, tableInfo.second, primaryKey);
         triggerSqls.push_back(sql);
-        sql = GetDeleteTrigger(tableInfo.first, tableInfo.second, primaryKey);
+        sql = RelationalStoreClientUtils::GetDeleteTrigger(tableInfo.first, tableInfo.second, primaryKey);
         triggerSqls.push_back(sql);
     }
     return E_OK;
@@ -974,7 +835,7 @@ int TraceCallback(uint32_t traceType, void *traceData, void *stmt, void*)
         return SQLITE_OK;
     }
     std::string sqlStr(sql);
-    std::transform(sqlStr.begin(), sqlStr.end(), sqlStr.begin(), ::tolower);
+    std::transform(sqlStr.begin(), sqlStr.end(), sqlStr.begin(), ToLowerChar);
     if (sqlStr.find("create table ") == std::string::npos) {
         return SQLITE_OK;
     }
@@ -998,16 +859,91 @@ void ClientObserverCallback(const std::string &hashFileName)
             return;
         }
     }
-    std::lock_guard<std::mutex> clientChangedDataLock(g_clientChangedDataMutex);
-    auto it = g_clientChangedDataMap.find(hashFileName);
-    if (it != g_clientChangedDataMap.end() && !it->second.tableData.empty()) {
-        ClientChangedData clientChangedData = g_clientChangedDataMap[hashFileName];
-        TaskId taskId = DBConstant::INVALID_TASK_ID;
-        (void)DistributedDB::ThreadPoolStub::GetInstance().ScheduleTask([clientObserver, clientChangedData] {
-            ClientChangedData taskClientChangedData = clientChangedData;
-            clientObserver(taskClientChangedData);
-            }, taskId);
-        g_clientChangedDataMap[hashFileName].tableData.clear();
+    ClientChangedData clientChangedData;
+    {
+        std::lock_guard<std::mutex> clientChangedDataLock(g_clientChangedDataMutex);
+        auto it = g_clientChangedDataMap.find(hashFileName);
+        if (it != g_clientChangedDataMap.end() && !it->second.tableData.empty()) {
+            clientChangedData = g_clientChangedDataMap[hashFileName];
+            TaskId taskId = DBConstant::INVALID_TASK_ID;
+            int scheduleRet = DistributedDB::ThreadPoolStub::GetInstance().ScheduleTask(
+                [clientObserver, clientChangedData] {
+                    ClientChangedData taskClientChangedData = clientChangedData;
+                    clientObserver(taskClientChangedData);
+                }, taskId);
+            if (scheduleRet != E_OK) {
+                LOGE("ScheduleTask failed err: %d, client observer will be skipped", scheduleRet);
+            }
+            g_clientChangedDataMap[hashFileName].tableData.clear();
+        }
+    }
+
+    MatrixFileInfo fileInfo;
+    int errCode = DataDonationUtils::FindMatrixFileInfo(hashFileName, fileInfo);
+    if (errCode != E_OK) {
+        return;
+    }
+
+    std::vector<std::string> changedTables;
+    for (const auto &pair : clientChangedData.tableData) {
+        if (pair.second.isTrackedDataChange) {
+            changedTables.emplace_back(pair.first);
+        }
+    }
+
+    MatrixFileUpdateConfig config = {.isFullSync = false};
+    errCode = DataDonationUtils::UpdateMatrixFile(fileInfo, changedTables, config);
+    if (errCode != E_OK) {
+        LOGE("[ClientObserverCallback] Update matrix file err: %d", errCode);
+    }
+}
+
+void BinlogDataChangedObserver(const char *dbPath, char *tableName)
+{
+    std::string hashFileName;
+    int errCode = DBCommon::GetHashString(dbPath, hashFileName);
+    if (errCode != DistributedDB::E_OK) {
+        LOGE("[BinlogDataChangedObserver] GetHashString err: %d", errCode);
+        return;
+    }
+
+    MatrixFileInfo fileInfo;
+    errCode = DataDonationUtils::FindMatrixFileInfo(hashFileName, fileInfo);
+    if (errCode != E_OK) {
+        if (tableName == nullptr) {
+            LOGW("[BinlogDataChangedObserver] matrix info not found for full table notify");
+            return;
+        }
+        ChangeProperties properties = {
+            .isTrackedDataChange = true,
+            .isP2pSyncDataChange = false,
+            .isKnowledgeDataChange = false,
+            .isCloudSyncDataChange = false,
+        };
+        ClientChangedData data;
+        data.tableData[tableName] = properties;
+        {
+            std::lock_guard<std::mutex> clientChangedDataLock(g_clientChangedDataMutex);
+            g_clientChangedDataMap[hashFileName] = data;
+        }
+        ClientObserverCallback(hashFileName);
+        return;
+    }
+
+    // tableName null means all tables changed, update all registered tables in matrix file
+    std::vector<std::string> changedData;
+    if (tableName == nullptr) {
+        changedData.reserve(fileInfo.matrixTables.size());
+        for (const auto &entry : fileInfo.matrixTables) {
+            changedData.push_back(entry.first);
+        }
+    } else {
+        changedData = {std::string(tableName)};
+    }
+    MatrixFileUpdateConfig config = {.isFullSync = false};
+    errCode = DataDonationUtils::UpdateMatrixFile(fileInfo, changedData, config);
+    if (errCode != DistributedDB::E_OK) {
+        LOGE("[BinlogDataChangedObserver] Update matrix file err: %d", errCode);
     }
 }
 
@@ -1046,7 +982,7 @@ int LogCommitHookCallback(void *data, sqlite3 *db, const char *zDb, int size)
         return 0;
     }
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != E_OK) {
         return 0;
     }
@@ -1063,7 +999,7 @@ void RollbackHookCallback(void* data)
         return;
     }
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != E_OK) {
         return;
     }
@@ -1107,6 +1043,19 @@ int RegisterCloudDataChangeObserver(sqlite3 *db)
     TransactFunc func;
     func.xFunc = &CloudDataChangedObserver;
     return RegisterFunction(db, "client_observer", 4, db, func); // 4 is param counts
+}
+
+int RegisterBinlogDataChangeObserver(sqlite3 *db)
+{
+    return sqlite3_set_xChange_callback_binlog(db, &BinlogDataChangedObserver);
+}
+
+int RegisterBinlogSchemaParseObserver(sqlite3 *db)
+{
+    sqlite3_set_json_parse_callback_binlog(db, &DataDonationUtils::BinlogSchemaGet);
+    sqlite3_set_json_status_callback_binlog(db, &DataDonationUtils::BinlogSchemaStatusGet);
+    sqlite3_free_json_parse_callback_binlog(db, &DataDonationUtils::FreeMonitorConfig);
+    return SQLITE_OK;
 }
 
 int RegisterDataChangeObserver(sqlite3 *db)
@@ -1649,6 +1598,12 @@ void PostHandle(bool isExists, sqlite3 *db)
     (void)sqlite3_busy_timeout(db, BUSY_TIMEOUT);
     std::string recursiveTrigger = "PRAGMA recursive_triggers = ON;";
     (void)ExecuteRawSQL(db, recursiveTrigger);
+
+    std::string fileName;
+    if (GetDbFileName(db, fileName) && DataDonationUtils::EndsWith(fileName, ENABLE_BINLOG_SEARCH)) {
+        RegisterBinlogDataChangeObserver(db);
+        RegisterBinlogSchemaParseObserver(db);
+    }
 }
 
 void GetFtsTableInfos(sqlite3 *db, std::set<std::string> &tableInfos)
@@ -1831,7 +1786,7 @@ DB_API DistributedDB::DBStatus RegisterClientObserver(sqlite3 *db, const ClientO
     }
 
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != DistributedDB::E_OK) {
         return DistributedDB::DB_ERROR;
     }
@@ -1849,7 +1804,7 @@ DB_API DistributedDB::DBStatus UnRegisterClientObserver(sqlite3 *db)
     }
 
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != DistributedDB::E_OK) {
         return DistributedDB::DB_ERROR;
     }
@@ -1885,7 +1840,7 @@ DB_API DistributedDB::DBStatus RegisterStoreObserver(sqlite3 *db, const std::sha
     }
 
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != DistributedDB::E_OK) {
         LOGE("[RegisterStoreObserver] Get db filename hash string failed.");
         return DistributedDB::DB_ERROR;
@@ -1923,7 +1878,7 @@ DB_API DistributedDB::DBStatus UnregisterStoreObserver(sqlite3 *db, const std::s
     }
 
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != DistributedDB::E_OK) {
         LOGE("[UnregisterStoreObserver] Get db filename hash string failed.");
         return DistributedDB::DB_ERROR;
@@ -1950,7 +1905,7 @@ DB_API DistributedDB::DBStatus UnregisterStoreObserver(sqlite3 *db)
     }
 
     std::string hashFileName;
-    int errCode = GetHashString(fileName, hashFileName);
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
     if (errCode != DistributedDB::E_OK) {
         LOGE("[UnregisterAllStoreObserver] Get db filename hash string failed.");
         return DistributedDB::DB_ERROR;
@@ -1986,7 +1941,7 @@ DB_API DistributedDB::DBStatus DropLogicDeletedData(sqlite3 *db, const std::stri
         if (ret != DistributedDB::E_OK) {
             LOGE("rollback failed when drop logic deleted data. %d", ret);
         }
-        return DistributedDB::TransferDBErrno(errCode);
+        return DistributedDB::TransferDBErrno(SQLiteUtils::MapSQLiteErrno(errCode));
     }
     int ret = SQLiteUtils::CommitTransaction(db);
     if (ret != DistributedDB::E_OK) {
@@ -2074,11 +2029,52 @@ DistributedDB::DBStatus UpdateDataLog(sqlite3 *db, const DistributedDB::UpdateOp
     return TransferDBErrno(RelationalStoreClientUtils::UpdateDataLog(db, option));
 }
 
+DistributedDB::DBStatus SetTrackerMatrixInfo(sqlite3 *db, const DistributedDB::MatrixFileInfo &matrixFileInfo)
+{
+    return TransferDBErrno(DataDonationUtils::SetTrackerMatrixInfo(db, matrixFileInfo));
+}
+
+DistributedDB::DBStatus UnsetTrackerMatrixInfo(sqlite3 *db)
+{
+    return TransferDBErrno(DataDonationUtils::UnsetTrackerMatrixInfo(db));
+}
+
+DistributedDB::DBStatus UpdateMatrixFile(sqlite3 *db, const std::vector<std::string> &changedData,
+    const DistributedDB::MatrixFileUpdateConfig &config)
+{
+    std::string fileName;
+    if (!GetDbFileName(db, fileName)) {
+        LOGE("[UpdateMatrixFile] Get db filename failed.");
+        return DistributedDB::INVALID_ARGS;
+    }
+    std::string hashFileName;
+    int errCode = DBCommon::GetHashString(fileName, hashFileName);
+    if (errCode != DistributedDB::E_OK) {
+        LOGE("[UpdateMatrixFile] GetHashString err: %d", errCode);
+        return DistributedDB::DBStatus::INVALID_ARGS;
+    }
+    MatrixFileInfo fileInfo;
+    errCode = DataDonationUtils::FindMatrixFileInfo(hashFileName, fileInfo);
+    if (errCode != DistributedDB::E_OK) {
+        LOGE("[UpdateMatrixFile] Find matrix file info err: %d", errCode);
+        return TransferDBErrno(errCode);
+    }
+
+    errCode = DataDonationUtils::UpdateMatrixFile(fileInfo, changedData, config);
+    if (errCode != DistributedDB::E_OK) {
+        LOGE("[UpdateMatrixFile] Update matrix file err: %d", errCode);
+    }
+    return TransferDBErrno(errCode);
+}
+
 void Clean(bool isOpenSslClean)
 {
     LOGI("[Clean] ssl:%d", isOpenSslClean);
     if (isOpenSslClean) {
+#ifdef USE_HITLS
+#else
         OPENSSL_cleanup();
+#endif
     }
     Logger::DeleteInstance();
     TimeHelperManager::DestroyInstance();

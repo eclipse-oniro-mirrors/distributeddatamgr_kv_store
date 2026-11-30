@@ -50,9 +50,16 @@ public:
 
     DBStatus ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records) override;
 
+    DBStatus QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut) override;
+
     DBStatus CleanTrackerData(const std::string &tableName, int64_t cursor) override;
 
     DBStatus Pragma(PragmaCmd cmd, PragmaData &pragmaData) override;
+
+    DBStatus SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "") override;
+
+    DBStatus SetSubscribeCursor(const DBSubscribeCursor &cursorIn) override;
 #ifdef USE_DISTRIBUTEDDB_CLOUD
     int32_t GetCloudSyncTaskCount() override;
 
@@ -75,7 +82,13 @@ public:
 
     DBStatus ClearMetaData(const ClearMetaDataOption &option) override;
 
+    DBStatus SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler) override;
+
+    DBStatus RegisterAssetDownloadFailCallback(const AssetDownloadFailCallback &callback) override;
+
     std::pair<DBStatus, int32_t> GetDownloadingAssetsCount() override;
+
+    DBStatus StopTask([[gnu::unused]] TaskType type) override;
 
     DBStatus SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty) override;
 
@@ -102,8 +115,12 @@ public:
 
     DBStatus SetProperty(const Property &property) override;
 
-    DBStatus RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap) override;
+    DBStatus RemoveExceptDeviceData(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows) override;
 #endif
+    DBStatus SetSubscribeSchema(const SubscribeSchema &schema) override;
+
+    DBStatus SetTrackerMatrixInfo(const MatrixFileInfo &info) override;
 private:
     static void OnSyncComplete(const std::map<std::string, std::vector<TableStatus>> &devicesStatus,
         const SyncStatusCallback &onComplete);

@@ -88,6 +88,16 @@ public:
     std::string GetRemoteDev() const;
 
     bool IsUseFromTables() const;
+
+    bool IsRelaxForDelete() const;
+
+    void SetRelaxForDelete(bool isRelaxForDelete);
+
+    static bool IsContainOtherNodes(const Query &query, const std::set<QueryObjType> &target);
+
+    static bool IsUseFrom(const Query &query);
+
+    static bool IsUseFromTables(const Query &query);
 protected:
     explicit QueryObject(const QueryExpression &queryExpression);
     static std::vector<QueryExpression> GetQueryExpressions(const Query &query);
@@ -108,6 +118,7 @@ protected:
     AssetsGroupMap assetsGroupMap_;
     int assetsOnlyErrFlag_ = E_OK;
     bool isUseFromTables_ = false;
+    bool isRelaxForDelete_ = false;
 
 private:
     int Parse();

@@ -25,7 +25,7 @@ public:
     MOCK_METHOD2(PutMetaData, int(const Key &, const Value &));
     MOCK_METHOD1(ChkSchema, int(const TableName &));
     MOCK_METHOD1(SetCloudDbSchema, int(const DataBaseSchema &));
-    MOCK_METHOD1(GetCloudDbSchema, int(std::shared_ptr<DataBaseSchema> &));
+    MOCK_METHOD0(GetCloudDbSchema, std::shared_ptr<DataBaseSchema>());
     MOCK_METHOD2(GetCloudTableSchema, int(const TableName &, TableSchema &));
     MOCK_METHOD2(StartTransaction, int(TransactType, bool));
     MOCK_METHOD1(Commit, int(bool));
@@ -59,6 +59,7 @@ public:
     MOCK_METHOD2(GetDownloadAssetRecords, std::pair<int, std::vector<std::string>>(const std::string &, int64_t));
     MOCK_METHOD0(IsExistTableContainAssets, bool(void));
     MOCK_METHOD2(ConvertLogToLocal, int(const std::string &, const std::vector<std::string> &));
+    MOCK_METHOD1(WaitAsyncGenLogTaskFinished, int(const std::vector<std::string> &));
 };
 
 }

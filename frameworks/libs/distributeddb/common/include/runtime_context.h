@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <mutex>
+#include <atomic>
 
 #include "auto_launch.h"
 #include "auto_launch_export.h"
@@ -26,6 +28,7 @@
 #include "cloud/icloud_data_translate.h"
 #include "db_info_handle.h"
 #include "icommunicator_aggregator.h"
+#include "iprocess_communicator.h"
 #include "iprocess_system_api_adapter.h"
 #include "ithread_pool.h"
 #include "kv_store_observer.h"
@@ -84,6 +87,8 @@ public:
     // Get the global context object(singleton), never return nullptr.
     static RuntimeContext *GetInstance();
 
+    static void DeleteInstance();
+
     virtual int SetPermissionCheckCallback(const PermissionCheckCallback &callback) = 0;
 
     virtual int SetPermissionCheckCallback(const PermissionCheckCallbackV2 &callback) = 0;
@@ -108,6 +113,10 @@ public:
     virtual NotificationChain::Listener *RegisterLockStatusLister(const LockStatusNotifier &action, int &errCode) = 0;
 
     virtual bool IsAccessControlled() const = 0;
+
+    // Check is the access of the store with the given property in locked state,
+    // the property may contain the user and the security area of the store.
+    virtual bool IsAccessControlled(const Property &property) const = 0;
 
     virtual int SetSecurityOption(const std::string &filePath, const SecurityOption &option) const = 0;
 
@@ -219,6 +228,9 @@ public:
 protected:
     RuntimeContext() = default;
     virtual ~RuntimeContext() {}
+
+    static std::atomic<RuntimeContext *> instance_;
+    static std::mutex instanceLock_;
 };
 } // namespace DistributedDB
 

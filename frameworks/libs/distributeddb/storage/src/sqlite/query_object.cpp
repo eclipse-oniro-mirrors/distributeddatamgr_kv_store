@@ -533,16 +533,17 @@ int QueryObject::CheckPrimaryKey(const std::map<int, FieldName> &primaryKeyMap) 
     std::set<std::string> pkSet;
     for (const auto &item : primaryKeyMap) {
         std::string pk = item.second;
-        std::transform(pk.begin(), pk.end(), pk.begin(), ::tolower);
+        std::transform(pk.begin(), pk.end(), pk.begin(), ToLowerChar);
         pkSet.insert(pk);
     }
     std::set<std::string> queryPkSet;
     for (const auto &queryObjNode : queryObjNodes_) {
-        if (queryObjNode.operFlag != QueryObjType::IN && queryObjNode.operFlag != QueryObjType::EQUALTO) {
+        if (queryObjNode.operFlag != QueryObjType::IN && queryObjNode.operFlag != QueryObjType::EQUALTO &&
+            queryObjNode.operFlag != QueryObjType::NOT_EQUALTO) {
             continue;
         }
         std::string field = queryObjNode.fieldName;
-        std::transform(field.begin(), field.end(), field.begin(), ::tolower);
+        std::transform(field.begin(), field.end(), field.begin(), ToLowerChar);
         if (pkSet.find(field) == pkSet.end()) {
             LOGE("[Query] query without pk!");
             return -E_NOT_SUPPORT;
@@ -608,6 +609,41 @@ void QueryObject::SetRemoteDev(const std::string &dev)
 bool QueryObject::IsUseFromTables() const
 {
     return isUseFromTables_;
+}
+
+void QueryObject::SetRelaxForDelete(bool isRelaxForDelete)
+{
+    isRelaxForDelete_ = isRelaxForDelete;
+}
+
+bool QueryObject::IsRelaxForDelete() const
+{
+    return isRelaxForDelete_;
+}
+
+bool QueryObject::IsContainOtherNodes(const Query &query, const std::set<QueryObjType> &target)
+{
+    auto expression = GetQueryInfo::GetQueryExpression(query);
+    return std::any_of(expression.GetQueryExpression().begin(), expression.GetQueryExpression().end(),
+        [&target](QueryObjNode node) {
+        if (target.find(node.operFlag) == target.end()) {
+            LOGD("[QueryObject] Query has other node[%" PRIu32 "]", static_cast<uint32_t>(node.operFlag));
+            return true;
+        }
+        return false;
+    });
+}
+
+bool QueryObject::IsUseFrom(const Query &query)
+{
+    auto expression = GetQueryInfo::GetQueryExpression(query);
+    return expression.IsUseFrom();
+}
+
+bool QueryObject::IsUseFromTables(const Query &query)
+{
+    auto expression = GetQueryInfo::GetQueryExpression(query);
+    return expression.IsUseFromTables();
 }
 }
 

@@ -109,7 +109,7 @@ std::string AniStringUtils::ToStd(ani_env *env, ani_string ani_str)
     }
     ani_size strSize = 0;
     auto status = env->String_GetUTF8Size(ani_str, &strSize);
-    if (ANI_OK != status) {
+    if (status != ANI_OK) {
         ZLOGI("String_GetUTF8Size failed");
         return std::string();
     }
@@ -119,7 +119,7 @@ std::string AniStringUtils::ToStd(ani_env *env, ani_string ani_str)
 
     ani_size bytesWritten = 0;
     status = env->String_GetUTF8(ani_str, utf8Buffer, strSize + 1, &bytesWritten);
-    if (ANI_OK != status) {
+    if (status != ANI_OK) {
         ZLOGI("String_GetUTF8Size failed");
         return std::string();
     }
@@ -135,7 +135,7 @@ ani_string AniStringUtils::ToAni(ani_env *env, const std::string& str)
         return nullptr;
     }
     ani_string aniStr = nullptr;
-    if (ANI_OK != env->String_NewUTF8(str.data(), str.size(), &aniStr)) {
+    if (env->String_NewUTF8(str.data(), str.size(), &aniStr) != ANI_OK) {
         ZLOGI("Unsupported ANI_VERSION_1");
         return nullptr;
     }
@@ -173,15 +173,15 @@ bool AniCreateTuple(ani_env* env, ani_ref item1, ani_ref item2, ani_tuple_value 
     ani_class tupleCls {};
     ani_method tupleCtorMethod {};
     ani_object tupleObj {};
-    if (ANI_OK != env->FindClass("std.core.Tuple2", &tupleCls)) {
+    if (env->FindClass("std.core.Tuple2", &tupleCls) != ANI_OK) {
         ZLOGE("FindClass std.core.Tuple2 failed");
         return false;
     }
-    if (ANI_OK != env->Class_FindMethod(tupleCls, "<ctor>", nullptr, &tupleCtorMethod)) {
+    if (env->Class_FindMethod(tupleCls, "<ctor>", nullptr, &tupleCtorMethod) != ANI_OK) {
         ZLOGE("Class_FindMethod ctor failed");
         return false;
     }
-    if (ANI_OK != env->Object_New(tupleCls, tupleCtorMethod, &tupleObj, item1, item2)) {
+    if (env->Object_New(tupleCls, tupleCtorMethod, &tupleObj, item1, item2) != ANI_OK) {
         ZLOGE("Object_New tupleCls failed");
         return false;
     }
@@ -189,28 +189,33 @@ bool AniCreateTuple(ani_env* env, ani_ref item1, ani_ref item2, ani_tuple_value 
     return true;
 }
 
-bool AniIsInstanceOf(ani_env* aniEnv, ani_ref aniRef, const std::string& cls_name)
+void AniExecuteFunc(ani_vm* vm, const std::function<void(ani_env*)> func)
 {
-    if (aniEnv == nullptr || aniRef == nullptr) {
-        return false;
+    if (vm == nullptr) {
+        ZLOGE("AniExecuteFunc, vm error");
+        return;
     }
-    ani_boolean isNull = false;
-    ani_boolean isUndefined = false;
-    aniEnv->Reference_IsNull(aniRef, &isNull);
-    aniEnv->Reference_IsUndefined(aniRef, &isUndefined);
-    if (isNull || isUndefined) {
-        return false;
+    ani_env *currentEnv = nullptr;
+    ani_status aniResult = vm->GetEnv(ANI_VERSION_1, &currentEnv);
+    if (aniResult == ANI_OK && currentEnv != nullptr) {
+        ZLOGI("AniExecuteFunc, env exist");
+        func(currentEnv);
+        return;
     }
-    ani_class cls;
-    if (ANI_OK != aniEnv->FindClass(cls_name.c_str(), &cls) || cls == nullptr) {
-        return false;
+
+    ani_env* newEnv = nullptr;
+    ani_options aniArgs { 0, nullptr };
+    aniResult = vm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &newEnv);
+    if (aniResult != ANI_OK || newEnv == nullptr) {
+        ZLOGE("AniExecuteFunc, AttachCurrentThread error");
+        return;
     }
-    ani_boolean ret;
-    ani_object aniObj = reinterpret_cast<ani_object>(aniRef);
-    if (ANI_OK != aniEnv->Object_InstanceOf(aniObj, cls, &ret)) {
-        return false;
+    func(newEnv);
+    aniResult = vm->DetachCurrentThread();
+    if (aniResult != ANI_OK) {
+        ZLOGE("AniExecuteFunc, DetachCurrentThread error");
+        return;
     }
-    return ret;
 }
 
 } //namespace ani_utils

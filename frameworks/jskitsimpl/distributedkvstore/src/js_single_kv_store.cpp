@@ -20,7 +20,6 @@
 #include "log_print.h"
 #include "napi_queue.h"
 #include "uv_queue.h"
-#include "kv_utils.h"
 
 using namespace OHOS::DistributedKv;
 namespace OHOS::DistributedKVStore {
@@ -150,6 +149,7 @@ napi_value JsSingleKVStore::Constructor(napi_env env)
             DECLARE_NAPI_FUNCTION("restoreEx", JsSingleKVStore::RestoreEx),
             DECLARE_NAPI_FUNCTION("deleteBackup", JsSingleKVStore::DeleteBackup),
             DECLARE_NAPI_FUNCTION("deleteBackupEx", JsSingleKVStore::DeleteBackupEx),
+            DECLARE_NAPI_FUNCTION("rekey", JsSingleKVStore::Rekey),
             DECLARE_NAPI_FUNCTION("get", JsSingleKVStore::Get),
             DECLARE_NAPI_FUNCTION("getEntries", JsSingleKVStore::GetEntries),
             DECLARE_NAPI_FUNCTION("getResultSet", JsSingleKVStore::GetResultSet),
@@ -316,6 +316,9 @@ napi_value JsSingleKVStore::OffEvent(napi_env env, napi_callback_info info)
         std::string event;
         ctxt->status = JSUtil::GetValue(env, argv[0], event);
         ZLOGI("unsubscribe to event:%{public}s", event.c_str());
+        if (argc == 1) {
+            ZLOGI("SubEvent op=off_all kit=ArkData event=%{public}s", event.c_str());
+        }
         auto handle = offEventHandlers_.find(event);
         ASSERT_BUSINESS_ERR(ctxt, handle != offEventHandlers_.end(), Status::INVALID_ARGUMENT,
             "Parameter error:offevent type must belong dataChange or syncComplete");
@@ -420,6 +423,7 @@ napi_value JsSingleKVStore::StartTransaction(napi_env env, napi_callback_info in
 {
     auto ctxt = std::make_shared<ContextBase>();
     ctxt->GetCbInfo(env, info);
+
     auto execute = [ctxt]() {
         auto& kvStore = reinterpret_cast<JsSingleKVStore*>(ctxt->native)->kvStore_;
         Status status = kvStore->StartTransaction();
@@ -764,6 +768,31 @@ napi_value JsSingleKVStore::DeleteBackupEx(napi_env env, napi_callback_info info
             ctxt->backupConfig.filePath, results);
         ZLOGD("kvStore->DeleteBackupEx return %{public}d", status);
         ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error, true) == Status::SUCCESS) ?
+            napi_ok : napi_generic_failure;
+    };
+    return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute);
+}
+
+/*
+ * [JS API Prototype]
+ * [AsyncCallback]
+ *      rekey(callback: AsyncCallback<void>):void;
+ * [Promise]
+ *      rekey(): Promise<void>;
+ */
+napi_value JsSingleKVStore::Rekey(napi_env env, napi_callback_info info)
+{
+    auto ctxt = std::make_shared<ContextBase>();
+    ctxt->GetCbInfo(env, info);
+
+    auto execute = [ctxt]() {
+        auto& kvStore = reinterpret_cast<JsSingleKVStore*>(ctxt->native)->kvStore_;
+        if (kvStore == nullptr) {
+            return;
+        }
+        Status status = kvStore->Rekey();
+        ZLOGD("kvStore->Rekey return %{public}d", status);
+        ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS) ?
             napi_ok : napi_generic_failure;
     };
     return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute);
@@ -1138,7 +1167,6 @@ napi_value JsSingleKVStore::GetResultSet(napi_env env, napi_callback_info info)
     struct GetResultSetContext : public ContextBase {
         VariantArgs va;
         JsKVStoreResultSet* resultSet = nullptr;
-        napi_ref ref = nullptr;
     };
     auto ctxt = std::make_shared<GetResultSetContext>();
     auto input = [env, ctxt](size_t argc, napi_value* argv) {
@@ -1151,7 +1179,7 @@ napi_value JsSingleKVStore::GetResultSet(napi_env env, napi_callback_info info)
         ASSERT_PERMISSION_ERR(ctxt,
             !JSUtil::IsSystemApi(statusMsg.jsApiType) ||
             reinterpret_cast<JsSingleKVStore *>(ctxt->native)->IsSystemApp(), Status::PERMISSION_DENIED, "");
-        ctxt->ref = JSUtil::NewWithRef(env, 0, nullptr, reinterpret_cast<void**>(&ctxt->resultSet),
+        ctxt->outputRef = JSUtil::NewWithRef(env, 0, nullptr, reinterpret_cast<void**>(&ctxt->resultSet),
             JsKVStoreResultSet::Constructor(env));
         ASSERT_BUSINESS_ERR(ctxt, ctxt->resultSet != nullptr, Status::INVALID_ARGUMENT,
             "Parameter error:resultSet nullptr");
@@ -1175,8 +1203,7 @@ napi_value JsSingleKVStore::GetResultSet(napi_env env, napi_callback_info info)
         ctxt->resultSet->SetSchema(isSchema);
     };
     auto output = [env, ctxt](napi_value& result) {
-        ctxt->status = napi_get_reference_value(env, ctxt->ref, &result);
-        napi_delete_reference(env, ctxt->ref);
+        ctxt->status = napi_get_reference_value(env, ctxt->outputRef, &result);
         ASSERT_STATUS(ctxt, "output kvResultSet failed");
     };
     return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute, output);
@@ -1247,6 +1274,9 @@ napi_value JsSingleKVStore::GetResultSize(napi_env env, napi_callback_info info)
         ctxt->status = JSUtil::Unwrap(env, argv[0], reinterpret_cast<void**>(&ctxt->query), JsQuery::Constructor(env));
         ASSERT_BUSINESS_ERR(ctxt, ctxt->query != nullptr, Status::INVALID_ARGUMENT,
             "Parameter error:query nullptr");
+        ctxt->status = napi_create_reference(env, argv[0], 1, &ctxt->outputRef);
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok, Status::INVALID_ARGUMENT,
+            "Parameter error:create ref failed");
     };
     ctxt->GetCbInfo(env, info, input);
     ASSERT_NULL(!ctxt->isThrowError, "GetResultSize exit");

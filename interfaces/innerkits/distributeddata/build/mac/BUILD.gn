@@ -36,6 +36,7 @@ config("distributeddatafwk_public_config") {
 
   include_dirs = [
     "${kv_store_base_path}/interfaces/innerkits/distributeddata/include",
+    "${kv_store_base_path}/frameworks/innerkitsimpl/datashare",
     "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/include",
     "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/include",
     "${kv_store_base_path}/frameworks/common",
@@ -49,11 +50,11 @@ old_source_config = [
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/distributed_kv_data_manager.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/ikvstore_client_death_observer.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/ikvstore_observer.cpp",
-  "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kv_utils.cpp",
+  "${kv_store_base_path}/frameworks/innerkitsimpl/datashare/kv_utils.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvdb_notifier_client.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvdb_notifier_stub.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvstore_client_death_observer.cpp",
-  "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvstore_datashare_bridge.cpp",
+  "${kv_store_base_path}/frameworks/innerkitsimpl/datashare/kvstore_datashare_bridge.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvstore_observer_client.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/kvstore_service_death_notifier.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatafwk/src/switch_observer_bridge.cpp",
@@ -64,10 +65,12 @@ old_source_config = [
 kvdb_source_config = [
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/backup_manager.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/convertor.cpp",
+  "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/kv_hmfs_tag_util.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/kv_types_util.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/kvdb_service_client.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/observer_bridge.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/security_manager.cpp",
+  "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/shrink_manager.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/single_store_impl.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/store_factory.cpp",
   "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/store_manager.cpp",
@@ -83,6 +86,7 @@ ohos_source_set("distributeddata_inner") {
   sources = old_source_config + kvdb_source_config
 
   sources += [
+    "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan/fdsan_mock.cpp",
     "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/auto_sync_timer_mock.cpp",
     "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/dev_manager_mock.cpp",
     "${kv_store_base_path}/frameworks/innerkitsimpl/kvdb/src/device_convertor_mock.cpp",
@@ -100,6 +104,7 @@ ohos_source_set("distributeddata_inner") {
   cflags = [
     "-Wno-c99-designator",
     "-includemac_kv_store_compat.h",
+    "-includefdsan_mock.h",
     "-fno-lto",
     "-Werror=vla",
   ]
@@ -107,6 +112,7 @@ ohos_source_set("distributeddata_inner") {
   include_dirs = [
     "${kv_store_base_path}/frameworks/common",
     "${kv_store_base_path}/frameworks/innerkitsimpl/distributeddatasvc/include",
+    "${kv_store_base_path}/kvstoremock/frameworks/native/kv/fdsan",
     "${kv_store_base_path}/kvstoremock/interfaces/mock/arkui-x/common",
     "${kv_store_base_path}/kvstoremock/interfaces/mock/arkui-x/mac/include",
     "${kv_store_base_path}/kvstoremock/interfaces/mock/mac/include",
@@ -115,6 +121,9 @@ ohos_source_set("distributeddata_inner") {
     "//commonlibrary/c_utils/base/include",
     "//foundation/filemanagement/file_api/interfaces/kits/js/src/mod_securitylabel",
     "//plugins/data/datasharepredicates/data_share",
+    "${kv_store_base_path}/frameworks/innerkitsimpl/dm",
+    "${kv_store_base_path}/frameworks/innerkitsimpl/crypt",
+    "${kv_store_base_path}/frameworks/innerkitsimpl/dms",
   ]
 
   defines = [ "IOS_PLATFORM" ]

@@ -34,7 +34,7 @@ public:
 
     int SetCloudDbSchema(const DataBaseSchema &schema) override;
 
-    int GetCloudDbSchema(std::shared_ptr<DataBaseSchema> &cloudSchema) override;
+    std::shared_ptr<DataBaseSchema> GetCloudDbSchema() override;
 
     int GetCloudTableSchema(const TableName &tableName, TableSchema &tableSchema) override;
 
@@ -122,6 +122,8 @@ public:
 
     std::pair<int, std::vector<std::string>> GetDownloadAssetRecords(const std::string &tableName,
         int64_t beginTime) override;
+
+    int WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables) override;
 private:
     std::pair<sqlite3 *, SQLiteSingleVerStorageExecutor *> GetTransactionDbHandleAndMemoryStatus(bool isWrite);
 

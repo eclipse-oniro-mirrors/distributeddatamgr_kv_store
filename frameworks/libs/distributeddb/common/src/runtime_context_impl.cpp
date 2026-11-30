@@ -66,6 +66,17 @@ RuntimeContextImpl::~RuntimeContextImpl()
         taskPoolReportsTimerId_ = 0;
     }
     StopTaskPool();
+    {
+        std::lock_guard<std::mutex> autoLock(timersLock_);
+        for (auto &item : timers_) {
+            if (item.second != nullptr) {
+                item.second->Detach(false);
+                RefObject::DecObjRef(item.second);
+                item.second = nullptr;
+            }
+        }
+        timers_.clear();
+    }
     if (mainLoop_ != nullptr) { // LCOV_EXCL_BR_LINE
         mainLoop_->Stop();
         mainLoop_->KillAndDecObjRef(mainLoop_);
@@ -175,7 +186,7 @@ int RuntimeContextImpl::GetLocalIdentity(std::string &outTarget)
     if (communicatorAggregator_ != nullptr) {
         return communicatorAggregator_->GetLocalIdentity(outTarget);
     }
-    LOGW("[RuntimeContextImpl] Get local id without communicatorAggregator");
+    LOGD("[RuntimeContextImpl] Get local id without communicatorAggregator");
     return -E_NOT_INIT;
 }
 
@@ -530,6 +541,15 @@ bool RuntimeContextImpl::IsAccessControlled() const
         return false;
     }
     return systemApiAdapter_->IsAccessControlled();
+}
+
+bool RuntimeContextImpl::IsAccessControlled(const Property &property) const
+{
+    std::lock_guard<std::recursive_mutex> autoLock(systemApiAdapterLock_);
+    if (systemApiAdapter_ == nullptr) {
+        return false;
+    }
+    return systemApiAdapter_->IsAccessControlled(property);
 }
 
 int RuntimeContextImpl::SetSecurityOption(const std::string &filePath, const SecurityOption &option) const

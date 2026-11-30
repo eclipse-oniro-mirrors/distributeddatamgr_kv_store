@@ -53,6 +53,11 @@ enum : int {
     PRAGMA_EXEC_CHECKPOINT,
     PRAGMA_CANCEL_SYNC_DEVICES,
     PRAGMA_SET_MAX_VALUE_SIZE,
+    PRAGMA_REMOVE_LOCAL_DATA_BY_KEY_PATTERN,
+    PRAGMA_SET_HIGH_PERFORMANCE_READ_MODE,
+    PRAGMA_GET_PAGE_SIZE,
+    // Parameter type is ShrinkParam*; SET is production, GET is test/diagnostics only.
+    PRAGMA_SHRINK,
 };
 
 struct PragmaSync {

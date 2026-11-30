@@ -36,7 +36,8 @@ public:
     int Close() override;
 
     std::string GetIdentifier() override;
-    int CreateDistributedTable(const std::string &tableName, TableSyncType syncType) override;
+    std::string GetDataDir() override;
+    int CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool isAsync) override;
     int RegisterLifeCycleCallback(const DatabaseLifeCycleNotifier &notifier) override;
 
     int RegisterObserverAction(const StoreObserver *observer, const RelationalObserverAction &action) override;
@@ -46,6 +47,8 @@ public:
 
     int SetTrackerTable(const TrackerSchema &schema) override;
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records) override;
+    int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut) override;
     int CleanTrackerData(const std::string &tableName, int64_t cursor) override;
 
     int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty) override;
@@ -75,6 +78,10 @@ public:
     int Sync(const CloudSyncOption &option, const SyncProcessCallback &onProcess, uint64_t taskId) override;
 
     SyncProcess GetCloudTaskStatus(uint64_t taskId) override;
+
+    int SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler) override;
+
+    int RegisterAssetDownloadFailCallback(const AssetDownloadFailCallback &callback) override;
 #endif
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE
@@ -93,12 +100,23 @@ public:
 
     int SetDistributedDbSchema(const DistributedSchema &schema, bool isForceUpgrade) override;
 
-    int RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap) override;
+    int RemoveExceptDeviceData(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows) override;
 #endif
 
     int OperateDataStatus(uint32_t dataOperator) override;
 
     int SetProperty(const Property &property) override;
+
+    int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "") override;
+
+    int SetSubscribeCursor(const DBSubscribeCursor &cursorIn) override;
+
+    int StopTask(TaskType type) override;
+
+    int SetSubscribeSchema(const SubscribeSchema &schema) override;
+
+    int SetTrackerMatrixInfo(const MatrixFileInfo &info) override;
 protected:
 
     int Pragma(int cmd, void *parameter) override;

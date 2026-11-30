@@ -33,10 +33,10 @@ static constexpr const char *FLAG_NOT_LOGIC_DELETE = "FLAG & 0x08 = 0"; // see i
 using PairStringVector = std::pair<std::vector<std::string>, std::vector<std::string>>;
 
 int SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const std::string &tableName, const VBucket &vBucket,
-    std::set<std::string> &pkSet, std::vector<Field> &assetFields, std::string &querySql)
+    const std::map<std::string, Field> &pkMap, std::vector<Field> &assetFields, std::string &querySql)
 {
-    if (assetFields.empty() && pkSet.empty()) {
-        return GetQueryLogSql(tableName, vBucket, pkSet, querySql);
+    if (assetFields.empty() && pkMap.empty()) {
+        return GetQueryLogSql(tableName, vBucket, querySql);
     }
     std::string gid;
     int errCode = CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::GID_FIELD, vBucket, gid);
@@ -45,7 +45,7 @@ int SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const std::string 
         return errCode;
     }
 
-    if (pkSet.empty() && gid.empty()) {
+    if (pkMap.empty() && gid.empty()) {
         LOGE("query log table failed because of both primary key and gid are empty.");
         return -E_CLOUD_ERROR;
     }
@@ -54,14 +54,26 @@ int SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const std::string 
     for (const auto &field : assetFields) {
         sql += ", b." + field.colName;
     }
-    for (const auto &pk : pkSet) {
-        sql += ", b." + pk;
+    for (const auto &pk : pkMap) {
+        sql += ", b." + pk.first;
     }
     sql += CloudStorageUtils::GetLeftJoinLogSql(tableName) + " WHERE ";
     if (!gid.empty()) {
         sql += " a.cloud_gid = ? or ";
     }
     sql += "a.hash_key = ?";
+    if (!pkMap.empty() && CloudStorageUtils::IsDownloadDataContainsPrimaryKey(vBucket, pkMap)) {
+        sql += " or a.data_key = (select _rowid_ from '" + tableName + "' where ";
+        bool first = true;
+        for (const auto &pk : pkMap) {
+            if (!first) {
+                sql += " and ";
+            }
+            sql += pk.first + " = ?";
+            first = false;
+        }
+        sql += ")";
+    }
     querySql = sql;
     return E_OK;
 }
@@ -142,10 +154,9 @@ int SQLiteSingleVerRelationalStorageExecutor::FillCloudAssetForDownload(const Ta
         return errCode;
     }
     std::vector<Field> assetsField;
-    errCode = CloudStorageUtils::GetAssetFieldsFromSchema(tableSchema, vBucket, assetsField);
-    if (errCode != E_OK) {
-        LOGE("No assets need to be filled.");
-        return errCode;
+    CloudStorageUtils::GetAssetFieldsFromSchema(tableSchema, vBucket, assetsField);
+    if (assetsField.empty()) {
+        return E_OK;
     }
     CloudStorageUtils::ChangeAssetsOnVBucketToAsset(vBucket, assetsField);
 
@@ -1132,12 +1143,13 @@ int SQLiteSingleVerRelationalStorageExecutor::CleanAssetId(const std::string &ta
     for (const auto &fieldInfo : fieldInfos) {
         if (fieldInfo.IsAssetType()) {
             Assets assets;
-            errCode = GetAssetOnTable(tableName, fieldInfo.GetFieldName(), dataKeys, assets);
+            std::vector<int64_t> dataKeysOut;
+            errCode = GetAssetOnTable(tableName, fieldInfo.GetFieldName(), dataKeys, dataKeysOut, assets);
             if (errCode != E_OK) {
                 LOGE("[Storage Executor] failed to get cloud asset on table, %d.", errCode);
                 return errCode;
             }
-            errCode = UpdateAssetIdOnUserTable(tableName, fieldInfo.GetFieldName(), dataKeys, assets);
+            errCode = UpdateAssetIdOnUserTable(tableName, fieldInfo.GetFieldName(), dataKeysOut, assets);
             if (errCode != E_OK) {
                 LOGE("[Storage Executor] failed to save clean asset id on table, %d.", errCode);
                 return errCode;
@@ -1306,7 +1318,7 @@ std::pair<int, uint32_t> SQLiteSingleVerRelationalStorageExecutor::GetAssetsByGi
             if (errCode != E_OK) {
                 break;
             }
-            errCode = PutVBucketByType(assets, field, cloudValue);
+            errCode = SQLiteRelationalUtils::PutVBucketByType(assets, field, cloudValue);
             if (errCode != E_OK) {
                 break;
             }
@@ -1705,8 +1717,11 @@ int64_t SQLiteSingleVerRelationalStorageExecutor::GetDataFlag()
     return static_cast<int64_t>(flag);
 }
 
-std::string SQLiteSingleVerRelationalStorageExecutor::GetUpdateDataFlagSql(const VBucket &data)
+std::string SQLiteSingleVerRelationalStorageExecutor::GetUpdateDataFlagSql(OpType opType, const VBucket &data)
 {
+    if (opType == OpType::INTEGRATE) {
+        return "flag = flag";
+    }
     std::string retentionFlag = "flag = (flag & " +
                                 std::to_string(static_cast<uint32_t>(LogInfoFlag::FLAG_DEVICE_CLOUD_INCONSISTENCY) |
                                                static_cast<uint32_t>(LogInfoFlag::FLAG_ASSET_DOWNLOADING_FOR_ASYNC)) +
@@ -1731,28 +1746,10 @@ std::string SQLiteSingleVerRelationalStorageExecutor::GetDev()
 std::vector<Field> SQLiteSingleVerRelationalStorageExecutor::GetUpdateField(const VBucket &vBucket,
     const TableSchema &tableSchema)
 {
-    std::set<std::string> useFields;
-    std::vector<Field> fields;
     if (putDataMode_ == PutDataMode::SYNC) {
-        for (const auto &field : tableSchema.fields) {
-            useFields.insert(field.colName);
-        }
-        fields = tableSchema.fields;
-    } else {
-        for (const auto &field : vBucket) {
-            if (field.first.empty() || field.first[0] == '#') {
-                continue;
-            }
-            useFields.insert(field.first);
-        }
-        for (const auto &field : tableSchema.fields) {
-            if (useFields.find(field.colName) == useFields.end()) {
-                continue;
-            }
-            fields.push_back(field);
-        }
+        return SQLiteRelationalUtils::GetSaveSyncField(vBucket, tableSchema, false);
     }
-    return fields;
+    return SQLiteRelationalUtils::GetUserUpdateField(vBucket, tableSchema);
 }
 
 int SQLiteSingleVerRelationalStorageExecutor::UpdateRecordFlag(const std::string &tableName, const std::string &sql,
@@ -1919,7 +1916,7 @@ int SQLiteSingleVerRelationalStorageExecutor::GetRecordFromStmt(sqlite3_stmt *st
         if (errCode != E_OK) {
             break;
         }
-        errCode = PutVBucketByType(record, field, cloudValue);
+        errCode = SQLiteRelationalUtils::PutVBucketByType(record, field, cloudValue);
         if (errCode != E_OK) {
             break;
         }
@@ -1961,12 +1958,6 @@ int SQLiteSingleVerRelationalStorageExecutor::BindShareValueToInsertLogStatement
         LOGE("Bind shareUri to insert log statement failed, %d", errCode);
     }
     return errCode;
-}
-
-void SQLiteSingleVerRelationalStorageExecutor::CheckAndCreateTrigger(const TableInfo &table)
-{
-    auto tableManager = std::make_unique<SimpleTrackerLogTableManager>();
-    tableManager->CheckAndCreateTrigger(dbHandle_, table, "");
 }
 
 void SQLiteSingleVerRelationalStorageExecutor::ClearLogOfMismatchedData(const std::string &tableName)
@@ -2023,6 +2014,15 @@ int SQLiteSingleVerRelationalStorageExecutor::RecoverNullExtendLogInner(const st
     return SQLiteRelationalUtils::ExecuteListAction(actions);
 }
 
+int SQLiteSingleVerRelationalStorageExecutor::GetLocalDataByRowid(const TableInfo &table,
+    const TableSchema &tableSchema, DataInfoWithLog &dataInfoWithLog) const
+{
+    if (!dataInfoWithLog.isQueryLocalData || dataInfoWithLog.logInfo.dataKey == -1) { // -1 means local not exist
+        return E_OK;
+    }
+    return SQLiteRelationalUtils::GetLocalDataByRowid(dbHandle_, table, tableSchema, dataInfoWithLog);
+}
+
 int SQLiteSingleVerRelationalStorageExecutor::CleanTableTmpMsg(const std::vector<std::string> &tableNameList)
 {
     int errCode = E_OK;
@@ -2074,21 +2074,6 @@ int SQLiteSingleVerRelationalStorageExecutor::UpdateHashKeyBeforePutCloudData(co
         }
     }
     return E_OK;
-}
-
-bool SQLiteSingleVerRelationalStorageExecutor::CheckUpdateHashKeyCondition(const VBucket &vBucket, const OpType op,
-    const Key &hashKey) const
-{
-    // if the hashKey exists, it needs to be updated during insertion
-    if ((op == OpType::INSERT && hashKey.empty()) || op == OpType::DELETE) {
-        return false;
-    }
-    bool isDeleted = false;
-    (void)CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::DELETE_FIELD, vBucket, isDeleted);
-    std::string gid;
-    (void)CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::GID_FIELD, vBucket, gid);
-    // if DELETE_FIELD is not present, it indicates tha the data is not deleted. deleted data cannot be updated
-    return !isDeleted && !gid.empty();
 }
 
 int SQLiteSingleVerRelationalStorageExecutor::CalculateAndCompareHashKey(const VBucket &vBucket,

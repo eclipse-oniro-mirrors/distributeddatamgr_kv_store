@@ -15,16 +15,32 @@
 
 #include <gtest/gtest.h>
 
+#include <clocale>
+#include <cstdio>
+#include <set>
+#include <thread>
+
+#include "securec.h"
+
 #include "db_errno.h"
 #include "db_common.h"
+#include "db_constant.h"
+#include "value_hash_calc.h"
+#include "data_compression.h"
 #include "distributeddb_data_generate_unit_test.h"
+#include "kvdb_manager.h"
 #include "kvdb_properties.h"
 #include "lock_status_observer.h"
 #include "log_print.h"
+#include "performance_analysis.h"
 #include "platform_specific.h"
+#include "runtime_config.h"
+#include "runtime_context.h"
+#include "storage_engine_manager.h"
 #include "task_queue.h"
 #include "time_tick_monitor.h"
 #include "user_change_monitor.h"
+#include "relational_store_instance.h"
 #include "relationaldb_properties.h"
 #include "schema_utils.h"
 
@@ -46,12 +62,24 @@ namespace {
     auto g_kvNbDelegateCallback = bind(&DistributedDBToolsUnitTest::KvStoreNbDelegateCallback,
         std::placeholders::_1, std::placeholders::_2, std::ref(g_kvDelegateStatus), std::ref(g_kvNbDelegatePtr));
 
+    // Constants for Logger tests
+    constexpr int LOGGER_THREAD_COUNT_LOW = 20;
+    constexpr int LOGGER_REPEAT_COUNT = 10;
+    constexpr int LOGGER_TEST_LINE_NUMBER = 100;
+    constexpr int LOGGER_DELETE_THREAD_RATIO = 3;
+
 class DistributedDBCommonTest : public testing::Test {
 public:
     static void SetUpTestCase(void);
     static void TearDownTestCase(void);
     void SetUp();
     void TearDown();
+    void SetInstanceDestroyedFalse()
+    {
+        KvDBManager::SetInstanceDestroyed(false);
+        StorageEngineManager::SetInstanceDestroyed(false);
+        Logger::SetInstanceDestroyed(false);
+    }
 };
 
 void DistributedDBCommonTest::SetUpTestCase(void)
@@ -61,7 +89,9 @@ void DistributedDBCommonTest::SetUpTestCase(void)
     g_mgr.SetKvStoreConfig(g_config);
 }
 
-void DistributedDBCommonTest::TearDownTestCase(void) {}
+void DistributedDBCommonTest::TearDownTestCase()
+{
+}
 
 void DistributedDBCommonTest::SetUp(void)
 {
@@ -74,6 +104,8 @@ void DistributedDBCommonTest::TearDown(void)
     if (DistributedDBToolsUnitTest::RemoveTestDbFiles(g_testDir) != 0) {
         LOGI("rm test db files error!");
     }
+    // set the instance destroyed flag to false, for next test case
+    SetInstanceDestroyedFalse();
 }
 
 /**
@@ -957,5 +989,510 @@ HWTEST_F(DistributedDBCommonTest, PropertiesTest002, TestSize.Level0)
     const auto &copyProperties = properties2;
     properties2 = copyProperties;
     EXPECT_EQ(isEncrypted, properties2.IsEncrypted());
+}
+
+/**
+ * @tc.name: LoggerInstanceDestroyedFlagTest
+ * @tc.desc: Test instanceDestroyed atomic flag behavior.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerInstanceDestroyedFlagTest, TestSize.Level1)
+{
+    // Get instance - should not be destroyed
+    auto logger = Logger::GetInstance();
+    ASSERT_NE(logger, nullptr);
+
+    // Delete instance - should set destroyed flag
+    Logger::DeleteInstance();
+
+    // Get new instance after deletion
+    auto newLogger = Logger::GetInstance();
+    ASSERT_EQ(newLogger, nullptr);
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: LoggerLogAfterDestroyTest
+ * @tc.desc: Test Log function after instance is destroyed.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerLogAfterDestroyTest, TestSize.Level1)
+{
+    // Create and destroy instance
+    auto logger = Logger::GetInstance();
+    ASSERT_NE(logger, nullptr);
+    Logger::DeleteInstance();
+
+    // Log calls after DeleteInstance should be safe (early return)
+    // This simulates process exit scenario
+    Logger::Log(Logger::Level::LEVEL_INFO, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER,
+        "Test message after destroy");
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: LoggerConcurrentDeleteAndLogTest
+ * @tc.desc: Test concurrent DeleteInstance and Log calls.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerConcurrentDeleteAndLogTest, TestSize.Level1)
+{
+    // Create instance
+    auto logger = Logger::GetInstance();
+    ASSERT_NE(logger, nullptr);
+
+    std::vector<std::thread> threads;
+    const int threadCount = LOGGER_THREAD_COUNT_LOW;
+
+    // Launch mixed operations: some threads delete, some log
+    for (int i = 0; i < threadCount; ++i) {
+        if (i % LOGGER_DELETE_THREAD_RATIO == 0) {
+            // Delete threads
+            threads.emplace_back([]() {
+                Logger::DeleteInstance();
+            });
+        } else {
+            // Log threads
+            threads.emplace_back([]() {
+                Logger::Log(Logger::Level::LEVEL_INFO, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER,
+                    "Test message in concurrent scenario");
+            });
+        }
+    }
+
+    // Wait for all threads
+    for (auto &thread : threads) {
+        thread.join();
+    }
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: LoggerRecreateAfterDestroyTest
+ * @tc.desc: Test Logger recreation after destruction.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerRecreateAfterDestroyTest, TestSize.Level1)
+{
+    // First instance
+    auto logger1 = Logger::GetInstance();
+    ASSERT_NE(logger1, nullptr);
+
+    // Destroy
+    Logger::DeleteInstance();
+    Logger::SetInstanceDestroyed(false);
+
+    // Recreate
+    auto logger2 = Logger::GetInstance();
+    ASSERT_NE(logger2, nullptr);
+
+    // Verify they are different instances
+    EXPECT_NE(logger1, logger2);
+
+    // Recreate again
+    Logger::DeleteInstance();
+    Logger::SetInstanceDestroyed(false);
+    auto logger3 = Logger::GetInstance();
+    ASSERT_NE(logger3, nullptr);
+
+    // Verify logger2 and logger3 are different
+    EXPECT_NE(logger2, logger3);
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: LoggerGetInstanceNullptrCheckTest
+ * @tc.desc: Test GetInstance returns valid pointer after initialization.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerGetInstanceNullptrCheckTest, TestSize.Level1)
+{
+    // Get instance should not return nullptr
+    auto logger = Logger::GetInstance();
+    ASSERT_NE(logger, nullptr);
+
+    // Multiple calls should also not return nullptr
+    for (int i = 0; i < LOGGER_REPEAT_COUNT; ++i) {
+        auto checkLogger = Logger::GetInstance();
+        EXPECT_NE(checkLogger, nullptr);
+        EXPECT_EQ(logger, checkLogger);
+    }
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: LoggerLogWithNullLoggerTest
+ * @tc.desc: Test Log function handles null logger gracefully.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCommonTest, LoggerLogWithNullLoggerTest, TestSize.Level1)
+{
+    // Create instance first to ensure proper initialization
+    auto logger = Logger::GetInstance();
+    ASSERT_NE(logger, nullptr);
+
+    // Delete and simulate destroyed state
+    Logger::DeleteInstance();
+
+    // These log calls should be safe (early return on destroyed check)
+    Logger::Log(Logger::Level::LEVEL_DEBUG, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER, "Debug message");
+    Logger::Log(Logger::Level::LEVEL_INFO, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER, "Info message");
+    Logger::Log(Logger::Level::LEVEL_WARN, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER, "Warn message");
+    Logger::Log(Logger::Level::LEVEL_ERROR, "TestTag", "TestFunc", LOGGER_TEST_LINE_NUMBER, "Error message");
+
+    // Cleanup
+    Logger::DeleteInstance();
+}
+
+/**
+ * @tc.name: KvDBManagerDeleteInstance001
+ * @tc.desc: Test KvDBManager DeleteInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, KvDBManagerDeleteInstance001, TestSize.Level0)
+{
+    auto inst = KvDBManager::GetInstance();
+    ASSERT_NE(inst, nullptr);
+    KvDBManager::DeleteInstance();
+    SetInstanceDestroyedFalse();
+    
+    auto inst2 = KvDBManager::GetInstance();
+    ASSERT_NE(inst2, nullptr);
+    KvDBManager::DeleteInstance();
+    KvDBManager::DeleteInstance();
+}
+
+/**
+ * @tc.name: KvDBManagerDeleteInstance002
+ * @tc.desc: Test KvDBManager concurrent delete and getInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, KvDBManagerDeleteInstance002, TestSize.Level0)
+{
+    auto inst = KvDBManager::GetInstance();
+    ASSERT_NE(inst, nullptr);
+
+    std::vector<std::thread> threads;
+    for (int i = 0; i < LOGGER_THREAD_COUNT_LOW; ++i) {
+        if (i % LOGGER_DELETE_THREAD_RATIO == 0) {
+            threads.emplace_back([]() {
+                KvDBManager::DeleteInstance();
+            });
+        } else {
+            threads.emplace_back([]() {
+                KvDBManager::GetInstance();
+            });
+        }
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    KvDBManager::DeleteInstance();
+}
+
+/**
+ * @tc.name: RelationalStoreInstanceDeleteInstance001
+ * @tc.desc: Test RelationalStoreInstance DeleteInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RelationalStoreInstanceDeleteInstance001, TestSize.Level0)
+{
+    auto *inst = RelationalStoreInstance::GetInstance();
+    ASSERT_NE(inst, nullptr);
+    RelationalStoreInstance::DeleteInstance();
+
+    auto *inst2 = RelationalStoreInstance::GetInstance();
+    ASSERT_NE(inst2, nullptr);
+    RelationalStoreInstance::DeleteInstance();
+    RelationalStoreInstance::DeleteInstance();
+}
+
+/**
+ * @tc.name: RelationalStoreInstanceDeleteInstance002
+ * @tc.desc: Test RelationalStoreInstance concurrent delete and getInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RelationalStoreInstanceDeleteInstance002, TestSize.Level0)
+{
+    auto *inst = RelationalStoreInstance::GetInstance();
+    ASSERT_NE(inst, nullptr);
+
+    std::vector<std::thread> threads;
+    for (int i = 0; i < LOGGER_THREAD_COUNT_LOW; ++i) {
+        if (i % LOGGER_DELETE_THREAD_RATIO == 0) {
+            threads.emplace_back([]() {
+                RelationalStoreInstance::DeleteInstance();
+            });
+        } else {
+            threads.emplace_back([]() {
+                RelationalStoreInstance::GetInstance();
+            });
+        }
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    RelationalStoreInstance::DeleteInstance();
+}
+
+/**
+ * @tc.name: RuntimeContextDeleteInstance001
+ * @tc.desc: Test RuntimeContext DeleteInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RuntimeContextDeleteInstance001, TestSize.Level0)
+{
+    auto inst = RuntimeContext::GetInstance();
+    ASSERT_NE(inst, nullptr);
+    RuntimeContext::DeleteInstance();
+    SetInstanceDestroyedFalse();
+
+    auto inst2 = RuntimeContext::GetInstance();
+    ASSERT_NE(inst2, nullptr);
+    RuntimeContext::DeleteInstance();
+    RuntimeContext::DeleteInstance();
+}
+
+/**
+ * @tc.name: RuntimeContextDeleteInstance002
+ * @tc.desc: Test RuntimeContext ConcurrentDelete And GetInstance
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RuntimeContextDeleteInstance002, TestSize.Level0)
+{
+    auto inst = RuntimeContext::GetInstance();
+    ASSERT_NE(inst, nullptr);
+
+    std::vector<std::thread> threads;
+    for (int i = 0; i < LOGGER_THREAD_COUNT_LOW; ++i) {
+        if (i % LOGGER_DELETE_THREAD_RATIO == 0) {
+            threads.emplace_back([]() {
+                RuntimeContext::DeleteInstance();
+            });
+        } else {
+            threads.emplace_back([]() {
+                RuntimeContext::GetInstance();
+            });
+        }
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    RuntimeContext::DeleteInstance();
+}
+
+/**
+ * @tc.name: RuntimeContextClean001
+ * @tc.desc: Test RuntimeContext clean
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RuntimeContextClean001, TestSize.Level0)
+{
+    auto runtimeCtx = RuntimeContext::GetInstance();
+    ASSERT_NE(runtimeCtx, nullptr);
+    auto kvdbMgr = KvDBManager::GetInstance();
+    ASSERT_NE(kvdbMgr, nullptr);
+    int errCode = E_OK;
+    KvDBProperties property;
+    property.SetStringProp(KvDBProperties::DATA_DIR, g_testDir);
+    property.SetStringProp(KvDBProperties::STORE_ID, "RuntimeContextClean001");
+    property.SetIntProp(KvDBProperties::DATABASE_TYPE, KvDBProperties::SINGLE_VER_TYPE_SQLITE);
+    StorageEngine *storageEngine = StorageEngineManager::GetStorageEngine(property, errCode);
+    ASSERT_EQ(errCode, E_OK);
+    ASSERT_NE(storageEngine, nullptr);
+    StorageEngineManager::ReleaseStorageEngine(storageEngine);
+    RuntimeConfig::Clean();
+    SetInstanceDestroyedFalse();
+
+    auto runtimeCtx2 = RuntimeContext::GetInstance();
+    ASSERT_NE(runtimeCtx2, nullptr);
+    auto kvdbMgr2 = KvDBManager::GetInstance();
+    ASSERT_NE(kvdbMgr2, nullptr);
+    int errCode2 = E_OK;
+    StorageEngine *storageEngine2 = StorageEngineManager::GetStorageEngine(property, errCode2);
+    ASSERT_EQ(errCode2, E_OK);
+    ASSERT_NE(storageEngine2, nullptr);
+    StorageEngineManager::ReleaseStorageEngine(storageEngine2);
+    RuntimeConfig::Clean();
+}
+
+/**
+ * @tc.name: RuntimeContextClean002
+ * @tc.desc: Test RuntimeContext clean before closeKvStore
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, RuntimeContextClean002, TestSize.Level0)
+{
+    std::string storeId = "RuntimeContextClean002";
+    KvStoreNbDelegate::Option option = {true, false, false};
+    option.isNeedIntegrityCheck = true;
+    g_mgr.GetKvStore(storeId, option, g_kvNbDelegateCallback);
+    ASSERT_TRUE(g_kvNbDelegatePtr != nullptr);
+    EXPECT_TRUE(g_kvDelegateStatus == OK);
+
+    g_mgr.CloseKvStore(g_kvNbDelegatePtr);
+    g_mgr.DeleteKvStore(storeId);
+    RuntimeConfig::Clean();
+}
+
+/**
+ * @tc.name: CleanConcurrent001
+ * @tc.desc: Test RuntimeContext clean concurrent
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCommonTest, CleanConcurrent001, TestSize.Level0)
+{
+    auto inst = RuntimeContext::GetInstance();
+    ASSERT_NE(inst, nullptr);
+
+    std::vector<std::thread> threads;
+    for (int i = 0; i < LOGGER_THREAD_COUNT_LOW; ++i) {
+        if (i % LOGGER_DELETE_THREAD_RATIO == 0) {
+            threads.emplace_back([]() {
+                RuntimeConfig::Clean();
+            });
+        } else {
+            threads.emplace_back([]() {
+                RuntimeContext::GetInstance();
+            });
+        }
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    RuntimeConfig::Clean();
+}
+
+/**
+ * @tc.name: CalHash001
+ * @tc.desc: Test hashvalue calculation correctness
+ * @tc.type: FUNC
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCommonTest, CalHash001, TestSize.Level0)
+{
+    const std::string input = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const std::string expect = "55096575e898b352eb40de70e586ecfff8837d05f1cedc80dc3d7b48583d4ce6";
+
+    std::vector<uint8_t> inputVec(input.begin(), input.end());
+    std::vector<uint8_t> hashvec;
+    int errCode = DBCommon::CalcValueHash(inputVec, hashvec);
+    EXPECT_EQ(errCode, E_OK);
+
+    // 转 hex与期望值比对
+    std::string hashHex;
+    for (uint8_t byte : hashvec) {
+        char buf[3];
+        (void)snprintf_s(buf, sizeof(buf), sizeof(buf) - 1, "%02x", byte);
+        hashHex += buf;
+    }
+    EXPECT_EQ(hashHex, expect);
+}
+
+/**
+ * @tc.name: CaseTransferWithHighByteUtf8001
+ * @tc.desc: Test ToLowerCase/ToUpperCase with UTF-8 strings containing high-bit bytes (>= 0x80)
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, CaseTransferWithHighByteUtf8001, TestSize.Level1)
+{
+    // Regression test for the signed char UB fix: high-bit bytes used to reach
+    // std::tolower/std::toupper as negative ints (out-of-range ctype table lookup).
+    // Pin the locale so the "high bytes are preserved" expectation is explicit.
+    (void)setlocale(LC_CTYPE, "C");
+
+    // UTF-8 strings containing bytes >= 0x80 ("你好世界" and mixed ASCII + high-bit bytes)
+    const std::string utf8Str = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C";
+    const std::string mixedStr = "AbC\xC3\x89\xE4\xBD\xA0xYz123";
+
+    // Must not crash (also verified under sanitizers); under the "C" locale high-bit
+    // bytes have no case mapping and are preserved as-is
+    EXPECT_EQ(DBCommon::ToLowerCase(utf8Str), utf8Str);
+    EXPECT_EQ(DBCommon::ToUpperCase(utf8Str), utf8Str);
+
+    // ASCII part is converted, high-bit part is preserved
+    EXPECT_EQ(DBCommon::ToLowerCase(mixedStr), "abc\xC3\x89\xE4\xBD\xA0xyz123");
+    EXPECT_EQ(DBCommon::ToUpperCase(mixedStr), "ABC\xC3\x89\xE4\xBD\xA0XYZ123");
+
+    // Repeated conversion is idempotent, results stay stable
+    EXPECT_EQ(DBCommon::ToLowerCase(DBCommon::ToLowerCase(mixedStr)), DBCommon::ToLowerCase(mixedStr));
+    EXPECT_EQ(DBCommon::ToUpperCase(DBCommon::ToUpperCase(mixedStr)), DBCommon::ToUpperCase(mixedStr));
+}
+
+/**
+ * @tc.name: CaseInsensitiveComparatorWithHighByteUtf8001
+ * @tc.desc: Test CaseInsensitiveComparator stability with high-bit UTF-8 bytes
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, CaseInsensitiveComparatorWithHighByteUtf8001, TestSize.Level1)
+{
+    (void)setlocale(LC_CTYPE, "C");
+
+    const std::string utf8Str = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C";
+    CaseInsensitiveComparator comparator;
+
+    // A string never compares "less" than itself and the result is stable across calls
+    EXPECT_FALSE(comparator(utf8Str, utf8Str));
+    EXPECT_EQ(comparator(utf8Str, utf8Str), comparator(utf8Str, utf8Str));
+
+    // Deterministic ordering under the "C" locale: std::string comparison follows unsigned
+    // char semantics, so a leading high-bit byte (0xE4) always sorts after any ASCII letter
+    EXPECT_FALSE(comparator(utf8Str, std::string("abc")));
+    EXPECT_TRUE(comparator(std::string("abc"), utf8Str));
+
+    // Usable as an associative container comparator with high-bit keys without crashing;
+    // ASCII keys differing only in case collapse to one entry
+    std::set<std::string, CaseInsensitiveComparator> caseInsensitiveSet;
+    caseInsensitiveSet.insert(utf8Str);
+    caseInsensitiveSet.insert("ABC");
+    caseInsensitiveSet.insert("abc");
+    ASSERT_EQ(caseInsensitiveSet.size(), static_cast<size_t>(2));
+    EXPECT_NE(caseInsensitiveSet.find(utf8Str), caseInsensitiveSet.end());
+    EXPECT_NE(caseInsensitiveSet.find("aBc"), caseInsensitiveSet.end());
+}
+
+/**
+ * @tc.name: HighByteInputValidation001
+ * @tc.desc: Test alnum and schema field name checks safely reject strings containing high-bit bytes
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, HighByteInputValidation001, TestSize.Level1)
+{
+    (void)setlocale(LC_CTYPE, "C");
+
+    const std::string mixedStr = "AbC\xC3\x89\xE4\xBD\xA0xYz123";
+
+    // High-bit bytes are not alnum/underscore: rejected without crash or misjudgement
+    EXPECT_FALSE(DBCommon::CheckIsAlnumOrUnderscore(mixedStr));
+    EXPECT_TRUE(DBCommon::CheckIsAlnumOrUnderscore("Abc_123"));
+
+    // Schema field names containing high-bit bytes are rejected with a parse error
+    EXPECT_EQ(SchemaUtils::CheckFieldName(mixedStr), -E_SCHEMA_PARSE_FAIL);
+    EXPECT_EQ(SchemaUtils::CheckFieldName("legal_name1"), E_OK);
 }
 }

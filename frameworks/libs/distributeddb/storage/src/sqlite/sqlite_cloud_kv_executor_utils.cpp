@@ -92,7 +92,7 @@ void SqliteCloudKvExecutorUtils::UpdateBeginTime(SQLiteSingleVerContinueToken &t
         token.SetNextBeginTime("", maxTimeStamp);
         return;
     }
-    LOGW("[SqliteCloudKvExecutorUtils] The start time of the database has not been updated.");
+    LOGD("[SqliteCloudKvExecutorUtils] The start time of the database has not been updated.");
 }
 
 int SqliteCloudKvExecutorUtils::GetCloudDataForSync(const CloudSyncConfig &config, const CloudUploadRecorder &recorder,
@@ -125,7 +125,8 @@ int SqliteCloudKvExecutorUtils::GetCloudDataForSync(const CloudSyncConfig &confi
         }
     }
 
-    if (CloudStorageUtils::IsGetCloudDataContinue(stepNum, totalSize, config.maxUploadSize, config.maxUploadCount)) {
+    if (CloudStorageUtils::IsGetCloudDataContinue(stepNum, totalSize, config.maxUploadSize.value_or(0),
+        config.maxUploadCount.value_or(0))) {
         errCode = CloudStorageUtils::IdentifyCloudType(recorder, cloudDataResult, data, log, extraLog);
     } else {
         errCode = -E_UNFINISHED;
@@ -1157,7 +1158,7 @@ std::pair<int, int64_t> SqliteCloudKvExecutorUtils::CountAllCloudData(const DBPa
             return res;
         }
         // count no use watermark
-        auto [err, cnt] = helper.BindCountKvCloudDataStatement(param.first, param.second, 0u, user, stmt);
+        auto [err, cnt] = helper.BindCountKvCloudDataStatement(param.first, param.second, typeVec[i], user, stmt);
         if (err != E_OK) {
             return { err, 0 };
         }

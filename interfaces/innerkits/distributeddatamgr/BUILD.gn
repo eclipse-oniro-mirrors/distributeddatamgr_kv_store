@@ -12,6 +12,7 @@
 # limitations under the License.
 import("//build/ohos.gni")
 import("//foundation/distributeddatamgr/kv_store/kv_store.gni")
+import("//foundation/distributeddatamgr/kv_store/kv_store_deps.gni")
 
 group("build_module") {
   deps = []
@@ -35,6 +36,7 @@ config("data_mgr_public_config") {
 
 ohos_shared_library("distributeddata_mgr") {
   branch_protector_ret = "pac_ret"
+  branch_protector_frt = "bti"
   sanitize = {
     ubsan = true
     boundary_sanitize = true
@@ -47,16 +49,25 @@ ohos_shared_library("distributeddata_mgr") {
     "../../../frameworks/innerkitsimpl/distributeddatasvc/src/distributed_data_mgr.cpp",
     "../../../frameworks/innerkitsimpl/distributeddatasvc/src/kvstore_data_service_mgr.cpp",
   ]
-  cflags = [
-    "-Wno-c99-designator",
+  cflags_cc = [
+    "-flto",
+    "-fvisibility=hidden",
+    "-Os",
     "-Werror=vla",
+    "-Wno-c99-designator",
   ]
+  ldflags = [ "-Wl,--exclude-libs,ALL" ]
+  deps = []
+  deps += deps_hilog
+  deps += deps_ipc_core
+  deps += deps_samgr
+
   external_deps = [
     "c_utils:utils",
-    "hilog:libhilog",
-    "ipc:ipc_core",
-    "samgr:samgr_proxy",
   ]
+  external_deps += external_deps_hilog
+  external_deps += external_deps_ipc_core
+  external_deps += external_deps_samgr
   public_configs = [ ":data_mgr_public_config" ]
   innerapi_tags = [ "platformsdk" ]
   subsystem_name = "distributeddatamgr"

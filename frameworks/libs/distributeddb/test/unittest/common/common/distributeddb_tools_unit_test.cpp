@@ -22,11 +22,9 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <locale>
-#include <openssl/rand.h>
 #include <random>
 #include <set>
 #include <sys/types.h>
-
 #include "cloud/cloud_db_constant.h"
 #include "cloud/cloud_db_sync_utils_test.h"
 #include "cloud/cloud_db_types.h"
@@ -47,6 +45,7 @@
 using namespace DistributedDB;
 
 namespace DistributedDBUnitTest {
+DistributedDB::DBStatus DistributedDBToolsUnitTest::expectSyncStatus_ = OK;
 namespace {
     const std::string CREATE_LOCAL_TABLE_SQL =
         "CREATE TABLE IF NOT EXISTS local_data(" \
@@ -280,14 +279,24 @@ void DistributedDBToolsUnitTest::GetRandomKeyValue(std::vector<uint8_t> &value, 
     uint32_t randSize = 0;
     if (defaultSize == 0) {
         uint8_t simSize = 0;
-        RAND_bytes(&simSize, 1);
-        randSize = (simSize == 0) ? 1 : simSize;
+        int ret = DBCommon::GetRandomBytes(&simSize, 1);
+        if (ret != E_OK) {
+            randSize = 1;
+        } else {
+            randSize = (simSize == 0) ? 1 : simSize;
+        }
     } else {
         randSize = defaultSize;
     }
-
     value.resize(randSize);
-    RAND_bytes(value.data(), randSize);
+    const int maxRetry = 3;
+    int ret = DBCommon::GetRandomBytes(value.data(), randSize);
+    for (int i = 0; ret != E_OK && i < maxRetry; ++i) {
+        ret = DBCommon::GetRandomBytes(value.data(), randSize);
+    }
+    if (ret != E_OK) {
+        LOGE("[DistributedDBToolsUnitTest] GetRandomBytes failed after retry, value is all-zero");
+    }
 }
 
 bool DistributedDBToolsUnitTest::IsValueEqual(const DistributedDB::Value &read, const DistributedDB::Value &origin)
@@ -630,7 +639,7 @@ void DistributedDBToolsUnitTest::BlockSync(RelationalStoreDelegate &delegate, co
         statusMap = devicesMap;
     };
     DBStatus callStatus = delegate.Sync(devices, syncMode, query, callBack, true);
-    EXPECT_EQ(callStatus, OK);
+    EXPECT_EQ(callStatus, expectSyncStatus_);
     QueryExpression queryExpression = GetQueryInfo::GetQueryExpression(query);
     std::vector<std::string> syncTables;
     if (queryExpression.IsUseFromTables()) {
@@ -1633,6 +1642,11 @@ DistributedDB::Entry DistributedDBToolsUnitTest::GetK2V2()
     entry.key = {'k', '2'};
     entry.value = {'v', '2'};
     return entry;
+}
+
+void DistributedDBToolsUnitTest::SetExpectSyncStatus(DistributedDB::DBStatus expectStatus)
+{
+    expectSyncStatus_ = expectStatus;
 }
 
 std::pair<int, uint64_t> RelationalTestUtils::GetMaxTimestamp(sqlite3 *db, const std::string &oriTable)

@@ -21,6 +21,7 @@
 #include <optional>
 #include "distributeddb/result_set.h"
 #include "cloud/cloud_store_types.h"
+#include "cloud/icloud_conflict_handler.h"
 #include "cloud/icloud_db.h"
 #include "cloud/icloud_data_translate.h"
 #include "cloud/iAssetLoader.h"
@@ -29,6 +30,7 @@
 #include "store_observer.h"
 
 namespace DistributedDB {
+
 class RelationalStoreDelegate {
 public:
     DB_API virtual ~RelationalStoreDelegate() = default;
@@ -44,6 +46,7 @@ public:
         DistributedTableMode tableMode = DistributedTableMode::SPLIT_BY_DEVICE;
         bool isNeedCompressOnSync = false;
         uint8_t compressionRate = 100; // Valid in [1, 100]
+        bool skipMetadataTable = false; // Whether to skip creating metadata table
     };
 
     struct StoreConfig {
@@ -182,6 +185,16 @@ public:
         return OK;
     }
 
+    DB_API virtual DBStatus SetSubscribeSchema([[gnu::unused]] const SubscribeSchema &schema)
+    {
+        return OK;
+    };
+
+    DB_API virtual DBStatus SetTrackerMatrixInfo([[gnu::unused]] const MatrixFileInfo &info)
+    {
+        return OK;
+    };
+
     DB_API virtual std::pair<DBStatus, int32_t> GetDownloadingAssetsCount()
     {
         return {OK, 0};
@@ -203,8 +216,42 @@ public:
         return OK;
     }
 
+    DB_API virtual DBStatus SetCloudConflictHandler(
+        [[gnu::unused]] const std::shared_ptr<ICloudConflictHandler> &handler)
+    {
+        return OK;
+    }
+
+    DB_API virtual DBStatus StopTask([[gnu::unused]] TaskType type)
+    {
+        return OK;
+    }
+
     // tableMap: key is tableName, value is keepDevices
-    DB_API virtual DBStatus RemoveExceptDeviceData(const std::map<std::string, std::vector<std::string>> &tableMap)
+    DB_API virtual DBStatus RemoveExceptDeviceData(
+        const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows)
+    {
+        return OK;
+    }
+
+    DB_API virtual DBStatus SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "")
+    {
+        return OK;
+    }
+
+    DB_API virtual DBStatus QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
+    {
+        return OK;
+    }
+
+    DB_API virtual DBStatus SetSubscribeCursor(const DBSubscribeCursor &cursorIn)
+    {
+        return OK;
+    }
+
+    DB_API virtual DBStatus RegisterAssetDownloadFailCallback(
+        [[gnu::unused]] const AssetDownloadFailCallback &callback)
     {
         return OK;
     }

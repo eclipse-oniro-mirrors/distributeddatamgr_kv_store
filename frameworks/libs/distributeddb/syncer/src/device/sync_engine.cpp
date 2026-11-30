@@ -107,7 +107,7 @@ int SyncEngine::Initialize(ISyncInterface *syncInterface, const std::shared_ptr<
 
 int SyncEngine::Close()
 {
-    LOGI("[SyncEngine] [%.3s] close enter!", label_.c_str());
+    LOGD("[SyncEngine] [%.3s] close enter!", label_.c_str());
     isActive_ = false;
     UnRegCommunicatorsCallback();
     StopAutoSubscribeTimer();
@@ -152,7 +152,7 @@ int SyncEngine::Close()
         executor = nullptr;
     }
     ClearInnerResource();
-    LOGI("[SyncEngine] [%.3s] closed!", label_.c_str());
+    LOGD("[SyncEngine] [%.3s] closed!", label_.c_str());
     return E_OK;
 }
 
@@ -348,9 +348,6 @@ int SyncEngine::AddSyncOperForContext(const std::string &deviceId, SyncOperation
     }
 
     errCode = context->AddSyncOperation(operation);
-    if (operation != nullptr) {
-        operation->SetSyncContext(context); // make the life cycle of context and operation are same
-    }
     RefObject::DecObjRef(context);
     return errCode;
 }
@@ -777,16 +774,16 @@ std::string SyncEngine::GetLabel() const
 
 bool SyncEngine::GetSyncRetry() const
 {
-    return isSyncRetry_;
+    return isSyncRetry_.load(std::memory_order_acquire);
 }
 
 void SyncEngine::SetSyncRetry(bool isRetry)
 {
-    if (isSyncRetry_ == isRetry) {
+    if (GetSyncRetry() == isRetry) {
         LOGI("sync retry is equal, syncTry=%d, no need to set.", isRetry);
         return;
     }
-    isSyncRetry_ = isRetry;
+    isSyncRetry_.store(isRetry, std::memory_order_release);
     LOGI("[SyncEngine] SetSyncRetry:%d ok", isRetry);
     std::lock_guard<std::mutex> lock(contextMapLock_);
     for (auto &iter : syncTaskContextMap_) {

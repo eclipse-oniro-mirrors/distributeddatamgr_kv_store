@@ -16,7 +16,6 @@
 #include "single_store_impl.h"
 
 #include <cerrno>
-#include "accesstoken_kit.h"
 #include "acl.h"
 #include "auto_sync_timer.h"
 #include "backup_manager.h"
@@ -25,6 +24,8 @@
 #include "ipc_skeleton.h"
 #include "kvdb_service_client.h"
 #include "log_print.h"
+#include "security_manager.h"
+#include "store_manager.h"
 #include "store_result_set.h"
 #include "store_util.h"
 #include "task_executor.h"
@@ -33,8 +34,16 @@
 namespace OHOS::DistributedKv {
 using namespace OHOS::DistributedDataDfx;
 using namespace std::chrono;
-using namespace Security::AccessToken;
 using namespace DATABASE_UTILS;
+
+namespace {
+ExecutorPool &GetShrinkExecutorPool()
+{
+    static ExecutorPool pool(1, 1, "KVDB_Shrink");
+    return pool;
+}
+} // namespace
+
 SingleStoreImpl::SingleStoreImpl(
     std::shared_ptr<DBStore> dbStore, const AppId &appId, const Options &options, const Convertor &cvt)
     : convertor_(cvt), dbStore_(std::move(dbStore))
@@ -48,6 +57,13 @@ SingleStoreImpl::SingleStoreImpl(
     isClientSync_ = options.isClientSync;
     syncObserver_ = std::make_shared<SyncObserver>();
     roleType_ = options.role;
+    // Accept by store type only. Do not probe the actual engine on the open path. If the
+    // background Pragma rejects the switch, NOT_SUPPORT/BUSY/TIMEOUT are logged as warnings;
+    // DB_ERROR (e.g. missing shrink symbols) is logged with DFX (see review E3).
+    shrinkAccepted_ = options.kvStoreType == KvStoreType::LOCAL_ONLY;
+    if (shrinkAccepted_) {
+        shrinkAccepted_ = !options.isPublic;
+    }
     dataType_ = options.dataType;
     encrypt_ = options.encrypt;
     securityLevel_ = options.securityLevel;
@@ -58,15 +74,9 @@ SingleStoreImpl::SingleStoreImpl(
     autoBackup_ = options.backup;
     isSchemaStore_ = !options.schema.empty();
     isCustomDir_ = options.isCustomDir;
-    uint32_t tokenId = IPCSkeleton::GetSelfTokenID();
-    if (AccessTokenKit::GetTokenTypeFlag(tokenId) == TOKEN_HAP) {
-        isApplication_ = true;
-        apiVersion_ = options.apiVersion;
-    }
-    if (!isApplication_) {
-        isCheckIntegrity_ = true;
-    }
-    if (syncable_ || autoBackup_) {
+    isApplication_ = options.isApplication;
+    dumpStackOnFileDeletion_ = options.dumpStackOnFileDeletion;
+    if (NeedSetAcl()) {
         SetAcl(storeId_, path);
         if (autoBackup_) {
             BackupManager::GetInstance().Prepare(path, storeId_);
@@ -400,23 +410,6 @@ void SingleStoreImpl::GetEntries(const Key &prefix, const std::string &networkId
     onResult(status, std::move(entries));
 }
 
-bool SingleStoreImpl::IsRemoteChanged(const std::string &deviceId)
-{
-    auto clientUuid = DevManager::GetInstance().ToUUID(deviceId);
-    if (clientUuid.empty()) {
-        return true;
-    }
-    auto service = KVDBServiceClient::GetInstance();
-    if (service == nullptr) {
-        return true;
-    }
-    auto serviceAgent = service->GetServiceAgent({ appId_ });
-    if (serviceAgent == nullptr) {
-        return true;
-    }
-    return serviceAgent->IsChanged(clientUuid, static_cast<DataType>(dataType_));
-}
-
 Status SingleStoreImpl::GetEntries(const Key &prefix, std::vector<Entry> &entries) const
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
@@ -574,9 +567,31 @@ Status SingleStoreImpl::GetSecurityLevel(SecurityLevel &secLevel) const
     return status;
 }
 
+Status SingleStoreImpl::GetPageSize(int &pageSize) const
+{
+    DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
+    if (dbStore_ == nullptr) {
+        ZLOGE("db:%{public}s already closed!", StoreUtil::Anonymous(storeId_).c_str());
+        return ALREADY_CLOSED;
+    }
+ 
+    int dbPageSize = 0;
+    DistributedDB::PragmaData paramData = static_cast<DistributedDB::PragmaData>(&dbPageSize);
+    auto dbStatus = dbStore_->Pragma(DistributedDB::GET_PAGE_SIZE, paramData);
+    pageSize = dbPageSize;
+    auto status = StoreUtil::ConvertStatus(dbStatus);
+    if (status != SUCCESS) {
+        ReportDBFaultEvent(status, std::string(__FUNCTION__));
+        ZLOGE("status:0x%{public}x pageSize:%{public}d", status, pageSize);
+    }
+    return status;
+}
+
 Status SingleStoreImpl::RemoveDeviceData(const std::string &device)
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    StoreManager::GetInstance().WaitAfterCreate({ appId_ }, { storeId_ });
     std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
     if (dbStore_ == nullptr) {
         ZLOGE("db:%{public}s already closed!", StoreUtil::Anonymous(storeId_).c_str());
@@ -635,6 +650,7 @@ Status SingleStoreImpl::Sync(const std::vector<std::string> &devices, SyncMode m
 Status SingleStoreImpl::CloudSync(const AsyncDetail &async)
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    StoreManager::GetInstance().WaitAfterCreate({ appId_ }, { storeId_ });
     auto service = KVDBServiceClient::GetInstance();
     if (service == nullptr) {
         return SERVER_UNAVAILABLE;
@@ -796,7 +812,7 @@ Status SingleStoreImpl::Backup(const std::string &file, const std::string &baseD
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
     BackupInfo info = { .name = file, .baseDir = baseDir, .storeId = storeId_,
-        .isCheckIntegrity = isCheckIntegrity_  };
+        .isCheckIntegrity = isApplication_  };
     auto status = BackupManager::GetInstance().Backup(info, dbStore_);
     if (status != SUCCESS) {
         ZLOGE("status:0x%{public}x storeId:%{public}s backup:%{public}s ", status,
@@ -808,18 +824,20 @@ Status SingleStoreImpl::Backup(const std::string &file, const std::string &baseD
 Status SingleStoreImpl::Restore(const std::string &file, const std::string &baseDir)
 {
     DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    StoreManager::GetInstance().WaitAfterCreate({ appId_ }, { storeId_ });
     auto service = KVDBServiceClient::GetInstance();
     if (service != nullptr) {
         service->Close({ appId_ }, { storeId_ }, subUser_);
     }
+    StoreUtil::ClearDbFileTags(path_, storeId_);
     BackupInfo info = { .name = file, .baseDir = baseDir, .appId = appId_, .storeId = storeId_,
-        .encrypt = encrypt_, .isCheckIntegrity = isCheckIntegrity_, .subUser = subUser_, .isCustomDir = isCustomDir_ };
+        .encrypt = encrypt_, .isCheckIntegrity = isApplication_, .subUser = subUser_, .isCustomDir = isCustomDir_ };
     auto status = BackupManager::GetInstance().Restore(info, dbStore_);
     if (status != SUCCESS) {
         ZLOGE("status:0x%{public}x storeId:%{public}s backup:%{public}s ", status,
             StoreUtil::Anonymous(storeId_).c_str(), file.c_str());
     }
-    if (syncable_ || autoBackup_) {
+    if (NeedSetAcl()) {
         SetAcl(storeId_, path_);
     }
     Options options = { .encrypt = encrypt_, .autoSync = autoSync_, .securityLevel = securityLevel_,
@@ -842,6 +860,137 @@ Status SingleStoreImpl::DeleteBackup(const std::vector<std::string> &files, cons
         ZLOGE("status:0x%{public}x storeId:%{public}s", status, StoreUtil::Anonymous(storeId_).c_str());
     }
     return status;
+}
+
+Status SingleStoreImpl::Rekey()
+{
+    DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
+    if (dbStore_ == nullptr) {
+        ZLOGE("db:%{public}s already closed!", StoreUtil::Anonymous(storeId_).c_str());
+        return ALREADY_CLOSED;
+    }
+
+    if (!encrypt_) {
+        ZLOGE("store is not encrypted, db:%{public}s", StoreUtil::Anonymous(storeId_).c_str());
+        return CRYPT_ERROR;
+    }
+
+    std::string rekeyPath = path_ + "/rekey";
+    std::string rekeyName = rekeyPath + "/key/" + storeId_ + ".new.key_v1";
+    if (!StoreUtil::InitPath(rekeyPath)) {
+        ZLOGE("Init keyPath:%{public}s failed", StoreUtil::Anonymous(rekeyPath).c_str());
+        return CRYPT_ERROR;
+    }
+
+    auto newDbPassword = SecurityManager::GetInstance().GetDBPassword(storeId_ + ".new", rekeyPath, true);
+    if (!newDbPassword.IsValid()) {
+        ZLOGE("Failed to generate new key.");
+        newDbPassword.Clear();
+        StoreUtil::Remove(rekeyName);
+        return CRYPT_ERROR;
+    }
+
+    auto dbStatus = dbStore_->Rekey(newDbPassword.password);
+    auto status = StoreUtil::ConvertStatus(dbStatus);
+    if (status != SUCCESS) {
+        ZLOGE("Failed to rekey the database, status:0x%{public}x", status);
+        StoreUtil::Remove(rekeyName);
+        newDbPassword.Clear();
+        return status;
+    }
+
+    if (!SecurityManager::GetInstance().SaveDBPassword(storeId_, path_, newDbPassword.password)) {
+        ZLOGE("Save new password failed");
+        auto oldPassword = SecurityManager::GetInstance().GetDBPassword(storeId_, path_, false);
+        if (oldPassword.IsValid()) {
+            dbStore_->Rekey(oldPassword.password);
+        }
+        StoreUtil::Remove(rekeyName);
+        oldPassword.Clear();
+        newDbPassword.Clear();
+        return CRYPT_ERROR;
+    }
+
+    newDbPassword.Clear();
+    StoreUtil::Remove(rekeyName);
+
+    ZLOGI("Rekey completed successfully for store:%{public}s", StoreUtil::Anonymous(storeId_).c_str());
+    return SUCCESS;
+}
+
+Status SingleStoreImpl::SetShrinkEnable(bool enable)
+{
+    DdsTrace trace(std::string(LOG_TAG "::") + std::string(__FUNCTION__));
+    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
+    if (dbStore_ == nullptr) {
+        ZLOGE("db:%{public}s already closed!", StoreUtil::Anonymous(storeId_).c_str());
+        return ALREADY_CLOSED;
+    }
+    if (!shrinkAccepted_) {
+        if (!enable) {
+            return SUCCESS;
+        }
+        ZLOGI("shrink is not supported for this store type, store:%{public}s",
+            StoreUtil::Anonymous(storeId_).c_str());
+        return NOT_SUPPORT;
+    }
+    std::lock_guard<std::mutex> submitLock(shrinkSubmitMutex_);
+    bool previousDesired = false;
+    uint32_t previousPending = 0;
+    shrinkManager_.GetState(previousDesired, previousPending);
+    if (shrinkManager_.SetDesired(enable)) {
+        auto self = shared_from_this();
+        auto taskId = GetShrinkExecutorPool().Execute([self, enable]() { self->RunShrink(enable); });
+        if (taskId == ExecutorPool::INVALID_TASK_ID) {
+            shrinkManager_.Rollback(previousDesired);
+            ZLOGE("submit shrink task failed, enable:%{public}d store:%{public}s", enable,
+                StoreUtil::Anonymous(storeId_).c_str());
+            return DB_ERROR;
+        }
+    }
+    ZLOGI("shrink switch accepted, enable:%{public}d store:%{public}s", enable,
+        StoreUtil::Anonymous(storeId_).c_str());
+    return SUCCESS;
+}
+
+void SingleStoreImpl::RunShrink(bool enable)
+{
+    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
+    if (dbStore_ == nullptr) {
+        ZLOGD("shrink task skipped, db:%{public}s already closed", StoreUtil::Anonymous(storeId_).c_str());
+        shrinkManager_.Finish();
+        return;
+    }
+    if (!shrinkManager_.TryBegin(enable)) {
+        ZLOGD("shrink task superseded, enable:%{public}d store:%{public}s", enable,
+            StoreUtil::Anonymous(storeId_).c_str());
+        shrinkManager_.Finish();
+        return;
+    }
+    DistributedDB::ShrinkParam param;
+    param.operation = DistributedDB::ShrinkOperation::SET;
+    param.enable = enable;
+    DistributedDB::PragmaData data = &param;
+    auto status = dbStore_->Pragma(DistributedDB::SHRINK, data);
+    shrinkManager_.Finish();
+    if (status == DistributedDB::DBStatus::OK) {
+        ZLOGI("shrink switch applied, enable:%{public}d store:%{public}s", enable,
+            StoreUtil::Anonymous(storeId_).c_str());
+    } else if (status == DistributedDB::DBStatus::BUSY || status == DistributedDB::DBStatus::TIME_OUT ||
+        status == DistributedDB::DBStatus::NOT_SUPPORT) {
+        ZLOGW("shrink switch not applied, enable:%{public}d status:%{public}d store:%{public}s", enable,
+            static_cast<int32_t>(status), StoreUtil::Anonymous(storeId_).c_str());
+    } else {
+        ZLOGE("shrink switch failed, enable:%{public}d status:%{public}d store:%{public}s", enable,
+            static_cast<int32_t>(status), StoreUtil::Anonymous(storeId_).c_str());
+        ReportDBFaultEvent(StoreUtil::ConvertStatus(status), "RunShrink");
+    }
+}
+
+void SingleStoreImpl::GetShrinkStateForTest(bool &desiredEnabled, uint32_t &pendingTasks) const
+{
+    shrinkManager_.GetState(desiredEnabled, pendingTasks);
 }
 
 std::shared_ptr<ObserverBridge> SingleStoreImpl::PutIn(uint32_t &realType, std::shared_ptr<Observer> observer)
@@ -970,10 +1119,7 @@ Status SingleStoreImpl::DoSync(SyncInfo &syncInfo, std::shared_ptr<SyncCallback>
         return DoClientSync(syncInfo, observer);
     }
 
-    if (isCustomDir_) {
-        ZLOGE("sync is not supported in custom dir mode.");
-        return NOT_SUPPORT;
-    }
+    StoreManager::GetInstance().WaitAfterCreate({ appId_ }, { storeId_ });
     auto service = KVDBServiceClient::GetInstance();
     if (service == nullptr) {
         return SERVER_UNAVAILABLE;
@@ -1040,8 +1186,8 @@ void SingleStoreImpl::DoAutoSync()
 
 void SingleStoreImpl::OnRemoteDied()
 {
-    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
-    if (taskId_ > 0) {
+    uint64_t expect = 0;
+    if (!taskId_.compare_exchange_strong(expect, UINT64_MAX)) {
         return;
     }
     observers_.ForEach([](const auto &, std::pair<uint32_t, std::shared_ptr<ObserverBridge>> &pair) {
@@ -1062,7 +1208,6 @@ void SingleStoreImpl::OnRemoteDied()
 
 void SingleStoreImpl::Register()
 {
-    std::shared_lock<decltype(rwMutex_)> lock(rwMutex_);
     Status status = SUCCESS;
     observers_.ForEach([&status](const auto &, std::pair<uint32_t, std::shared_ptr<ObserverBridge>> &pair) {
         if ((pair.first & SUBSCRIBE_TYPE_REMOTE) == SUBSCRIBE_TYPE_REMOTE ||
@@ -1124,11 +1269,14 @@ void SingleStoreImpl::ReportDBFaultEvent(Status status, const std::string &funct
     KVDBFaultHiViewReporter::ReportKVFaultEvent(reportInfo);
 }
 
+bool SingleStoreImpl::NeedSetAcl() const
+{
+    return syncable_ || autoBackup_ || dumpStackOnFileDeletion_;
+}
+
 void SingleStoreImpl::SetAcl(const std::string &storeId, const std::string &path)
 {
-    std::string dbPath = "";
-    DistributedDB::KvStoreDelegateManager::GetDatabaseDir(storeId, dbPath);
-    std::string fullPath = path + "/kvdb/" +dbPath + "/single_ver/";
+    std::string fullPath = StoreUtil::GetStoreDir(path, storeId);
     if (!StoreUtil::SetDatabaseGid(fullPath)) {
         return;
     }

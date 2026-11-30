@@ -106,7 +106,8 @@ template<>
 bool Marshalling(const Options &input, MessageParcel &data)
 {
     if (!ITypesUtil::Marshal(data, input.schema, input.hapName, input.policies, input.cloudConfig.enableCloud,
-                             input.cloudConfig.autoSync, input.authType, input.baseDir)) {
+                             input.cloudConfig.autoSync, input.cloudConfig.filterMode, input.authType,
+                             input.baseDir)) {
         ZLOGE("Write policies failed");
         return false;
     }
@@ -127,6 +128,7 @@ bool Marshalling(const Options &input, MessageParcel &data)
     target->isPublic = input.isPublic;
     target->subUser = input.subUser;
     target->isCustomDir = input.isCustomDir;
+    target->dumpStackOnFileDeletion = input.dumpStackOnFileDeletion;
     return data.WriteRawData(buffer.get(), sizeof(input));
 }
 
@@ -134,7 +136,8 @@ template<>
 bool Unmarshalling(Options &output, MessageParcel &data)
 {
     if (!ITypesUtil::Unmarshal(data, output.schema, output.hapName, output.policies, output.cloudConfig.enableCloud,
-                               output.cloudConfig.autoSync, output.authType, output.baseDir)) {
+                               output.cloudConfig.autoSync, output.cloudConfig.filterMode, output.authType,
+                               output.baseDir)) {
         ZLOGE("Read policies failed");
         return false;
     }
@@ -157,6 +160,7 @@ bool Unmarshalling(Options &output, MessageParcel &data)
     output.isPublic = source->isPublic;
     output.subUser = source->subUser;
     output.isCustomDir = source->isCustomDir;
+    output.dumpStackOnFileDeletion = source->dumpStackOnFileDeletion;
     return true;
 }
 
@@ -270,12 +274,12 @@ bool Unmarshalling(Statistic &output, MessageParcel &data)
 template<>
 bool Marshalling(const CloudConfig &input, MessageParcel &data)
 {
-    return Marshal(data, input.enableCloud, input.autoSync);
+    return Marshal(data, input.enableCloud, input.autoSync, input.filterMode);
 }
 template<>
 bool Unmarshalling(CloudConfig &output, MessageParcel &data)
 {
-    return Unmarshal(data, output.enableCloud, output.autoSync);
+    return Unmarshal(data, output.enableCloud, output.autoSync, output.filterMode);
 }
 
 template<>

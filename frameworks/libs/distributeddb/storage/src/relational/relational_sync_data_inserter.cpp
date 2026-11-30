@@ -90,6 +90,11 @@ void RelationalSyncDataInserter::SetEntries(std::vector<DataItem> entries)
     entries_ = std::move(entries);
 }
 
+void RelationalSyncDataInserter::SetDeviceSyncLogicDelete(bool isDeviceSyncLogicDelete)
+{
+    isDeviceSyncLogicDelete_ = isDeviceSyncLogicDelete;
+}
+
 void RelationalSyncDataInserter::SetLocalTable(TableInfo localTable)
 {
     localTable_ = std::move(localTable);
@@ -486,7 +491,11 @@ int RelationalSyncDataInserter::SaveSyncLog(sqlite3 *db, const DataItem &dataIte
     logInfoBind.device = dataItem.dev;
     logInfoBind.timestamp = dataItem.timestamp;
     logInfoBind.flag = dataItem.flag;
-
+    if (((logInfoBind.flag & static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) ==
+            static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) &&
+        isDeviceSyncLogicDelete_) {
+        logInfoBind.flag = logInfoBind.flag | static_cast<uint32_t>(LogInfoFlag::FLAG_LOGIC_DELETE);
+    }
     if (!deviceSyncSaveDataInfo.isExist) { // insert
         logInfoBind.wTimestamp = dataItem.writeTimestamp;
         logInfoBind.originDev = dataItem.origDev;
@@ -559,7 +568,7 @@ int RelationalSyncDataInserter::GetQueryLogByFieldStmt(sqlite3 *db, sqlite3_stmt
         .append(" AS data WHERE log.data_key = data._rowid_ AND ");
     for (size_t i = 0; i < syncPk.size(); ++i) {
         if (i != 0) {
-            sql.append(", ");
+            sql.append(" AND ");
         }
         sql.append("data.'").append(syncPk[i]).append("' = ?");
     }
@@ -592,8 +601,10 @@ std::string RelationalSyncDataInserter::ConvertOriDevice(const std::string &devi
     return device;
 }
 
-void RelationalSyncDataInserter::Init(const std::vector<DataItem> &dataItems, const std::string &localHashDevId)
+void RelationalSyncDataInserter::Init(
+    const std::vector<DataItem> &dataItems, const std::string &localHashDevId, bool isDeviceSyncLogicDelete)
 {
+    SetDeviceSyncLogicDelete(isDeviceSyncLogicDelete);
     SetEntries(dataItems);
     SetLocalHashDevId(localHashDevId);
 }

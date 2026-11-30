@@ -169,6 +169,8 @@ public:
 
     int CheckIntegrity() const;
 
+    int GetPageSize(int &pageSize) const;
+
     int CheckQueryObjectLegal(QueryObject &queryObj) const;
 
     int CheckDataWithQuery(QueryObject query, std::vector<DataItem> &dataItems, const DeviceInfo &deviceInfo);
@@ -189,6 +191,10 @@ public:
         const std::pair<Timestamp, Timestamp> &timeRange, std::vector<DataItem> &dataItems) const;
 
     int ForceCheckPoint() const;
+
+    int SetShrinkEnable(bool enable) const;
+
+    int GetShrinkEnable(bool &enable) const;
 
     uint64_t GetLogFileSize() const;
 

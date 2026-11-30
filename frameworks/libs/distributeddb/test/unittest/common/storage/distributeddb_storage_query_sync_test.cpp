@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 #include <gtest/gtest.h>
-#include <openssl/rand.h>
 
 #include "db_common.h"
 #include "db_errno.h"
@@ -819,7 +818,7 @@ HWTEST_F(DistributedDBStorageQuerySyncTest, DeSerialize001, TestSize.Level1)
      * @tc.expected: step3. return not E_OK
      */
     uint8_t simSize = 0;
-    RAND_bytes(&simSize, 1);
+    DBCommon::GetRandomBytes(&simSize, 1);
     buffer.resize(simSize);
     Parcel readParcel2(buffer.data(), simSize);
     EXPECT_NE(QuerySyncObject::DeSerializeData(readParcel2, queryObj), E_OK);
@@ -1596,7 +1595,7 @@ HWTEST_F(DistributedDBStorageQuerySyncTest, CalculateLensTest001, TestSize.Level
   */
 HWTEST_F(DistributedDBStorageQuerySyncTest, DeSerializeDataTest001, TestSize.Level0)
 {
-    const uint32_t bufferSize = sizeof(uint32_t) - 1; // Make the buffer unable to accomodate a uint32_t.
+    const uint32_t bufferSize = sizeof(uint32_t) - 1; // Make the buffer unable to accommodate a uint32_t.
     uint8_t buffer[bufferSize] = {0};
     Parcel parcel(buffer, bufferSize);
     GenericSingleVerKvEntry entry;
