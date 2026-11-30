@@ -110,6 +110,14 @@ ohos_fuzztest("RelationalstoredelegateGetFuzzTest") {
     "USE_DISTRIBUTEDDB_CLOUD",
     "USE_DISTRIBUTEDDB_DEVICE",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    defines += [ "USE_HITLS" ]
+  }
 
   deps = [ "../../../../distributeddb:distributeddb" ]
   deps += deps_hilog
@@ -117,11 +125,15 @@ ohos_fuzztest("RelationalstoredelegateGetFuzzTest") {
   external_deps = [
     "c_utils:utils",
     "jsoncpp:jsoncpp",
-    "openssl:libcrypto_shared",
     "sqlite:sqlite",
     "zlib:shared_libz",
   ]
   external_deps += external_deps_hilog
+  if (USE_HITLS_GN) {
+    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+  } else {
+    external_deps += [ "openssl:libcrypto_shared" ]
+  }
 }
 
 ###############################################################################

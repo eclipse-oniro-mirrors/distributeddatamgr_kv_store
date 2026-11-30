@@ -35,8 +35,6 @@
 #else
 #include <openssl/rand.h>
 #endif
-#include "crypt_eal_rand.h"
-#include "crypt_errno.h"
 #include "db_errno.h"
 #include "param_check_utils.h"
 #include "platform_specific.h"
