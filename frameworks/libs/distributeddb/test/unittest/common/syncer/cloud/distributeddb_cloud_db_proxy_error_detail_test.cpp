@@ -15,9 +15,13 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -122,8 +126,19 @@ public:
         return errorDetail_;
     }
 
+    void SetCancelDownloadStatus(DBStatus status)
+    {
+        cancelDownloadStatus_ = status;
+    }
+
+    DBStatus CancelDownload() override
+    {
+        return cancelDownloadStatus_;
+    }
+
 private:
     ErrorDetail errorDetail_;
+    DBStatus cancelDownloadStatus_ = OK;
 };
 
 // derived proxy to expose the protected fetch helpers and the action context
@@ -940,4 +955,115 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail016, T
     ErrorDetail loaderDetail = loader.GetErrorDetail();
     EXPECT_EQ(loaderDetail.detailCode, 0u);
     EXPECT_TRUE(loaderDetail.errorMessage.empty());
+}
+
+/**
+ * @tc.name: CloudDBProxyErrorDetail017
+ * @tc.desc: Verify proxy names the failing interface for out-of-range adapter statuses.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail017, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. query all gid fails with an out-of-range status and no adapter detail
+     * @tc.expected: the raw errno passes through and the message names the interface
+     */
+    CloudDBProxy proxy;
+    auto cloudDb = std::make_shared<ErrorDetailCloudDb>();
+    constexpr int outOfRangeStatus = 99999;
+    cloudDb->SetQueryAllGidStatus(static_cast<DBStatus>(outOfRangeStatus));
+    proxy.SetCloudDB(cloudDb);
+    VBucket extend;
+    std::vector<VBucket> data;
+    ErrorDetail gidDetail;
+    EXPECT_EQ(proxy.QueryAllGid(TABLE_NAME, extend, data, gidDetail), outOfRangeStatus);
+    EXPECT_EQ(gidDetail.detailCode, 0u);
+    EXPECT_EQ(gidDetail.errorMessage, "Cloud sync error (at QueryAllGid, errCode 99999)");
+    /**
+     * @tc.steps: step2. stop cloud sync fails with an out-of-range status and no adapter detail
+     * @tc.expected: the raw errno passes through and the message names the interface
+     */
+    cloudDb->SetStopStatus(static_cast<DBStatus>(outOfRangeStatus));
+    ErrorDetail stopDetail;
+    EXPECT_EQ(proxy.StopCloudSync(stopDetail), outOfRangeStatus);
+    EXPECT_EQ(stopDetail.detailCode, 0u);
+    EXPECT_EQ(stopDetail.errorMessage, "Cloud sync error (at StopCloudSync, errCode 99999)");
+    /**
+     * @tc.steps: step3. an adapter provided detail still wins over the interface message
+     * @tc.expected: the external detail code and message pass through untouched
+     */
+    cloudDb->SetErrorDetailToReturn({ 0x40010Bu, "adapter failure" });
+    ErrorDetail adapterDetail;
+    EXPECT_EQ(proxy.QueryAllGid(TABLE_NAME, extend, data, adapterDetail), outOfRangeStatus);
+    EXPECT_EQ(adapterDetail.detailCode, 0x40010Bu);
+    EXPECT_EQ(adapterDetail.errorMessage, "adapter failure");
+}
+
+/**
+ * @tc.name: CloudDBProxyErrorDetail018
+ * @tc.desc: Verify proxy names CancelDownload for an out-of-range loader status during download.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail018, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. hold a download inside the loader callback, then cancel it from the
+     * main thread while the loader reports an out-of-range status without any adapter detail
+     * @tc.expected: the raw errno passes through and the message names the interface
+     */
+    CloudDBProxy proxy;
+    auto loader = std::make_shared<ErrorDetailAssetLoader>();
+    constexpr int outOfRangeStatus = 99999;
+    loader->SetCancelDownloadStatus(static_cast<DBStatus>(outOfRangeStatus));
+    proxy.SetIAssetLoader(loader);
+    std::mutex downloadMutex;
+    std::condition_variable downloadCv;
+    bool isInCallback = false;
+    bool releaseDownload = false;
+    loader->ForkDownload([&downloadMutex, &downloadCv, &isInCallback, &releaseDownload](
+        const std::string &, std::map<std::string, Assets> &) {
+        {
+            std::lock_guard<std::mutex> autoLock(downloadMutex);
+            isInCallback = true;
+        }
+        downloadCv.notify_all();
+        std::unique_lock<std::mutex> autoLock(downloadMutex);
+        downloadCv.wait(autoLock, [&releaseDownload] { return releaseDownload; });
+    });
+    std::map<std::string, Assets> assets = { { "field1", { ASSET_FOR_DETAIL } } };
+    ErrorDetail downloadDetail;
+    std::thread downloadThread([&proxy, &assets, &downloadDetail]() {
+        proxy.Download(TABLE_NAME, "gid1", Type {}, assets, downloadDetail);
+    });
+    int cancelRes = E_OK;
+    ErrorDetail cancelDetail;
+    int adapterCancelRes = E_OK;
+    ErrorDetail adapterCancelDetail;
+    {
+        std::unique_lock<std::mutex> autoLock(downloadMutex);
+        EXPECT_TRUE(downloadCv.wait_for(autoLock, std::chrono::seconds(10),
+            [&isInCallback] { return isInCallback; }));
+        cancelRes = proxy.CancelDownload(cancelDetail);
+        loader->SetErrorDetailToReturn({ 0x40010Eu, "adapter failure" });
+        adapterCancelRes = proxy.CancelDownload(adapterCancelDetail);
+        releaseDownload = true;
+    }
+    downloadCv.notify_all();
+    downloadThread.join();
+    EXPECT_EQ(cancelRes, outOfRangeStatus);
+    EXPECT_EQ(cancelDetail.detailCode, 0u);
+    EXPECT_EQ(cancelDetail.errorMessage, "Cloud sync error (at CancelDownload, errCode 99999)");
+    /**
+     * @tc.steps: step2. the loader provides a real detail while the download is still held in
+     * the callback, then the cancel runs again
+     * @tc.expected: the external detail code and message pass through untouched
+     */
+    EXPECT_EQ(adapterCancelRes, outOfRangeStatus);
+    EXPECT_EQ(adapterCancelDetail.detailCode, 0x40010Eu);
+    EXPECT_EQ(adapterCancelDetail.errorMessage, "adapter failure");
+    ExpectDetailNotSet(downloadDetail);
 }

@@ -56,14 +56,26 @@ public:
     // errno to DetailCode mapping; unmapped errnos (OK/QUERY_END/SKIP etc.) keep detailCode unset
     static uint32_t MapErrnoToDetailNumber(int errCode);
 
+    // a real failure whose errno has no DetailCode mapping and no non-failure exemption:
+    // the detail layer classifies it as the generic CLOUD_ERROR instead of reporting no
+    // detail; the proxy layer also relies on it to name the failing interface in the message
+    static bool IsUnclassifiedFailure(int errCode);
+
+    // fill the message of an unmapped-failure detail with the failing interface name when
+    // the adapter reported nothing beyond the raw errno; the base text comes from the
+    // CLOUD_ERROR message so the message stays consistent with the detail code composed for it
+    static void FillUnmappedFailureMessage(int errCode, const char *actionName, ErrorDetail &errorDetail);
+
     static const char *GetDetailMsg(DetailCode code);
 
     // schema messages are composed with the table name at runtime
     static std::string GetDetailMessage(DetailCode code, const std::string &tableName);
 
-    // map errCode to the internal DetailCode when detailCode is unset, then derive the message
-    // from the internal detailCode when the message is empty; the stage bits are left empty and
-    // are stamped by ProcessNotifier when the detail is written into a CloudErrorInfo
+    // map errCode to the internal DetailCode when detailCode is unset — an unmapped failure
+    // errno falls back to the generic CLOUD_ERROR instead of leaving the detail unset — then
+    // derive the message from the internal detailCode when the message is empty; the stage
+    // bits are left empty and are stamped by ProcessNotifier when the detail is written into
+    // a CloudErrorInfo
     static void ResolveErrorDetail(int errCode, const std::string &tableName,
         uint32_t &detailCode, std::string &errorMessage);
 

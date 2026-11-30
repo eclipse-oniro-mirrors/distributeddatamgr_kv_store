@@ -473,6 +473,41 @@ uint32_t ProcessNotifier::MapErrnoToDetailNumber(int errCode)
     return it == ERRNO_DETAIL_MAP.end() ? 0u : static_cast<uint32_t>(it->second);
 }
 
+bool ProcessNotifier::IsUnclassifiedFailure(int errCode)
+{
+    if (errCode == E_OK || MapErrnoToDetailNumber(errCode) != 0u) {
+        return false;
+    }
+    // the exemption list of MapErrnoToDetailNumber in code form: these errnos share the
+    // unmapped shape (absent from the table) but are not failures, and classifying them as
+    // the generic CLOUD_ERROR would report normal flow control as an error; keep this list
+    // in sync with the comment above MapErrnoToDetailNumber
+    switch (errCode) {
+        case -E_QUERY_END:
+        case -E_TASK_PAUSED:
+        case -E_TASK_INTERRUPTED:
+        case -E_FINISHED:
+        case -E_UNFINISHED:
+        case -E_NOT_SUPPORT:
+            return false;
+        default:
+            return true;
+    }
+}
+
+void ProcessNotifier::FillUnmappedFailureMessage(int errCode, const char *actionName, ErrorDetail &errorDetail)
+{
+    // the adapter reported nothing beyond the raw errno: name the failing interface so the
+    // generic CLOUD_ERROR report says where the out-of-range code came from; an adapter
+    // provided message or external detail code always wins untouched, and a mapped errno is
+    // left alone so its message stays consistent with its own detail code
+    if (errorDetail.detailCode == 0u && errorDetail.errorMessage.empty() &&
+        IsUnclassifiedFailure(errCode)) {
+        errorDetail.errorMessage = std::string(GetDetailMsg(DetailCode::CLOUD_ERROR)) +
+            " (at " + actionName + ", errCode " + std::to_string(errCode) + ")";
+    }
+}
+
 const char *ProcessNotifier::GetDetailMsg(DetailCode code)
 {
     static const std::map<DetailCode, const char *> DETAIL_MSG_MAP = {
@@ -536,6 +571,12 @@ void ProcessNotifier::ResolveErrorDetail(int errCode, const std::string &tableNa
         uint32_t detailNumber = MapErrnoToDetailNumber(errCode);
         if (detailNumber != 0u) {
             detailCode = MakeDetailCode(SyncStage::GENERAL, static_cast<DetailCode>(detailNumber));
+        } else if (IsUnclassifiedFailure(errCode)) {
+            // an out-of-range errno with no mapping and no non-failure exemption: classify it
+            // as the generic cloud error instead of reporting no detail, so the callback
+            // always carries a classifiable detail; when the proxy saw this failure happen
+            // it has already named the failing interface in the message
+            detailCode = MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_ERROR);
         }
     }
     if (errorMessage.empty() && (detailCode & DETAIL_CODE_INTERNAL_FLAG) != 0u) {

@@ -244,6 +244,11 @@ struct CloudErrorInfo {
     // part of the external number itself, and this difference is inherent to the layout:
     // an enriched small code and a native code that already occupies those bits collide at
     // the same exported value and are distinguishable only by the origin knowledge.
+    // CLOUD_ERROR (0x1001) has three sources: a real -E_CLOUD_ERROR errno, an in-range
+    // DBStatus the proxy could not translate (its own generic fallback), and an out-of-range
+    // errno the detail layer classifies generically; the three are distinguishable only via
+    // the errCode field, and the third form's message also carries the failing interface
+    // name and the raw errno (e.g. "Cloud sync error (at BatchInsert, errCode -1)").
     uint32_t detailCode = 0; // 0 means not set
 };
 
