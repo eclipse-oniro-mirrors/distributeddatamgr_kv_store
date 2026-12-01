@@ -1584,5 +1584,6 @@ HWTEST_F(DistributedDBRDBConflictHandlerTest, LogicDeleteNotSupportCustomSyncTes
     EXPECT_NO_FATAL_FAILURE(CloudBlockSync(info2_, pullQuery, SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL,
         NOT_SUPPORT, NOT_SUPPORT));
 }
+
 }
 #endif // USE_DISTRIBUTEDDB_CLOUD

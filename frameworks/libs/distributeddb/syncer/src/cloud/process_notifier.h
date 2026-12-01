@@ -27,6 +27,10 @@ public:
     static constexpr const uint32_t DETAIL_CODE_STAGE_SHIFT = 16;
     static constexpr const uint32_t DETAIL_CODE_INTERNAL_FLAG = 0x400000;
     static constexpr const uint32_t DETAIL_CODE_NUMBER_MASK = 0xFFFF;
+    // the internal codes live in the closed range [DETAIL_CODE_INTERNAL_FLAG,
+    // DETAIL_CODE_INTERNAL_MAX]: the layout occupies bits 0-22, so the upper bound is
+    // every layout bit set — the domain checked by the internal/external discriminators
+    static constexpr const uint32_t DETAIL_CODE_INTERNAL_MAX = 0x7FFFFF;
 
     // stateless detail code helpers shared by all instances
     static uint32_t MakeDetailCode(SyncStage stage, DetailCode code);
@@ -45,12 +49,19 @@ public:
     // the base stopped message, plus a " (stopped by <entry>)" marker when the source is known
     static std::string GetStoppedMessage(StopSource source);
 
-    // a detail code needs the stage stamp when it is an internal code whose stage bits are
-    // still empty; external codes and already stamped codes pass through untouched
+    // a detail code needs the stage stamp when it is an internal code (inside the layout
+    // range) whose stage bits are still empty; external codes and already stamped codes
+    // pass through untouched
     static bool NeedsStageStamp(uint32_t detailCode);
 
-    // external detail codes come straight from the cloud adapter (GetErrorDetail) and never
-    // carry the internal flag bit
+    // whether the code falls inside the internal range [FLAG, INTERNAL_MAX]: the bit22
+    // marker set and no bits above the layout — the exact composition of MakeDetailCode
+    static bool IsInternalLayoutCode(uint32_t detailCode);
+
+    // external detail codes come straight from the cloud adapter (GetErrorDetail) and fall
+    // outside the internal layout range; the cloud side guarantees its table never uses the
+    // marker bit, and a violating value is still treated as external and reported at the
+    // boundary
     static bool IsExternalDetailCode(uint32_t detailCode);
 
     // errno to DetailCode mapping; unmapped errnos (OK/QUERY_END/SKIP etc.) keep detailCode unset

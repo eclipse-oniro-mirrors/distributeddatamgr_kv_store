@@ -380,31 +380,44 @@ std::string ProcessNotifier::GetStoppedMessage(StopSource source)
     return msg;
 }
 
+bool ProcessNotifier::IsInternalLayoutCode(uint32_t detailCode)
+{
+    // the internal domain is the closed range [0x400000, 0x7FFFFF]: the bit22 marker set
+    // and no bits above the layout, exactly what MakeDetailCode composes. The bounds are
+    // compared directly instead of testing the marker bit alone, because a value that also
+    // carries higher bits (e.g. 0xC00000) is a code we never issue — it belongs to the
+    // adapter side and is treated as external (passthrough, with the marker collision
+    // reported by WarnIfExternalCodeCollides at the boundary).
+    return detailCode >= DETAIL_CODE_INTERNAL_FLAG && detailCode <= DETAIL_CODE_INTERNAL_MAX;
+}
+
 bool ProcessNotifier::NeedsStageStamp(uint32_t detailCode)
 {
     // stage bits occupy bits 16-21, MAX_SYNC_STAGE(0x3F) shifted becomes the field mask
     constexpr uint32_t stageMask = static_cast<uint32_t>(SyncStage::MAX_SYNC_STAGE) << DETAIL_CODE_STAGE_SHIFT;
-    // the verdict looks at the content only — an empty stage field — not at the origin:
-    // 1) an external code (no internal flag) whose stage bits are empty gets the maintained
-    //    stage or-ed in as a debug enrichment; occupied bits belong to the external number
-    //    itself (e.g. DBStatus public codes) and pass through untouched. Dropping the old
-    //    internal-flag requirement keeps every internal verdict unchanged: the flag check
-    //    was always true for internal layout codes (they carry bit22 by definition), its
-    //    only effect was exempting external codes — verified exhaustively over the full
-    //    uint32 domain by scripts/stamp_equiv_verify.c.
-    // 2) a code whose stage bits are set has already been stamped (or carries its own
-    //    stage); stamping again would or the stages together (e.g. DOWNLOAD|UPLOAD = 0x03)
-    //    and produce an invalid mixed stage.
-    // 3) zero means "no detail" and must never be stamped into existence: 0 | stage<<16
-    //    would fabricate a detail code out of a successful empty detail.
-    return detailCode != 0u && (detailCode & stageMask) == 0u;
+    // only the internal layout codes are ours to annotate with the stage: the closed range
+    // [DETAIL_CODE_INTERNAL_FLAG, DETAIL_CODE_INTERNAL_MAX] — the bit22 marker set with no
+    // bits above the layout, exactly what MakeDetailCode composes. Checking the bounds
+    // directly (rather than the marker bit alone) changes the verdict on exactly the
+    // marker-carrying values with higher bits set (codes we never issue); every in-range
+    // code keeps the marker-rule verdict bit for bit.
+    // An external code belongs to the adapter-side error tables and the consumer contract
+    // requires the value they set to pass through exactly as set: the old debug enrichment
+    // that or-ed the maintained stage into stage-less external codes (0x2B surfacing as
+    // 0x2002B) changed their number and made an enriched code collide with a native
+    // stage-occupied one, which is why the internal-domain requirement is enforced here.
+    // A code whose stage bits are set has already been stamped (or carries its own stage);
+    // stamping again would or the stages together (e.g. DOWNLOAD|UPLOAD = 0x03) and
+    // produce an invalid mixed stage. Zero means "no detail" and fails the domain bounds —
+    // it must never be stamped into existence.
+    return IsInternalLayoutCode(detailCode) && (detailCode & stageMask) == 0u;
 }
 
 bool ProcessNotifier::IsExternalDetailCode(uint32_t detailCode)
 {
-    // an unset code is neither internal nor external; a set code without the internal flag bit
-    // follows the adapter-defined layout
-    return detailCode != 0u && (detailCode & DETAIL_CODE_INTERNAL_FLAG) == 0u;
+    // an unset code is neither internal nor external; a set code outside the internal layout
+    // range follows the adapter-defined layout
+    return detailCode != 0u && !IsInternalLayoutCode(detailCode);
 }
 
 // errno to DetailCode mapping; unmapped errnos (OK/QUERY_END etc.) keep detailCode unset.

@@ -31,6 +31,7 @@
 #include "mock_icloud_sync_storage_interface.h"
 #include "process_notifier.h"
 #include "store_types.h"
+#include "virtual_asset_loader.h"
 #include "virtual_communicator_aggregator.h"
 
 using namespace testing::ext;
@@ -104,6 +105,27 @@ public:
 private:
     uint32_t detailCode_;
     std::string message_;
+};
+
+// asset loader stub which reports a controllable download status and external error detail, used
+// to drive the download-failure detail takeover of DownloadAssetsOneByOneInner
+class BranchCoverageAssetLoader : public VirtualAssetLoader {
+public:
+    BranchCoverageAssetLoader() = default;
+    ~BranchCoverageAssetLoader() override = default;
+
+    ErrorDetail GetErrorDetail() const override
+    {
+        return errorDetail_;
+    }
+
+    void SetErrorDetailToReturn(const ErrorDetail &errorDetail)
+    {
+        errorDetail_ = errorDetail;
+    }
+
+private:
+    ErrorDetail errorDetail_;
 };
 
 // expose the protected error-detail helpers and task context of CloudSyncer
@@ -265,6 +287,29 @@ public:
         heartbeatCount_[taskId] = 0;
         failedHeartbeatCount_[taskId] = 0;
     }
+
+    // expose the protected nested download types to the test bodies
+    using DownloadItem = CloudSyncer::DownloadItem;
+    using DownloadCommitList = DistributedDB::DownloadCommitList;
+
+    int CallCommitDownloadAssetsForAsyncDownload(const DownloadItem &downloadItem, InnerProcessInfo &info,
+        DownloadCommitList &commitList, uint32_t &successCount)
+    {
+        return CloudSyncer::CommitDownloadAssetsForAsyncDownload(downloadItem, info, commitList, successCount);
+    }
+
+    int CallDownloadAssetsOneByOne(const InnerProcessInfo &info, DownloadItem &downloadItem,
+        std::map<std::string, Assets> &downloadAssets, ErrorDetail &errorDetail)
+    {
+        return CloudSyncer::DownloadAssetsOneByOne(info, downloadItem, downloadAssets, errorDetail);
+    }
+
+    int CallDownloadAssetsOneByOneInner(bool isSharedTable, const InnerProcessInfo &info,
+        DownloadItem &downloadItem, std::map<std::string, Assets> &downloadAssets, ErrorDetail &errorDetail)
+    {
+        return CloudSyncer::DownloadAssetsOneByOneInner(isSharedTable, info, downloadItem, downloadAssets,
+            errorDetail);
+    }
 };
 
 void ErrorDetailCommonExpectCall(MockICloudSyncStorageInterface *iCloud)
@@ -284,7 +329,7 @@ void ErrorDetailCommonExpectCall(MockICloudSyncStorageInterface *iCloud)
 // finish the task with an ok final result and wait until the reported accumulated detail is reset,
 // used to isolate two adjacent merge-rule branches of CloudSyncerErrorDetailCheck026
 void ResetTaskDetail(ErrorDetailTestCloudSyncer *cloudSyncer, const std::shared_ptr<ProcessNotifier> &notifier,
-    SyncProcessCapture &capture, TaskId taskId, uint32_t expectCount)
+    const std::shared_ptr<SyncProcessCapture> &capture, TaskId taskId, uint32_t expectCount)
 {
     cloudSyncer->UpdateTaskInfo(taskId, [](CloudTaskInfo &taskInfo) {
         taskInfo.errCode = E_OK;
@@ -293,7 +338,7 @@ void ResetTaskDetail(ErrorDetailTestCloudSyncer *cloudSyncer, const std::shared_
         taskInfo.errorMessage.clear();
     });
     notifier->NotifyProcess(cloudSyncer->GetTaskInfo(taskId), {}, true);
-    EXPECT_TRUE(capture.WaitFor([expectCount](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([expectCount](const SyncProcess &process, uint32_t count) {
         return count >= expectCount && process.cloudErrorInfo.detailCode == 0u;
     }));
 }
@@ -303,7 +348,7 @@ void ResetTaskDetail(ErrorDetailTestCloudSyncer *cloudSyncer, const std::shared_
 // assert the merged report carries the expected detail code and message, then return the report
 // for the branch specific assertions
 SyncProcess RunFinalDetailBranch(ErrorDetailTestCloudSyncer *cloudSyncer,
-    const std::shared_ptr<ProcessNotifier> &notifier, SyncProcessCapture &capture, TaskId taskId,
+    const std::shared_ptr<ProcessNotifier> &notifier, const std::shared_ptr<SyncProcessCapture> &capture, TaskId taskId,
     const InnerProcessInfo &accumulated, int latestErrCode, uint32_t latestDetailCode,
     const std::string &latestMessage, uint32_t expectCount, uint32_t expectDetailCode,
     const std::string &expectMessage)
@@ -315,19 +360,20 @@ SyncProcess RunFinalDetailBranch(ErrorDetailTestCloudSyncer *cloudSyncer,
         taskInfo.errorMessage = latestMessage;
     });
     notifier->NotifyProcess(cloudSyncer->GetTaskInfo(taskId), {}, true);
-    EXPECT_TRUE(capture.WaitFor([expectCount, expectDetailCode](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([expectCount, expectDetailCode](const SyncProcess &process, uint32_t count) {
         return count >= expectCount && process.cloudErrorInfo.detailCode == expectDetailCode;
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, expectMessage);
     return res;
 }
 
 // wire the capture into the task callback so every notified SyncProcess is recorded
-void SetCaptureCallback(ErrorDetailTestCloudSyncer *cloudSyncer, TaskId taskId, SyncProcessCapture &capture)
+void SetCaptureCallback(ErrorDetailTestCloudSyncer *cloudSyncer, TaskId taskId,
+    const std::shared_ptr<SyncProcessCapture> &capture)
 {
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
 }
 
@@ -343,12 +389,13 @@ InnerProcessInfo BuildInnerDetail(const std::string &tableName, uint32_t detailC
 
 // wait until a report notified after the given count carries the expected detail code and
 // return the latest report
-SyncProcess WaitForDetailReport(SyncProcessCapture &capture, uint32_t afterCount, uint32_t detailCode)
+SyncProcess WaitForDetailReport(const std::shared_ptr<SyncProcessCapture> &capture, uint32_t afterCount,
+    uint32_t detailCode)
 {
-    EXPECT_TRUE(capture.WaitFor([afterCount, detailCode](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([afterCount, detailCode](const SyncProcess &process, uint32_t count) {
         return count > afterCount && process.cloudErrorInfo.detailCode == detailCode;
     }));
-    return capture.GetLastProcess();
+    return capture->GetLastProcess();
 }
 
 // wire the download mocks shared by the upload-water cases: every download returns the given
@@ -357,7 +404,7 @@ void ExpectUploadWaters(MockICloudSyncStorageInterface *iCloud, const CloudSyncD
     int64_t uploadCount = 3)
 {
     EXPECT_CALL(*iCloud, GetCloudData(_, _, _, _, _))
-        .WillRepeatedly([&uploadData](const TableSchema &, const QuerySyncObject &, const Timestamp &,
+        .WillRepeatedly([uploadData](const TableSchema &, const QuerySyncObject &, const Timestamp &,
             ContinueToken &, CloudSyncData &cloudDataResult) {
             cloudDataResult = uploadData;
             return E_OK;
@@ -670,32 +717,32 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck006
     ASSERT_NE(cloudSyncer, nullptr);
 
     // 1. notifying without a registered callback is a no-op
-    std::string notifiedTable;
-    ErrorDetail notifiedDetail;
-    bool callbackCalled = false;
+    auto notifiedTable = std::make_shared<std::string>();
+    auto notifiedDetail = std::make_shared<ErrorDetail>();
+    auto callbackCalled = std::make_shared<bool>(false);
     cloudSyncer->CallNotifyDownloadAssetsFail("NoCallbackTable", ErrorDetail{ 0x123456u, "none" });
-    EXPECT_FALSE(callbackCalled);
+    EXPECT_FALSE(*callbackCalled);
 
     // 2. the registered callback receives the table and the error detail
-    cloudSyncer->RegisterAssetDownloadFailCallback([&](const std::string &tableName,
-        const ErrorDetail &errorDetail) {
-        notifiedTable = tableName;
-        notifiedDetail = errorDetail;
-        callbackCalled = true;
+    cloudSyncer->RegisterAssetDownloadFailCallback([notifiedTable, notifiedDetail, callbackCalled](
+        const std::string &tableName, const ErrorDetail &errorDetail) {
+        *notifiedTable = tableName;
+        *notifiedDetail = errorDetail;
+        *callbackCalled = true;
     });
     cloudSyncer->CallNotifyDownloadAssetsFail("AssetTable", ErrorDetail{ 0x110006u, "asset missing" });
-    EXPECT_TRUE(callbackCalled);
-    EXPECT_EQ(notifiedTable, "AssetTable");
-    EXPECT_EQ(notifiedDetail.detailCode, 0x110006u);
-    EXPECT_EQ(notifiedDetail.errorMessage, "asset missing");
+    EXPECT_TRUE(*callbackCalled);
+    EXPECT_EQ(*notifiedTable, "AssetTable");
+    EXPECT_EQ(notifiedDetail->detailCode, 0x110006u);
+    EXPECT_EQ(notifiedDetail->errorMessage, "asset missing");
 
     // 3. an empty detail is forwarded as well
-    callbackCalled = false;
+    *callbackCalled = false;
     cloudSyncer->CallNotifyDownloadAssetsFail("AssetTable2", ErrorDetail{});
-    EXPECT_TRUE(callbackCalled);
-    EXPECT_EQ(notifiedTable, "AssetTable2");
-    EXPECT_EQ(notifiedDetail.detailCode, 0u);
-    EXPECT_TRUE(notifiedDetail.errorMessage.empty());
+    EXPECT_TRUE(*callbackCalled);
+    EXPECT_EQ(*notifiedTable, "AssetTable2");
+    EXPECT_EQ(notifiedDetail->detailCode, 0u);
+    EXPECT_TRUE(notifiedDetail->errorMessage.empty());
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -843,23 +890,23 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck010
     TaskId taskId = 11u;
     cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
 
-    SyncProcessCapture capture;
+    auto capture = std::make_shared<SyncProcessCapture>();
     CloudTaskInfo taskInfo;
     taskInfo.taskId = taskId; // conflicts with the existing task
     taskInfo.mode = SyncMode::SYNC_MODE_CLOUD_MERGE;
     taskInfo.table = { "TestTable11" };
     taskInfo.devices = { "cloud" };
-    taskInfo.callback = [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    taskInfo.callback = [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     };
 
     // adding fails synchronously, the caller takes the non-OK return as "task never started" and
     // must not receive any process callback for it
     EXPECT_EQ(cloudSyncer->CallTryToAddSyncTask(std::move(taskInfo)), -E_INVALID_ARGS);
-    EXPECT_FALSE(capture.WaitFor([](const SyncProcess &, uint32_t count) {
+    EXPECT_FALSE(capture->WaitFor([](const SyncProcess &, uint32_t count) {
         return count > 0;
     }, 500)); // no callback may ever arrive, half a second is far beyond a queued dispatch
-    EXPECT_EQ(capture.GetNotifyCount(), 0u);
+    EXPECT_EQ(capture->GetNotifyCount(), 0u);
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -879,20 +926,20 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck011
     ASSERT_NE(cloudSyncer, nullptr);
     cloudSyncer->CallClose(); // sets the closed flag
 
-    SyncProcessCapture capture;
+    auto capture = std::make_shared<SyncProcessCapture>();
     CloudTaskInfo taskInfo;
     taskInfo.table = { "TestTable12" };
     taskInfo.devices = { "cloud" };
-    taskInfo.callback = [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    taskInfo.callback = [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     };
     // the closed syncer keeps the contract: a synchronous failure reports via the return value
     // only, no callback fires
     EXPECT_EQ(cloudSyncer->CallTryToAddSyncTask(std::move(taskInfo)), -E_DB_CLOSED);
-    EXPECT_FALSE(capture.WaitFor([](const SyncProcess &, uint32_t count) {
+    EXPECT_FALSE(capture->WaitFor([](const SyncProcess &, uint32_t count) {
         return count > 0;
     }, 500));
-    EXPECT_EQ(capture.GetNotifyCount(), 0u);
+    EXPECT_EQ(capture->GetNotifyCount(), 0u);
 
     RuntimeContext::GetInstance()->StopTaskPool();
     RefObject::KillAndDecObjRef(cloudSyncer);
@@ -917,9 +964,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck012
     TaskId secondTaskId = 13u;
     cloudSyncer->InitCloudSyncer(firstTaskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
     cloudSyncer->InitCloudSyncer(secondTaskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(firstTaskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(firstTaskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     cloudSyncer->SetTaskDevices(firstTaskId, { "cloud" });
 
@@ -933,11 +980,11 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck012
     EXPECT_EQ(currentInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_SYSTEM_EVENT_STOPPED));
 
     // the queued task is notified with the same detail
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_SYSTEM_EVENT_STOPPED);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::TASK_INTERRUPTED);
     EXPECT_EQ(res.process, FINISHED);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_SYSTEM_EVENT_STOPPED));
@@ -965,9 +1012,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck013
     TaskId secondTaskId = 15u;
     cloudSyncer->InitCloudSyncer(firstTaskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
     cloudSyncer->InitCloudSyncer(secondTaskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
-    SyncProcessCapture capture;
-    SyncProcessCallback callback = [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    SyncProcessCallback callback = [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     };
     cloudSyncer->SetTaskCallback(firstTaskId, callback);
     cloudSyncer->SetTaskCallback(secondTaskId, callback);
@@ -979,12 +1026,12 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck013
     cloudSyncer->StopAllTasks(); // default errCode is -E_USER_CHANGE
 
     // both queued tasks are notified
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count >= 2 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_SYSTEM_EVENT_STOPPED);
     }));
-    EXPECT_EQ(capture.GetNotifyCount(), 2u);
-    SyncProcess res = capture.GetLastProcess();
+    EXPECT_EQ(capture->GetNotifyCount(), 2u);
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::USER_CHANGED);
     EXPECT_EQ(res.process, FINISHED);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_SYSTEM_EVENT_STOPPED));
@@ -1077,7 +1124,7 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck015
     ExpectUploadWaters(iCloud, uploadData, 3000); // 3000 is the upload count
     ExpectAllDeleteBatchesFailed(idb);
 
-    SyncProcessCapture capture;
+    auto capture = std::make_shared<SyncProcessCapture>();
     SetCaptureCallback(cloudSyncer, taskId, capture);
 
     // the machine sets the UPLOAD stage and marks the current task failed in place
@@ -1120,7 +1167,7 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck016
     cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
-    SyncProcessCapture capture;
+    auto capture = std::make_shared<SyncProcessCapture>();
     SetCaptureCallback(cloudSyncer, taskId, capture);
 
     // 1. process updates keep the first non-zero error detail
@@ -1154,7 +1201,7 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck016
         taskInfo.errCode = -E_CLOUD_ERROR;
     });
     notifier->NotifyProcess(cloudSyncer->GetTaskInfo(taskId), {}, false);
-    EXPECT_EQ(capture.GetNotifyCount(), 2u);
+    EXPECT_EQ(capture->GetNotifyCount(), 2u);
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -1297,7 +1344,7 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck020
     // 2. the final report backfills the errCode from the temp code, same as the endgame, and stamps
     // the upload stage on the composed detail
     cloudSyncer->CallSetCurrentStage(SyncStage::UPLOAD);
-    SyncProcessCapture capture;
+    auto capture = std::make_shared<SyncProcessCapture>();
     SetCaptureCallback(cloudSyncer, taskId, capture);
     cloudSyncer->UpdateTaskInfo(taskId, [](CloudTaskInfo &info) {
         if (info.errCode == E_OK) {
@@ -1309,11 +1356,11 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck020
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
     notifier->NotifyProcess(taskInfo, {}, true);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::UPLOAD, DetailCode::CLOUD_LOCAL_ASSET_NOT_FOUND);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::LOCAL_ASSET_NOT_FOUND);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_LOCAL_ASSET_NOT_FOUND));
 
@@ -1351,9 +1398,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck022
             data = {}; // the failure is decided by the returned status
             return EXPIRED_CURSOR;
         });
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
 
     // 1. the machine marks the task failed with the composed detail of the exhausted retries,
@@ -1372,11 +1419,11 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck022
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
     notifier->NotifyProcess(taskInfo, {}, true);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::DOWNLOAD, DetailCode::CLOUD_EXPIRED_CURSOR);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::EXPIRED_CURSOR);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_EXPIRED_CURSOR));
 
@@ -1404,13 +1451,13 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck023
     cloudSchema->tables.push_back(tableSchema);
     EXPECT_CALL(*iCloud, GetCloudDbSchema()).WillRepeatedly(Return(cloudSchema));
 
-    SyncProcessCapture firstCapture;
-    SyncProcessCapture mergedCapture;
+    auto firstCapture = std::make_shared<SyncProcessCapture>();
+    auto mergedCapture = std::make_shared<SyncProcessCapture>();
 
     // 1. queue the first mergeable task
     CloudTaskInfo firstInfo = cloudSyncer->SetAndGetCloudTaskInfo(SyncMode::SYNC_MODE_CLOUD_MERGE,
-        { "MergeTable" }, [&firstCapture](const std::map<std::string, SyncProcess> &process) {
-            firstCapture.Notify(process);
+        { "MergeTable" }, [firstCapture](const std::map<std::string, SyncProcess> &process) {
+            firstCapture->Notify(process);
         }, 5000);
     firstInfo.merge = true;
     firstInfo.devices = { "cloud" };
@@ -1418,25 +1465,25 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck023
 
     // 2. the just-added task is merged into the queued one, its caller is notified with the merged detail
     CloudTaskInfo secondInfo = cloudSyncer->SetAndGetCloudTaskInfo(SyncMode::SYNC_MODE_CLOUD_MERGE,
-        { "MergeTable" }, [&mergedCapture](const std::map<std::string, SyncProcess> &process) {
-            mergedCapture.Notify(process);
+        { "MergeTable" }, [mergedCapture](const std::map<std::string, SyncProcess> &process) {
+            mergedCapture->Notify(process);
         }, 5000);
     secondInfo.merge = true;
     secondInfo.devices = { "cloud" };
     EXPECT_EQ(cloudSyncer->CallTryToAddSyncTask(std::move(secondInfo)), E_OK);
 
-    EXPECT_TRUE(mergedCapture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(mergedCapture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_SYNC_TASK_MERGED);
     }));
-    SyncProcess res = mergedCapture.GetLastProcess();
+    SyncProcess res = mergedCapture->GetLastProcess();
     EXPECT_EQ(res.process, FINISHED);
     EXPECT_EQ(res.errCode, DBStatus::CLOUD_SYNC_TASK_MERGED);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage,
         ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_SYNC_TASK_MERGED));
 
     // the surviving task is untouched by the merge report, its caller hears nothing
-    EXPECT_EQ(firstCapture.GetNotifyCount(), 0u);
+    EXPECT_EQ(firstCapture->GetNotifyCount(), 0u);
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -1471,9 +1518,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck024
         extend[CloudDbConstant::ERROR_FIELD] = static_cast<int64_t>(DBStatus::LOCAL_ASSET_NOT_FOUND);
     }
     ExpectHardFailureAfterSoftUpload(iCloud, idb, uploadData);
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
 
     // 1. the hard failure overwrites the whole triple, the report no longer describes the soft
@@ -1493,11 +1540,11 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck024
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
     notifier->NotifyProcess(taskInfo, {}, true);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::UPLOAD, DetailCode::CLOUD_ERROR);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::CLOUD_ERROR);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_ERROR));
 
@@ -1527,9 +1574,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck025
 
     TaskId taskId = 25u;
     cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
 
     // 1. the cloud is locked for the task and an internal failure is recorded first
@@ -1553,10 +1600,10 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck025
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
     notifier->NotifyProcess(taskInfo, {}, true);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode == 0x254321u;
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::CLOUD_ERROR);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, "unlock failed");
 
@@ -1581,9 +1628,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck026
     cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     std::string tableName = cloudSyncer->GetCurrentContextTableName();
 
@@ -1653,9 +1700,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck027
     CloudSyncConfig config;
     config.skipDownloadAssets = true;
     EXPECT_CALL(*iCloud, GetCloudSyncConfig()).WillRepeatedly(Return(config));
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
 
     // 1. the download machine aborts on the hard error, the failure is stamped with the
@@ -1670,11 +1717,11 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck027
     // 2. the real finished handler exports the terminal report through the notifier, the stage
     // the machine maintained must survive until the export instead of being reset to GENERAL
     EXPECT_EQ(cloudSyncer->SyncMachineDoFinished(), CloudSyncEvent::ALL_TASK_FINISHED_EVENT);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::DOWNLOAD, DetailCode::CLOUD_ERROR);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.process, FINISHED);
     EXPECT_EQ(res.errCode, DBStatus::CLOUD_ERROR);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_ERROR));
@@ -1722,20 +1769,20 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck029
 
     // 3. the final report exports the heartbeat detail as is, the upload stage reached later
     //    must not restamp it
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     cloudSyncer->UpdateTaskInfo(taskId, [](CloudTaskInfo &info) { info.status = FINISHED; });
     taskInfo = cloudSyncer->GetTaskInfo(taskId);
     auto notifier = cloudSyncer->GetCurrentNotifier();
     ASSERT_NE(notifier, nullptr);
     notifier->NotifyProcess(taskInfo, {}, true);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::DOWNLOAD, DetailCode::CLOUD_HEARTBEAT_BLOCKED);
     }));
-    SyncProcess res = capture.GetLastProcess();
+    SyncProcess res = capture->GetLastProcess();
     EXPECT_EQ(res.errCode, DBStatus::CLOUD_ERROR);
     EXPECT_EQ(res.cloudErrorInfo.errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_HEARTBEAT_BLOCKED));
 
@@ -1744,8 +1791,8 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck029
 
 /**
  * @tc.name: CloudSyncerErrorDetailCheck031
- * @tc.desc: Test the external stage enrichment: the stamp unit assertions and the real
- *           export path carrying the stamped code with the message untouched
+ * @tc.desc: Test the external stage passthrough: the stamp unit assertions and the real
+ *           export path carrying the adapter code untouched with the message intact
  * @tc.type: FUNC
  * @tc.require:
  * @tc.author: ztx
@@ -1762,36 +1809,49 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck031
     ASSERT_NE(notifier, nullptr);
     cloudSyncer->CallSetCurrentStage(SyncStage::UPLOAD);
 
-    // 1. an external code with empty stage bits gets the maintained stage or-ed in
-    //    (0x2B: stage field 0; UPLOAD << 16 = 0x20000)
-    EXPECT_EQ(notifier->StampStage(0x2Bu), 0x2002Bu);
+    // 1. an external code with empty stage bits passes through untouched: the adapter-side
+    //    error tables own the number and the consumer contract requires it exactly as set
+    //    (0x2B: stage field 0; the old enrichment surfaced it as 0x2002B)
+    EXPECT_EQ(notifier->StampStage(0x2Bu), 0x2Bu);
     // 2. an external number occupying the stage bits (DBStatus DB_ERROR 27328512 =
     //    0x1A10000, stage field 0x21) passes through untouched
     EXPECT_EQ(notifier->StampStage(27328512u), 27328512u);
     // 3. zero means "no detail" and must never be stamped into existence
     EXPECT_EQ(notifier->StampStage(0u), 0u);
-    // 4. collision pin: an enriched stage-less code and a native code already occupying
-    //    those bits meet at the same exported value — inherent to the layout and documented
-    //    in the CloudErrorInfo.detailCode consumer contract; kept explicit against silent drift
-    EXPECT_EQ(notifier->StampStage(0x2Bu), notifier->StampStage(0x2002Bu));
+    // 4. distinguishability pin: a raw stage-less external code and a native code already
+    //    occupying those bits export to different values — the collision the old enrichment
+    //    created is gone; kept explicit against silent drift
+    EXPECT_EQ(notifier->StampStage(0x2002Bu), 0x2002Bu);
+    EXPECT_NE(notifier->StampStage(0x2Bu), notifier->StampStage(0x2002Bu));
+    // 5. internal layout codes keep getting the maintained stage (0x401001 = the CLOUD_ERROR
+    //    draft with the flag and an empty stage field; UPLOAD << 16 = 0x20000)
+    EXPECT_EQ(notifier->StampStage(0x401001u), 0x421001u);
+    // 6. the internal domain is the closed range [0x400000, 0x7FFFFF] (the layout max is
+    //    pinned by the MakeDetailCode test in DbErrnoDetail): a value carrying the marker
+    //    but also higher bits (0xC00000 = bit23|bit22, stage field empty) is a code we
+    //    never issue and is not stamped either — passthrough like every external code
+    EXPECT_EQ(notifier->StampStage(0xC00000u), 0xC00000u);
+    EXPECT_EQ(notifier->StampStage(0x400000u), 0x420000u); // the layout min: marker-only draft
+    EXPECT_EQ(notifier->StampStage(0x7FFFFFu), 0x7FFFFFu); // the layout max: stage field full
+    EXPECT_EQ(notifier->StampStage(0x800000u), 0x800000u); // just above the layout max
 
-    // 5. end to end over the real export path: a single user task fails in the upload stage
-    //    with a stage-less adapter code, the export stamps it (0x2B | UPLOAD<<16 = 0x2002B)
-    //    while the adapter message and the errCode stay untouched; FINISHED is covered by Check027
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    // 7. end to end over the real export path: a single user task fails in the upload stage
+    //    with a stage-less adapter code, the export carries it raw (0x2B stays 0x2B) while
+    //    the adapter message and the errCode stay untouched; FINISHED is covered by Check027
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     cloudSyncer->UpdateTaskInfo(taskId, [](CloudTaskInfo &taskInfo) {
         taskInfo.users = { "userA" }; // single user: the finish takes the endgame export branch
     });
     cloudSyncer->CallSetTaskFailed(taskId, -E_CLOUD_ERROR, "adapter cloud failure", 0x2Bu);
     EXPECT_EQ(cloudSyncer->CallSyncMachineDoFinished(), CloudSyncEvent::ALL_TASK_FINISHED_EVENT);
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.errCode == DBStatus::CLOUD_ERROR &&
-            process.cloudErrorInfo.detailCode == 0x2002Bu;
+            process.cloudErrorInfo.detailCode == 0x2Bu;
     }));
-    EXPECT_EQ(capture.GetLastProcess().cloudErrorInfo.errorMessage, "adapter cloud failure");
+    EXPECT_EQ(capture->GetLastProcess().cloudErrorInfo.errorMessage, "adapter cloud failure");
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -1823,9 +1883,9 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck033
     ASSERT_NE(cloudSyncer, nullptr);
     TaskId taskId = 33u;
     cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     cloudSyncer->SetTaskDevices(taskId, { "cloud" });
     // simulate that no task is currently running
@@ -1833,12 +1893,12 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck033
 
     cloudSyncer->StopAllTasks(-E_CLOUD_ERROR, ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
 
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.errCode == DBStatus::CLOUD_ERROR &&
             process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_SYSTEM_EVENT_STOPPED);
     }));
-    EXPECT_EQ(capture.GetLastProcess().cloudErrorInfo.errorMessage, base + " (stopped by RemoveDeviceData)");
+    EXPECT_EQ(capture->GetLastProcess().cloudErrorInfo.errorMessage, base + " (stopped by RemoveDeviceData)");
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
 }
@@ -1865,15 +1925,15 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck034
     CloudSyncConfig config;
     config.skipDownloadAssets = true;
     EXPECT_CALL(*iCloud, GetCloudSyncConfig()).WillRepeatedly(Return(config));
-    SyncProcessCapture capture;
-    cloudSyncer->SetTaskCallback(taskId, [&capture](const std::map<std::string, SyncProcess> &process) {
-        capture.Notify(process);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
     });
     cloudSyncer->SetTaskDevices(taskId, { "cloud" });
     // the task is already current (InitCloudSyncer set it); mimic the worker that finishes only
     // after the stop has been written, so StopAllTasks waits for this reset like the real flow
     cloudSyncer->CallSetCurrentStage(SyncStage::UPLOAD);
-    std::thread taskWorker([&cloudSyncer, taskId]() {
+    std::thread taskWorker([cloudSyncer, taskId]() {
         while (cloudSyncer->GetTaskInfo(taskId).errCode == E_OK) {
             std::this_thread::yield();
         }
@@ -1883,15 +1943,283 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck034
     cloudSyncer->StopAllTasks(-E_CLOUD_ERROR, ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
     taskWorker.join();
 
-    EXPECT_TRUE(capture.WaitFor([](const SyncProcess &process, uint32_t count) {
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
         return count > 0 && process.errCode == DBStatus::CLOUD_ERROR &&
             process.cloudErrorInfo.detailCode ==
             ProcessNotifier::MakeDetailCode(SyncStage::UPLOAD, DetailCode::CLOUD_SYSTEM_EVENT_STOPPED);
     }));
     const std::string base = ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_SYSTEM_EVENT_STOPPED);
-    EXPECT_EQ(capture.GetLastProcess().cloudErrorInfo.errorMessage, base + " (stopped by RemoveDeviceData)");
+    EXPECT_EQ(capture->GetLastProcess().cloudErrorInfo.errorMessage, base + " (stopped by RemoveDeviceData)");
 
     DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck035
+ * @tc.desc: Test the async download commit loop error branches: log trigger failure, asset fill
+ *           failure and record flag update failure
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck035, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    InnerProcessInfo info;
+    info.tableName = "AsyncTable";
+    info.isAsyncDownload = true;
+    ErrorDetailTestCloudSyncer::DownloadItem downloadItem;
+    downloadItem.gid = "gid1";
+
+    // 1. the log trigger switch fails before the loop, the error is returned directly
+    EXPECT_CALL(*iCloud, SetLogTriggerStatusForAsyncDownload(false)).WillOnce(Return(-E_INVALID_DB));
+    ErrorDetailTestCloudSyncer::DownloadCommitList emptyList;
+    uint32_t successCount = 0;
+    EXPECT_EQ(cloudSyncer->CallCommitDownloadAssetsForAsyncDownload(downloadItem, info, emptyList, successCount),
+        -E_INVALID_DB);
+    EXPECT_EQ(successCount, 0u);
+
+    // 2. a non-conflict record fails to fill the cloud assets, the loop breaks before counting
+    EXPECT_CALL(*iCloud, SetLogTriggerStatusForAsyncDownload(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*iCloud, GetLockStatusByGid(_, _, _)).WillRepeatedly([](const std::string &, const std::string &,
+        LockStatus &status) {
+        status = LockStatus::UNLOCK;
+        return E_OK;
+    });
+    EXPECT_CALL(*iCloud, FillCloudAssetForAsyncDownload(_, _, _)).WillRepeatedly(Return(-E_INVALID_DB));
+    std::map<std::string, Assets> assetsMap = { { "asset", { ASSET_COPY } } };
+    ErrorDetailTestCloudSyncer::DownloadCommitList fillFailList = { { "gid1", assetsMap, true } };
+    successCount = 0;
+    EXPECT_EQ(cloudSyncer->CallCommitDownloadAssetsForAsyncDownload(downloadItem, info, fillFailList, successCount),
+        -E_INVALID_DB);
+    EXPECT_EQ(successCount, 0u);
+
+    // 3. a conflict record skips the fill and fails to update the flag, the loop breaks
+    downloadItem.recordConflict = true;
+    EXPECT_CALL(*iCloud, UpdateRecordFlagForAsyncDownload(_, _, _)).WillRepeatedly(Return(-E_INVALID_DB));
+    ErrorDetailTestCloudSyncer::DownloadCommitList updateFailList = { { "gid1", {}, false } };
+    successCount = 0;
+    EXPECT_EQ(cloudSyncer->CallCommitDownloadAssetsForAsyncDownload(downloadItem, info, updateFailList,
+        successCount), -E_INVALID_DB);
+    EXPECT_EQ(successCount, 0u);
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck036
+ * @tc.desc: Test DownloadAssetsOneByOne fails when the storage cannot judge the shared-table flag
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck036, TestSize.Level1)
+{
+    // a proxy without a store cannot judge the shared-table flag, the download aborts with an invalid db
+    std::shared_ptr<TestStorageProxy> nullProxy = std::make_shared<TestStorageProxy>(nullptr);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(nullProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    InnerProcessInfo info;
+    info.tableName = "NullStoreTable";
+    ErrorDetailTestCloudSyncer::DownloadItem downloadItem;
+    downloadItem.gid = "gid1";
+    std::map<std::string, Assets> downloadAssets;
+    ErrorDetail errorDetail;
+    EXPECT_EQ(cloudSyncer->CallDownloadAssetsOneByOne(info, downloadItem, downloadAssets, errorDetail),
+        -E_INVALID_DB);
+
+    DestroySyncer(cloudSyncer, nullProxy, nullptr);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck037
+ * @tc.desc: Test DownloadAssetsOneByOne aborts when the shared-table transaction fails to start
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck037, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    // the table is shared so a transaction is started before the download, and the start fails
+    EXPECT_CALL(*iCloud, IsSharedTable(_)).WillRepeatedly(Return(true));
+    EXPECT_CALL(*iCloud, StartTransaction(_, _)).Times(1).WillRepeatedly(Return(-E_INVALID_DB));
+    InnerProcessInfo info;
+    info.tableName = "SharedTable";
+    ErrorDetailTestCloudSyncer::DownloadItem downloadItem;
+    downloadItem.gid = "gid1";
+    std::map<std::string, Assets> downloadAssets;
+    ErrorDetail errorDetail;
+    EXPECT_EQ(cloudSyncer->CallDownloadAssetsOneByOne(info, downloadItem, downloadAssets, errorDetail),
+        -E_INVALID_DB);
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck038
+ * @tc.desc: Test DownloadAssetsOneByOne reports the commit failure of the shared-table transaction
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck038, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    // the shared table download succeeds but the wrapping commit fails, the commit error wins
+    EXPECT_CALL(*iCloud, IsSharedTable(_)).WillRepeatedly(Return(true));
+    EXPECT_CALL(*iCloud, StartTransaction(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*iCloud, GetCloudTableSchema(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*iCloud, Commit(_)).Times(1).WillRepeatedly(Return(-E_INVALID_DB));
+    InnerProcessInfo info;
+    info.tableName = "SharedTable";
+    ErrorDetailTestCloudSyncer::DownloadItem downloadItem;
+    downloadItem.gid = "gid1";
+    std::map<std::string, Assets> downloadAssets;
+    ErrorDetail errorDetail;
+    EXPECT_EQ(cloudSyncer->CallDownloadAssetsOneByOne(info, downloadItem, downloadAssets, errorDetail),
+        -E_INVALID_DB);
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck039
+ * @tc.desc: Test DownloadAssetsOneByOneInner keeps the delete detail and takes over the download
+ *           detail only when the delete detail is empty
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck039, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    auto loader = std::make_shared<BranchCoverageAssetLoader>();
+    cloudSyncer->SetIAssetLoader(loader);
+    EXPECT_CALL(*iCloud, StartTransaction(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*iCloud, Commit(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*iCloud, GetCloudTableSchema(_, _)).WillRepeatedly(Return(E_OK));
+    InnerProcessInfo info;
+    info.tableName = "AssetTable";
+    ErrorDetailTestCloudSyncer::DownloadItem downloadItem;
+    downloadItem.gid = "gid1";
+
+    // 1. the delete detail is already set, the later download detail cannot take over
+    ErrorDetail preset = { 0x123456u, "delete failed" };
+    std::map<std::string, Assets> emptyAssets;
+    EXPECT_EQ(cloudSyncer->CallDownloadAssetsOneByOneInner(false, info, downloadItem, emptyAssets, preset), E_OK);
+    EXPECT_EQ(preset.detailCode, 0x123456u);
+    EXPECT_EQ(preset.errorMessage, "delete failed");
+
+    // 2. the delete detail is empty and the download detail is filled by the failing asset loader
+    EXPECT_CALL(*iCloud, GetAssetsByGidOrHashKey(_, _, _, _)).WillRepeatedly([](const TableSchema &,
+        const std::string &, const Bytes &, VBucket &assets) {
+        Asset dbAsset;
+        dbAsset.name = "Phone";
+        dbAsset.status = static_cast<uint32_t>(AssetStatus::TO_DOWNLOAD);
+        assets["asset"] = Assets{ dbAsset };
+        return std::make_pair(E_OK, static_cast<uint32_t>(LockStatus::UNLOCK));
+    });
+    loader->SetDownloadStatus(CLOUD_ERROR);
+    loader->SetErrorDetailToReturn({ 0x40010Bu, "download failed" });
+    Asset cacheAsset;
+    cacheAsset.name = "Phone";
+    cacheAsset.flag = static_cast<uint32_t>(AssetOpType::INSERT);
+    std::map<std::string, Assets> downloadAssets = { { "asset", { cacheAsset } } };
+    ErrorDetail emptyDetail;
+    EXPECT_EQ(cloudSyncer->CallDownloadAssetsOneByOneInner(false, info, downloadItem, downloadAssets, emptyDetail),
+        -E_CLOUD_ERROR);
+    EXPECT_EQ(emptyDetail.detailCode, 0x40010Bu);
+    EXPECT_EQ(emptyDetail.errorMessage, "download failed");
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck040
+ * @tc.desc: Test StopAllTasks keeps the preset detail and message of a queued task
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck040, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    TaskId taskId = 40u;
+    cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
+    auto capture = std::make_shared<SyncProcessCapture>();
+    cloudSyncer->SetTaskCallback(taskId, [capture](const std::map<std::string, SyncProcess> &process) {
+        capture->Notify(process);
+    });
+    cloudSyncer->SetTaskDevices(taskId, { "cloud" });
+    // preset the queued task detail and message so the stop keeps them instead of composing new ones
+    cloudSyncer->UpdateTaskInfo(taskId, [](CloudTaskInfo &taskInfo) {
+        taskInfo.detailCode = 0x123456u;
+        taskInfo.errorMessage = "preset stop message";
+    });
+    cloudSyncer->SetCurrentContext(0u); // no running task
+
+    cloudSyncer->StopAllTasks(-E_CLOUD_ERROR);
+
+    EXPECT_TRUE(capture->WaitFor([](const SyncProcess &process, uint32_t count) {
+        return count > 0 && process.cloudErrorInfo.detailCode == 0x123456u;
+    }));
+    EXPECT_EQ(capture->GetNotifyCount(), 1u);
+    SyncProcess res = capture->GetLastProcess();
+    EXPECT_EQ(res.errCode, DBStatus::CLOUD_ERROR);
+    EXPECT_EQ(res.cloudErrorInfo.errorMessage, "preset stop message");
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+}
+
+/**
+ * @tc.name: CloudSyncerErrorDetailCheck041
+ * @tc.desc: Test ExecuteHeartBeatTask tolerates a missing failed counter and a missing heartbeat
+ *           counter on a successful heartbeat
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck041, TestSize.Level1)
+{
+    MockICloudSyncStorageInterface *iCloud = new MockICloudSyncStorageInterface();
+    std::shared_ptr<TestStorageProxy> storageProxy = std::make_shared<TestStorageProxy>(iCloud);
+    ErrorDetailTestCloudSyncer *cloudSyncer = new(std::nothrow) ErrorDetailTestCloudSyncer(storageProxy);
+    ASSERT_NE(cloudSyncer, nullptr);
+    std::shared_ptr<MockICloudDB> idb = std::make_shared<MockICloudDB>();
+    cloudSyncer->SetMockICloudDB(idb);
+    EXPECT_CALL(*idb, HeartBeat()).Times(2).WillRepeatedly(Return(static_cast<DBStatus>(OK)));
+
+    // 1. the heartbeat counter exists but the failed counter is absent, the reset is skipped
+    TaskId taskId = 41u;
+    cloudSyncer->InitCloudSyncer(taskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
+    cloudSyncer->SetHeartbeatCount(taskId, 1);
+    cloudSyncer->CallExecuteHeartBeatTask(taskId);
+    EXPECT_EQ(cloudSyncer->GetTaskInfo(taskId).errCode, E_OK);
+
+    // 2. no counter exists at all, both the reset and the decrement are skipped
+    TaskId secondTaskId = 42u;
+    cloudSyncer->InitCloudSyncer(secondTaskId, SyncMode::SYNC_MODE_CLOUD_MERGE);
+    cloudSyncer->CallExecuteHeartBeatTask(secondTaskId);
+    EXPECT_EQ(cloudSyncer->GetTaskInfo(secondTaskId).errCode, E_OK);
+
+    DestroySyncer(cloudSyncer, storageProxy, iCloud);
+    idb = nullptr;
 }
 
 } // namespace
