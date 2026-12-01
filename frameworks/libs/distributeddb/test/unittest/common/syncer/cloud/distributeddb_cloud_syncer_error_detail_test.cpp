@@ -511,7 +511,8 @@ HWTEST_F(DistributedDBCloudSyncerErrorDetailTest, CloudSyncerErrorDetailCheck002
     EXPECT_EQ(detailCode, ProcessNotifier::MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_ERROR));
     EXPECT_EQ(errorMessage, ProcessNotifier::GetDetailMsg(DetailCode::CLOUD_ERROR));
 
-    // 2. E_OK and unmapped errCodes keep the detailCode unset
+    // 2. E_OK and unmapped non-failure errCodes keep the detailCode unset (unmapped failures
+    // fall back to the generic CLOUD_ERROR)
     detailCode = 0u;
     errorMessage.clear();
     ProcessNotifier::ResolveErrorDetail(E_OK, "TestTable", detailCode, errorMessage);

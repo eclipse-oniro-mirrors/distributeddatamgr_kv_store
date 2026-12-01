@@ -20,6 +20,7 @@
 #include "db_errno.h"
 #include "kv_store_errno.h"
 #include "log_print.h"
+#include "process_notifier.h"
 
 namespace DistributedDB {
 CloudDBProxy::CloudDBProxy()
@@ -150,6 +151,7 @@ int CloudDBProxy::BatchInsert(const std::string &tableName, CloudSyncBatch &batc
     retryCount = context->GetRetryCount();
     context->MoveOutRecordAndExtend(batch.record, batch.extend);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "BatchInsert", errorDetail);
     return errCode;
 }
 
@@ -169,6 +171,7 @@ int CloudDBProxy::BatchUpdate(const std::string &tableName, CloudSyncBatch &batc
     retryCount = context->GetRetryCount();
     context->MoveOutRecordAndExtend(batch.record, batch.extend);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "BatchUpdate", errorDetail);
     return errCode;
 }
 
@@ -188,6 +191,7 @@ int CloudDBProxy::BatchDelete(const std::string &tableName, CloudSyncBatch &batc
     retryCount = context->GetRetryCount();
     context->MoveOutRecordAndExtend(batch.record, batch.extend);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "BatchDelete", errorDetail);
     return errCode;
 }
 
@@ -214,6 +218,7 @@ int CloudDBProxy::Query(const std::string &tableName, VBucket &extend, std::vect
     }
     RecordSyncDataTimeStampLog(data, InnerActionCode::QUERY);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "Query", errorDetail);
     return errCode;
 }
 
@@ -229,6 +234,7 @@ std::pair<int, uint64_t> CloudDBProxy::Lock(ErrorDetail &errorDetail)
     context->MoveOutLockStatus(lockStatus);
     lockStatus.first = errCode;
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "Lock", errorDetail);
     return lockStatus;
 }
 
@@ -241,6 +247,7 @@ int CloudDBProxy::UnLock(ErrorDetail &errorDetail)
     std::shared_ptr<CloudActionContext> context = std::make_shared<CloudActionContext>();
     int errCode = InnerAction(context, iCloudDb_, InnerActionCode::UNLOCK);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "UnLock", errorDetail);
     return errCode;
 }
 
@@ -289,6 +296,7 @@ int CloudDBProxy::HeartBeat(ErrorDetail &errorDetail)
     std::shared_ptr<CloudActionContext> context = std::make_shared<CloudActionContext>();
     int errCode = InnerAction(context, iCloudDb_, InnerActionCode::HEARTBEAT);
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "HeartBeat", errorDetail);
     return errCode;
 }
 
@@ -321,7 +329,9 @@ int CloudDBProxy::Download(const std::string &tableName, const std::string &gid,
         LOGW("[CloudDBProxy] download asset failed %d", static_cast<int>(status));
     }
     FetchErrorDetailFromAssetLoader(iAssetLoader_, status, errorDetail);
-    return GetInnerErrorCode(status);
+    int errCode = GetInnerErrorCode(status);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "Download", errorDetail);
+    return errCode;
 }
 
 int CloudDBProxy::RemoveLocalAssets(const std::vector<Asset> &assets, ErrorDetail &errorDetail)
@@ -376,6 +386,7 @@ std::pair<int, std::string> CloudDBProxy::GetEmptyCursor(const std::string &tabl
     context->MoveOutCursorStatus(cursorStatus);
     cursorStatus.first = errCode;
     context->MoveOutErrorDetail(errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "GetEmptyCursor", errorDetail);
     return cursorStatus;
 }
 
@@ -899,7 +910,11 @@ int CloudDBProxy::CancelDownload(ErrorDetail &errorDetail)
         LOGW("[CloudDBProxy] cancel download failed %d", static_cast<int>(status));
     }
     FetchErrorDetailFromAssetLoader(iAssetLoader_, status, errorDetail);
-    return GetInnerErrorCode(status);
+    int errCode = GetInnerErrorCode(status);
+    // the current caller only logs the result, yet the exit is still named like every other raw
+    // passthrough so any future detail consumer inherits a self-describing message
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "CancelDownload", errorDetail);
+    return errCode;
 }
 
 void CloudDBProxy::SetCloudConflictHandler(const std::shared_ptr<ICloudConflictHandler> &handler)
@@ -926,7 +941,9 @@ int CloudDBProxy::QueryAllGid(const std::string &tableName, VBucket &extend, std
         LOGE("[CloudDBProxy] QueryAllGid failed[%d]", static_cast<int>(ret));
     }
     FetchErrorDetailFromCloudDb(iCloudDb_, ret, errorDetail);
-    return GetInnerErrorCode(ret);
+    int errCode = GetInnerErrorCode(ret);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "QueryAllGid", errorDetail);
+    return errCode;
 }
 
 int CloudDBProxy::StopCloudSync(ErrorDetail &errorDetail)
@@ -940,7 +957,9 @@ int CloudDBProxy::StopCloudSync(ErrorDetail &errorDetail)
         LOGE("[CloudDBProxy] StopCloudSync failed[%d]", static_cast<int>(ret));
     }
     FetchErrorDetailFromCloudDb(iCloudDb_, ret, errorDetail);
-    return GetInnerErrorCode(ret);
+    int errCode = GetInnerErrorCode(ret);
+    ProcessNotifier::FillUnmappedFailureMessage(errCode, "StopCloudSync", errorDetail);
+    return errCode;
 }
 
 int CloudDBProxy::HasCloudUpdate(const std::string &tableName, const std::string &previousCloudWaterMark,
