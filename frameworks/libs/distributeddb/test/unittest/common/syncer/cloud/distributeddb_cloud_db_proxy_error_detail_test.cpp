@@ -959,7 +959,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail016, T
 
 /**
  * @tc.name: CloudDBProxyErrorDetail017
- * @tc.desc: Verify proxy names the failing interface for out-of-range adapter statuses.
+ * @tc.desc: Verify proxy fills the generic message for out-of-range adapter statuses.
  * @tc.type: FUNC
  * @tc.require:
  * @tc.author: ztx
@@ -968,7 +968,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail017, T
 {
     /**
      * @tc.steps: step1. query all gid fails with an out-of-range status and no adapter detail
-     * @tc.expected: the raw errno passes through and the message names the interface
+     * @tc.expected: the raw errno passes through and the message carries the generic text
      */
     CloudDBProxy proxy;
     auto cloudDb = std::make_shared<ErrorDetailCloudDb>();
@@ -980,18 +980,18 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail017, T
     ErrorDetail gidDetail;
     EXPECT_EQ(proxy.QueryAllGid(TABLE_NAME, extend, data, gidDetail), outOfRangeStatus);
     EXPECT_EQ(gidDetail.detailCode, 0u);
-    EXPECT_EQ(gidDetail.errorMessage, "Cloud sync error (at QueryAllGid, errCode 99999)");
+    EXPECT_EQ(gidDetail.errorMessage, "Cloud sync error");
     /**
      * @tc.steps: step2. stop cloud sync fails with an out-of-range status and no adapter detail
-     * @tc.expected: the raw errno passes through and the message names the interface
+     * @tc.expected: the raw errno passes through and the message carries the generic text
      */
     cloudDb->SetStopStatus(static_cast<DBStatus>(outOfRangeStatus));
     ErrorDetail stopDetail;
     EXPECT_EQ(proxy.StopCloudSync(stopDetail), outOfRangeStatus);
     EXPECT_EQ(stopDetail.detailCode, 0u);
-    EXPECT_EQ(stopDetail.errorMessage, "Cloud sync error (at StopCloudSync, errCode 99999)");
+    EXPECT_EQ(stopDetail.errorMessage, "Cloud sync error");
     /**
-     * @tc.steps: step3. an adapter provided detail still wins over the interface message
+     * @tc.steps: step3. an adapter provided detail still wins over the generic message
      * @tc.expected: the external detail code and message pass through untouched
      */
     cloudDb->SetErrorDetailToReturn({ 0x40010Bu, "adapter failure" });
@@ -1003,7 +1003,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail017, T
 
 /**
  * @tc.name: CloudDBProxyErrorDetail018
- * @tc.desc: Verify proxy names CancelDownload for an out-of-range loader status during download.
+ * @tc.desc: Verify proxy fills the generic message for an out-of-range cancel status during download.
  * @tc.type: FUNC
  * @tc.require:
  * @tc.author: ztx
@@ -1013,7 +1013,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail018, T
     /**
      * @tc.steps: step1. hold a download inside the loader callback, then cancel it from the
      * main thread while the loader reports an out-of-range status without any adapter detail
-     * @tc.expected: the raw errno passes through and the message names the interface
+     * @tc.expected: the raw errno passes through and the message carries the generic text
      */
     CloudDBProxy proxy;
     auto loader = std::make_shared<ErrorDetailAssetLoader>();
@@ -1056,7 +1056,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail018, T
     downloadThread.join();
     EXPECT_EQ(cancelRes, outOfRangeStatus);
     EXPECT_EQ(cancelDetail.detailCode, 0u);
-    EXPECT_EQ(cancelDetail.errorMessage, "Cloud sync error (at CancelDownload, errCode 99999)");
+    EXPECT_EQ(cancelDetail.errorMessage, "Cloud sync error");
     /**
      * @tc.steps: step2. the loader provides a real detail while the download is still held in
      * the callback, then the cancel runs again

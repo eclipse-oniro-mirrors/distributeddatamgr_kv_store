@@ -444,19 +444,19 @@ HWTEST_F(DistributedDBDbErrnoDetailTest, DbErrnoDetailCheck006, TestSize.Level0)
     EXPECT_EQ(detailCode, 0u);
     EXPECT_TRUE(errorMessage.empty());
     /**
-     * @tc.steps: step4. resolve an unmapped failure carrying a proxy composed message
+     * @tc.steps: step4. resolve an unmapped failure carrying an upstream provided message
      * @tc.expected: the message survives untouched and the detail code still falls back
      */
     detailCode = 0u;
-    errorMessage = "Cloud sync error (at BatchInsert, errCode -1)";
+    errorMessage = "cloudsdk network problem";
     ProcessNotifier::ResolveErrorDetail(-1, "TestTable", detailCode, errorMessage);
     EXPECT_EQ(detailCode, EXPECT_GENERAL_CLOUD_ERROR_CODE);
-    EXPECT_EQ(errorMessage, "Cloud sync error (at BatchInsert, errCode -1)");
+    EXPECT_EQ(errorMessage, "cloudsdk network problem");
 }
 
 /**
  * @tc.name: DbErrnoDetailCheck007
- * @tc.desc: Verify FillUnmappedFailureMessage names the failing interface for empty unmapped failures.
+ * @tc.desc: Verify FillUnmappedFailureMessage fills the generic message for empty unmapped failures.
  * @tc.type: FUNC
  * @tc.require:
  * @tc.author: ztx
@@ -465,23 +465,23 @@ HWTEST_F(DistributedDBDbErrnoDetailTest, DbErrnoDetailCheck007, TestSize.Level0)
 {
     /**
      * @tc.steps: step1. fill the message for an unmapped failure with an empty detail
-     * @tc.expected: the message carries the CLOUD_ERROR base text, the interface name and
-     * the raw errno; the detail code stays unset because it is composed by ResolveErrorDetail
+     * @tc.expected: the message carries only the CLOUD_ERROR base text; the detail code
+     * stays unset because it is composed by ResolveErrorDetail
      */
     ErrorDetail errorDetail;
-    ProcessNotifier::FillUnmappedFailureMessage(-1, "BatchInsert", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(-1, errorDetail);
     EXPECT_EQ(errorDetail.detailCode, 0u);
-    EXPECT_EQ(errorDetail.errorMessage, "Cloud sync error (at BatchInsert, errCode -1)");
+    EXPECT_EQ(errorDetail.errorMessage, "Cloud sync error");
     /**
      * @tc.steps: step2. an adapter provided detail always wins
      * @tc.expected: neither an external detail code nor an adapter message is touched
      */
     errorDetail = { 0x2Bu, "cloudsdk network problem" };
-    ProcessNotifier::FillUnmappedFailureMessage(-1, "Query", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(-1, errorDetail);
     EXPECT_EQ(errorDetail.detailCode, 0x2Bu);
     EXPECT_EQ(errorDetail.errorMessage, "cloudsdk network problem");
     errorDetail = { 0u, "adapter text without code" };
-    ProcessNotifier::FillUnmappedFailureMessage(-1, "Lock", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(-1, errorDetail);
     EXPECT_EQ(errorDetail.detailCode, 0u);
     EXPECT_EQ(errorDetail.errorMessage, "adapter text without code");
     /**
@@ -489,17 +489,17 @@ HWTEST_F(DistributedDBDbErrnoDetailTest, DbErrnoDetailCheck007, TestSize.Level0)
      * @tc.expected: the message stays empty so ResolveErrorDetail derives it from the mapped code
      */
     errorDetail = {};
-    ProcessNotifier::FillUnmappedFailureMessage(-E_BUSY, "Lock", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(-E_BUSY, errorDetail);
     EXPECT_TRUE(errorDetail.errorMessage.empty());
-    ProcessNotifier::FillUnmappedFailureMessage(-E_QUERY_END, "Query", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(-E_QUERY_END, errorDetail);
     EXPECT_TRUE(errorDetail.errorMessage.empty());
-    ProcessNotifier::FillUnmappedFailureMessage(E_OK, "HeartBeat", errorDetail);
+    ProcessNotifier::FillUnmappedFailureMessage(E_OK, errorDetail);
     EXPECT_TRUE(errorDetail.errorMessage.empty());
     /**
-     * @tc.steps: step4. a positive out-of-range errno is reported verbatim
-     * @tc.expected: the message names the interface with the raw positive errno
+     * @tc.steps: step4. fill the message for a positive out-of-range errno
+     * @tc.expected: the message carries the same generic text without the raw value
      */
     errorDetail = {};
-    ProcessNotifier::FillUnmappedFailureMessage(99999, "GetEmptyCursor", errorDetail);
-    EXPECT_EQ(errorDetail.errorMessage, "Cloud sync error (at GetEmptyCursor, errCode 99999)");
+    ProcessNotifier::FillUnmappedFailureMessage(99999, errorDetail);
+    EXPECT_EQ(errorDetail.errorMessage, "Cloud sync error");
 }

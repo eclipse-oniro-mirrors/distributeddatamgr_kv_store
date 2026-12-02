@@ -508,16 +508,18 @@ bool ProcessNotifier::IsUnclassifiedFailure(int errCode)
     }
 }
 
-void ProcessNotifier::FillUnmappedFailureMessage(int errCode, const char *actionName, ErrorDetail &errorDetail)
+void ProcessNotifier::FillUnmappedFailureMessage(int errCode, ErrorDetail &errorDetail)
 {
-    // the adapter reported nothing beyond the raw errno: name the failing interface so the
-    // generic CLOUD_ERROR report says where the out-of-range code came from; an adapter
-    // provided message or external detail code always wins untouched, and a mapped errno is
-    // left alone so its message stays consistent with its own detail code
+    // the adapter reported nothing beyond the raw errno: only the generic CLOUD_ERROR text
+    // is filled on purpose. The interface name and the raw value stay out of the message
+    // because not every failure path can report them (e.g. RemoveLocalAssets normalizes its
+    // status first), so naming the interface only forced consumers to adapt per path; the raw
+    // value remains observable in the proxy layer logs. An adapter provided message or
+    // external detail code always wins untouched, and a mapped errno is left alone so its
+    // message stays consistent with its own detail code
     if (errorDetail.detailCode == 0u && errorDetail.errorMessage.empty() &&
         IsUnclassifiedFailure(errCode)) {
-        errorDetail.errorMessage = std::string(GetDetailMsg(DetailCode::CLOUD_ERROR)) +
-            " (at " + actionName + ", errCode " + std::to_string(errCode) + ")";
+        errorDetail.errorMessage = GetDetailMsg(DetailCode::CLOUD_ERROR);
     }
 }
 
@@ -587,8 +589,8 @@ void ProcessNotifier::ResolveErrorDetail(int errCode, const std::string &tableNa
         } else if (IsUnclassifiedFailure(errCode)) {
             // an out-of-range errno with no mapping and no non-failure exemption: classify it
             // as the generic cloud error instead of reporting no detail, so the callback
-            // always carries a classifiable detail; when the proxy saw this failure happen
-            // it has already named the failing interface in the message
+            // always carries a classifiable detail; the generic message is composed from
+            // this fallback code below when the caller carried none
             detailCode = MakeDetailCode(SyncStage::GENERAL, DetailCode::CLOUD_ERROR);
         }
     }

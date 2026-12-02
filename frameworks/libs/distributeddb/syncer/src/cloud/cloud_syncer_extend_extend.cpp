@@ -416,8 +416,16 @@ int CloudSyncer::DownloadOneBatchGID(TaskId taskId, SyncParam &param)
     if (ret != E_OK) {
         return ret;
     }
-    ret = DownloadGIDFromCloud(param);
+    ErrorDetail externalDetail;
+    ret = DownloadGIDFromCloud(param, externalDetail);
     if (ret != E_OK) {
+        // EXPIRED_CURSOR is retried by DoQueryAllGid, do not fail the task here
+        if (ret != -E_EXPIRED_CURSOR) {
+            // carry this call's external detail into the task-level error, otherwise the
+            // internal CLOUD_ERROR composed at task level overwrites it in the final callback
+            SetTaskFailed(taskId, ret, externalDetail.errorMessage, externalDetail.detailCode,
+                param.tableName);
+        }
         return ret;
     }
     ret = SaveGIDRecord(param);
@@ -440,11 +448,10 @@ int CloudSyncer::UpdateCloudMarkAndCleanExpiredCursor(SyncParam &param, std::str
     return storageProxy_->SetCloudWaterMark(param.tableName, newCursor);
 }
 
-int CloudSyncer::DownloadGIDFromCloud(SyncParam &param)
+int CloudSyncer::DownloadGIDFromCloud(SyncParam &param, ErrorDetail &externalDetail)
 {
     VBucket extend;
     extend[CloudDbConstant::CURSOR_FIELD] = param.cloudWaterMark;
-    ErrorDetail externalDetail;
     int errCode = cloudDB_.QueryAllGid(param.tableName, extend, param.downloadData.data, externalDetail);
     if (errCode == -E_QUERY_END) {
         errCode = E_OK;
