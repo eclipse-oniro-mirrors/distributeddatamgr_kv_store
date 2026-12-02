@@ -245,6 +245,8 @@ public:
     static int TransactionProcess(sqlite3 *db, TransactType type, const std::function<int()> &func);
 
     static int ExecuteRawSQL(sqlite3 *db, const std::vector<std::pair<std::string, std::function<void()>>> &sql);
+
+    static int EnableIOGuard();
 private:
 
     static int CreateDataBase(const OpenDbProperties &properties, sqlite3 *&dbTemp, bool setWal);

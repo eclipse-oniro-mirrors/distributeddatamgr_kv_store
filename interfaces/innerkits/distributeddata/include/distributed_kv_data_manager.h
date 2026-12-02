@@ -261,6 +261,18 @@ public:
      * transaction, etc.) before calling, and then dlopen again to use them normally
      */
     API_EXPORT static bool Destroy();
+
+    /**
+     * @brief Enable process-level IOGuard FD protection for sqlite databases.
+     *
+     * Must be called before GetSingleKvStore. The switch is latched after the
+     * first database open in the process and cannot be changed afterwards.
+     * After enabling, kvstore interface performance degradation is within 10%.
+     *
+     * @return SUCCESS on success; DB_ERROR if a database has already been opened in the
+     *         process (the config is latched off and cannot be applied).
+     */
+    API_EXPORT static Status EnableIOGuard();
 private:
     static bool isAlreadySet_;
     std::mutex mutex_;

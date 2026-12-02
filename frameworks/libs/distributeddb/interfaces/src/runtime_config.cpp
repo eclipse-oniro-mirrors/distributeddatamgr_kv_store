@@ -28,6 +28,7 @@
 #include "performance_analysis.h"
 #include "relational_store_instance.h"
 #include "runtime_context.h"
+#include "sqlite_utils.h"
 #include "storage_engine_manager.h"
 #include "thread_pool_stub.h"
 
@@ -281,6 +282,13 @@ void RuntimeConfig::Clean()
         std::lock_guard<std::mutex> lock(communicatorMutex_);
         processCommunicator_ = nullptr;
     }
+}
+
+DBStatus RuntimeConfig::EnableIOGuard()
+{
+    int errCode = SQLiteUtils::EnableIOGuard();
+    LOGI("Enable io guard ret[%d]", errCode);
+    return TransferDBErrno(errCode);
 }
 } // namespace DistributedDB
 #endif
