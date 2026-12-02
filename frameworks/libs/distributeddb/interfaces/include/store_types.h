@@ -232,18 +232,14 @@ struct ErrorDetail {
 struct CloudErrorInfo {
     CloudErrorAction cloudAction = CloudErrorAction::ACTION_DEFAULT;
     std::string errorMessage = "";
-    // Consumer contract on the stage enrichment of external detail codes:
-    // an external code (from ICloudDb/IAssetLoader, without the internal bit22 flag) whose
-    // stage field (bits 16-21) is empty is or-ed with the framework maintained sync stage
-    // on export for debuggability (e.g. 0x2B may surface as 0x2002B during an upload);
-    // a code whose stage field is already occupied (e.g. the DBStatus public codes based on
-    // 0x1A10000) passes through untouched. Consumers matching this field against a known
-    // error table should mask the stage field first: value & ~0x3F0000. The mask recovers
-    // the exact external source value for stage-less codes (the or operation only fills
-    // empty bits), while a stage-occupied value must NOT be masked — the occupied bits are
-    // part of the external number itself, and this difference is inherent to the layout:
-    // an enriched small code and a native code that already occupies those bits collide at
-    // the same exported value and are distinguishable only by the origin knowledge.
+    // Consumer contract on the stage field of detail codes:
+    // an external code (from ICloudDb/IAssetLoader, outside the internal layout range
+    // 0x400000-0x7FFFFF) passes through exactly as the adapter set it — those numbers
+    // belong to the consumer-side error tables, the framework never or-es its stage bits
+    // into them and no masking is needed. Only internal layout codes (bit22 set and no
+    // bits above it) carry the framework maintained sync stage in bits 16-21 next to the
+    // detail number (e.g. an upload-stage CLOUD_ERROR surfaces as 0x421001); consumers
+    // reading the stage extract (detailCode >> 16) & 0x3F.
     // CLOUD_ERROR (0x1001) has three sources: a real -E_CLOUD_ERROR errno, an in-range
     // DBStatus the proxy could not translate (its own generic fallback), and an out-of-range
     // errno the detail layer classifies generically; the three are distinguishable only via

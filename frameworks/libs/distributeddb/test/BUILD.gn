@@ -996,6 +996,10 @@ distributeddb_unittest("DistributedDBRDBPermissionSyncTest") {
   ]
 }
 
+distributeddb_unittest("DistributedDBRDBRegisterAssetCallbackTest") {
+  sources = [ "unittest/common/store_test/rdb/distributeddb_rdb_register_asset_callback_test.cpp" ]
+}
+
 distributeddb_unittest("DistributedDBRDBConflictHandlerTest") {
   sources = [ "unittest/common/store_test/rdb/distributeddb_rdb_conflict_handler_test.cpp" ]
 }
@@ -1245,6 +1249,7 @@ group("unittest") {
     ":DistributedDBRDBComplexCloudTest",
     ":DistributedDBRDBCompressTest",
     ":DistributedDBRDBConflictHandlerTest",
+    ":DistributedDBRDBRegisterAssetCallbackTest",
     ":DistributedDBRDBDataStatusTest",
     ":DistributedDBRDBDropTableTest",
     ":DistributedDBRDBKnowledgeClientTest",
