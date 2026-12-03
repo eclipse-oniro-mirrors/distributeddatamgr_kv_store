@@ -50,9 +50,9 @@ public:
      * @param bundleName Indicates the bundle name of the bundle.
      * @param hapName Indicates the hap name of the bundle.
      * @param hapModuleInfo Indicates the information of the hap.
-     * @return Returns true if this function is successfully called; returns false otherwise.
+     * @return Returns ERR_OK if this function is successfully called; returns errCode otherwise.
      */
-    bool GetHapModuleInfo(const std::string &bundleName, const std::string &hapName, HapModuleInfo &hapModuleInfo);
+    ErrCode GetHapModuleInfo(const std::string &bundleName, const std::string &hapName, HapModuleInfo &hapModuleInfo);
     /**
      * @brief Obtain the profile which are deploied in the Metadata in the bundle.
      * @param hapModuleInfo Indicates the information of a hap of this bundle.

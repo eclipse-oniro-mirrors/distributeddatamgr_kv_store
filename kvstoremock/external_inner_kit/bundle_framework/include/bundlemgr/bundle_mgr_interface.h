@@ -796,22 +796,22 @@ public:
      * @brief Obtain the HAP module info of a specific ability.
      * @param abilityInfo Indicates the ability.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
-     * @return Returns true if the HapModuleInfo is successfully obtained; returns false otherwise.
+     * @return Returns ERR_OK if the HapModuleInfo is successfully obtained; returns errCode otherwise.
      */
-    virtual bool GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
+    virtual ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
     {
-        return false;
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
     /**
      * @brief Obtain the HAP module info of a specific ability.
      * @param abilityInfo Indicates the ability.
      * @param userId Indicates the userId.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
-     * @return Returns true if the HapModuleInfo is successfully obtained; returns false otherwise.
+     * @return Returns ERR_OK if the HapModuleInfo is successfully obtained; returns errCode otherwise.
      */
-    virtual bool GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+    virtual ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
     {
-        return false;
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
     /**
      * @brief Obtains the Want for starting the main ability of an application based on the given bundle name.
