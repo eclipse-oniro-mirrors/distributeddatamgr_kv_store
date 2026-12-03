@@ -73,7 +73,7 @@ void RdLogPrint::Log(Level level, const char *tag, const char *format, ...)
     std::string msg;
     std::string formatTemp;
     PreparePrivateLog(format, formatTemp);
-    int bytes = vsnprintf_s(logBuff, maxLogLength, maxLogLength - 1, formatTemp.c_str(), argList);
+    int bytes = vsnprintf_s(logBuff, sizeof(logBuff), sizeof(logBuff) - 1, formatTemp.c_str(), argList);
     if (bytes < 0) {
         msg = "log buffer overflow!";
     } else {

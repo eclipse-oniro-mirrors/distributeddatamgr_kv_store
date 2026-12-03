@@ -1358,27 +1358,9 @@ HWTEST_F(DataDonationSqlGeneratorTest, ClientSchemaParseError001, TestSize.Level
     DataDonationUtils::FreeMonitorConfig(monitorConfig);
 }
 
-/**
- * @tc.name: BinlogDataChangeObserverTest001
- * @tc.desc: Test binlog data change observer.
- * @tc.type: FUNC
- * @tc.require:
- * @tc.author: test
- */
-HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeObserverTest001, TestSize.Level0)
+static void EnableBinlogForSearch(sqlite3 *db)
 {
-    /**
-     * @tc.steps:step1. Set schema and observer by enable binlog.
-     * @tc.expected: step1. OK.
-     */
-    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
-    SetSchemaInfo(storeInfo, GetJsonFileSchema());
-    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
-
-    auto delegate = GetDelegate(storeInfo);
-    ASSERT_NE(delegate, nullptr);
-    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
-        Sqlite3BinlogConfig binLogConfig = {
+    Sqlite3BinlogConfig binLogConfig = {
         .mode = Sqlite3BinlogMode::ROW_FOR_SEARCH,
         .fullCallbackThreshold = 2,
         .maxFileSize = 1024 * 1024 * 4,
@@ -1400,6 +1382,29 @@ HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeObserverTest001, TestSize
     } else {
         LOGI("Enable binlog OK");
     }
+}
+
+/**
+ * @tc.name: BinlogDataChangeObserverTest001
+ * @tc.desc: Test binlog data change observer.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: test
+ */
+HWTEST_F(DataDonationSqlGeneratorTest, BinlogDataChangeObserverTest001, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. Set schema and observer by enable binlog.
+     * @tc.expected: step1. OK.
+     */
+    StoreInfo storeInfo = {USER_ID, APP_ID, STORE_ID_1};
+    SetSchemaInfo(storeInfo, GetJsonFileSchema());
+    ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo, "device1"), E_OK);
+
+    auto delegate = GetDelegate(storeInfo);
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_EQ(delegate->SetBinlogEnabled(true), OK);
+    EnableBinlogForSearch(db);
     sqlite3_set_json_parse_callback_binlog(db, &DataDonationUtils::BinlogSchemaGet);
     sqlite3_free_json_parse_callback_binlog(db, &DataDonationUtils::FreeMonitorConfig);
     ASSERT_EQ(SetSubscribeSchema(storeInfo, DataDonationSchemaJsonTest::DATA_DONATION_SCHEMA_JSON), DBStatus::OK);

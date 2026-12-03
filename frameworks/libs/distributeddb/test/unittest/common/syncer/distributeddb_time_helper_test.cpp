@@ -30,17 +30,17 @@ using namespace DistributedDB;
 
 namespace {
 // Mirror of TimeHelper non-constexpr static members to avoid ODR-use link errors.
-constexpr Timestamp kInvalidTimestamp = 0;
-constexpr Timestamp kZeroLastLocalTime = 0;
-constexpr Timestamp kZeroMaxTimestamp = 0;
+constexpr Timestamp K_INVALID_TIMESTAMP = 0;
+constexpr Timestamp K_ZERO_LAST_LOCAL_TIME = 0;
+constexpr Timestamp K_ZERO_MAX_TIMESTAMP = 0;
 
 // Monotonic time is in microseconds; the timestamp is in 100ns units, so the
 // conversion factor is 10 (same value as TimeHelper::TO_100_NS).
-constexpr uint64_t kMicrosecondToHundredNs = 10;
+constexpr uint64_t K_MICROSECOND_TO_HUNDRED_NS = 10;
 
 // Sleep intervals used to guarantee a non-zero monotonic delta between calls.
-constexpr uint64_t kShortSleepUs = 100;       // 100us
-constexpr uint64_t kRegressionSleepUs = 5000; // 5ms
+constexpr uint64_t K_SHORT_SLEEP_US = 100;       // 100us
+constexpr uint64_t K_REGRESSION_SLEEP_US = 5000; // 5ms
 
 // Minimal ISyncInterface mock: only GetMaxTimestamp is exercised by TimeHelper::Initialize.
 class MockSyncInterface : public ISyncInterface {
@@ -76,7 +76,7 @@ public:
     void TearDown();
 
 protected:
-    // Initialize TimeHelper with a mocked storage (GetMaxTimestamp returns kZeroMaxTimestamp)
+    // Initialize TimeHelper with a mocked storage (GetMaxTimestamp returns K_ZERO_MAX_TIMESTAMP)
     // and a real Metadata. After Init, the caller can adjust offset/lastLocalTime to steer
     // GetTime() into the normal or regression branch.
     void InitTimeHelper();
@@ -108,7 +108,7 @@ void DistributedDBTimeHelperTest::InitTimeHelper()
     // GetMaxTimestamp is the only storage call on the Initialize() path; return zero so the
     // virtualSysTime > maxItemTime branch is taken and Initialize does not touch DB.
     EXPECT_CALL(mockStorage_, GetMaxTimestamp(_))
-        .WillRepeatedly(SetArgReferee<0>(kZeroMaxTimestamp));
+        .WillRepeatedly(SetArgReferee<0>(K_ZERO_MAX_TIMESTAMP));
     ASSERT_EQ(timeHelper_.Initialize(&mockStorage_, metadata_), E_OK);
 }
 
@@ -142,10 +142,10 @@ HWTEST_F(DistributedDBTimeHelperTest, TimeHelperTest001, TestSize.Level0)
      * @tc.expected: step2. Both calls return valid timestamps and the second is >= the first.
      */
     Timestamp t1 = timeHelper_.GetTime();
-    EXPECT_NE(t1, kInvalidTimestamp);
-    std::this_thread::sleep_for(std::chrono::microseconds(kShortSleepUs));
+    EXPECT_NE(t1, K_INVALID_TIMESTAMP);
+    std::this_thread::sleep_for(std::chrono::microseconds(K_SHORT_SLEEP_US));
     Timestamp t2 = timeHelper_.GetTime();
-    EXPECT_NE(t2, kInvalidTimestamp);
+    EXPECT_NE(t2, K_INVALID_TIMESTAMP);
     EXPECT_GE(t2, t1);
 }
 
@@ -176,21 +176,21 @@ HWTEST_F(DistributedDBTimeHelperTest, TimeHelperTest002, TestSize.Level0)
      *                   advanced by monotonic delta in 100ns units).
      */
     Timestamp monoBefore = TimeHelper::GetMonotonicTime();
-    ASSERT_NE(monoBefore, kInvalidTimestamp);
-    std::this_thread::sleep_for(std::chrono::microseconds(kRegressionSleepUs));
+    ASSERT_NE(monoBefore, K_INVALID_TIMESTAMP);
+    std::this_thread::sleep_for(std::chrono::microseconds(K_REGRESSION_SLEEP_US));
     Timestamp result = timeHelper_.GetTime();
     EXPECT_GT(result, lastLocalTime) << "regression branch must advance lastLocalTime";
     /**
      * @tc.steps: step4. Verify the advance amount is at least the sleep interval converted to 100ns.
      *                   The old buggy code used deltaTime in microseconds directly, so a 5ms sleep
      *                   produced only ~5000 (us) instead of ~50000 (100ns). The correct 100ns advance
-     *                   must be at least sleepUs * kMicrosecondToHundredNs.
+     *                   must be at least sleepUs * K_MICROSECOND_TO_HUNDRED_NS.
      */
     Timestamp actualAdvance = result - lastLocalTime;
-    Timestamp expectedMinAdvance = kRegressionSleepUs * kMicrosecondToHundredNs;
+    Timestamp expectedMinAdvance = K_REGRESSION_SLEEP_US * K_MICROSECOND_TO_HUNDRED_NS;
     EXPECT_GE(actualAdvance, expectedMinAdvance)
-        << "deltaTime must be converted from us to 100ns (x" << kMicrosecondToHundredNs
-        << "); old bug used raw us delta and produced ~" << kRegressionSleepUs;
+        << "deltaTime must be converted from us to 100ns (x" << K_MICROSECOND_TO_HUNDRED_NS
+        << "); old bug used raw us delta and produced ~" << K_REGRESSION_SLEEP_US;
     /**
      * @tc.steps: step5. Sanity check: the 100ns advance must exceed the raw microsecond delta
      *                   (which is what the buggy code produced); otherwise the unit bug is present.
@@ -198,8 +198,8 @@ HWTEST_F(DistributedDBTimeHelperTest, TimeHelperTest002, TestSize.Level0)
      *                   advance (>= sleepUs*10) must be strictly greater than the us delta (>= sleepUs).
      */
     Timestamp monoAfter = TimeHelper::GetMonotonicTime();
-    ASSERT_NE(monoAfter, kInvalidTimestamp);
-    Timestamp monotonicDeltaUs = (monoAfter > monoBefore) ? (monoAfter - monoBefore) : kZeroLastLocalTime;
+    ASSERT_NE(monoAfter, K_INVALID_TIMESTAMP);
+    Timestamp monotonicDeltaUs = (monoAfter > monoBefore) ? (monoAfter - monoBefore) : K_ZERO_LAST_LOCAL_TIME;
     EXPECT_GT(actualAdvance, monotonicDeltaUs)
         << "100ns advance must exceed raw us delta; otherwise the unit bug is present";
 }
@@ -225,7 +225,7 @@ HWTEST_F(DistributedDBTimeHelperTest, TimeHelperTest003, TestSize.Level0)
      */
     Timestamp r1 = timeHelper_.GetTime();
     EXPECT_GT(r1, lastLocalTime);
-    std::this_thread::sleep_for(std::chrono::microseconds(kShortSleepUs));
+    std::this_thread::sleep_for(std::chrono::microseconds(K_SHORT_SLEEP_US));
     Timestamp r2 = timeHelper_.GetTime();
     EXPECT_GT(r2, r1) << "timestamps must be strictly monotonic across regression-branch calls";
 }

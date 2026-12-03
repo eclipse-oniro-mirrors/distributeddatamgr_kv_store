@@ -31,6 +31,13 @@ public:
     void TearDown();
 };
 
+void SetConflictRetCallback(const std::shared_ptr<TestCloudConflictHandler> &handler, ConflictRet ret)
+{
+    handler->SetCallback([ret](const std::string &, const VBucket &, const VBucket &, VBucket &) {
+        return ret;
+    });
+}
+
 void DistributedDBCloudStrategyTest::SetUpTestCase(void)
 {
 }
@@ -603,9 +610,7 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     auto strategy = StrategyFactory::BuildSyncStrategy(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL);
     ASSERT_NE(strategy, nullptr);
     auto handler = std::make_shared<TestCloudConflictHandler>();
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::UPSERT;
-    });
+    SetConflictRetCallback(handler, ConflictRet::UPSERT);
     strategy->SetCloudConflictHandler(handler);
     DataStatusInfo statusInfo;
     VBucket localData;
@@ -615,24 +620,18 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     statusInfo.isExistInLocal = true;
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::UPDATE);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::NOT_HANDLE;
-    });
+    SetConflictRetCallback(handler, ConflictRet::NOT_HANDLE);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::ONLY_UPDATE_GID);
     localInfo.cloudGid = "1";
     cloudInfo.version = "v";
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::ONLY_UPDATE_GID);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::UPSERT;
-    });
+    SetConflictRetCallback(handler, ConflictRet::UPSERT);
     localInfo.flag = localInfo.flag | static_cast<uint32_t>(LogInfoFlag::FLAG_ARCHIVED);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::INSERT);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::DELETE;
-    });
+    SetConflictRetCallback(handler, ConflictRet::DELETE);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::CLEAR_GID);
     auto before = cloudData.size();
@@ -643,9 +642,7 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::ONLY_UPDATE_GID);
     EXPECT_EQ(cloudData.size(), before);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
-        return ConflictRet::INTEGRATE;
-    });
+    SetConflictRetCallback(handler, ConflictRet::INTEGRATE);
     statusInfo.isExistInLocal = false;
     cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),

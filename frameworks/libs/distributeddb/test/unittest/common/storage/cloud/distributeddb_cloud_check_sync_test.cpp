@@ -3444,7 +3444,8 @@ HWTEST_F(DistributedDBCloudCheckSyncTest, RDBQueryUploadModeSyncTest008, TestSiz
 HWTEST_F(DistributedDBCloudCheckSyncTest, AsyncDownloadAssetsWithQuery001, TestSize.Level0)
 {
     /**
-     * @tc.steps:step1. async download assets with partial field query (From with conditions) and priorityTask should fail.
+     * @tc.steps:step1. async download assets with partial field query (From with conditions) and
+     * priorityTask should fail.
      * @tc.expected: step1. NOT_SUPPORT.
      */
     CloudSyncOption option;

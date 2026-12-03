@@ -35,6 +35,7 @@ protected:
     static constexpr const char *CLOUD_SYNC_TABLE_B = "CLOUD_SYNC_TABLE_B";
     static constexpr const char *CLOUD_SYNC_TABLE_C = "CLOUD_SYNC_TABLE_C";
     static constexpr int DATA_COUNT_PER_OP = 20;
+    static constexpr int DUP_PK_CLOUD_BATCH_COUNT = 3; // cloud data covers 3 query batches in dup pk sync
     static constexpr int ASSET_COUNT = 30;
     static constexpr const int64_t BASE_MODIFY_TIME = 12345678L;
     static constexpr const int64_t BASE_CREATE_TIME = 12345679L;
@@ -212,7 +213,7 @@ void DistributedDBRDBComplexCloudTest::DupPkSyncTest001(
     InitDupCheckSchema(info1_, isContainPk);
     InitDupCheckSchema(info2_, isContainPk);
     InitDistributedTable(info1_, info2_, {CLOUD_SYNC_TABLE_C});
-    InsertCloudData(1, DATA_COUNT_PER_OP * 3, CLOUD_SYNC_TABLE_C, mockBeforeInsFuc);
+    InsertCloudData(1, DATA_COUNT_PER_OP * DUP_PK_CLOUD_BATCH_COUNT, CLOUD_SYNC_TABLE_C, mockBeforeInsFuc);
 
     auto delegate = GetDelegate(info1_);
     ASSERT_NE(delegate, nullptr);
@@ -223,7 +224,7 @@ void DistributedDBRDBComplexCloudTest::DupPkSyncTest001(
     changedDataForTable.tableName = CLOUD_SYNC_TABLE_C;
     changedDataForTable.type = ChangedDataType::ASSET;
     changedDataForTable.field.push_back(std::string("id"));
-    for (int64_t i = 1; i <= DATA_COUNT_PER_OP * 3; ++i) {
+    for (int64_t i = 1; i <= DATA_COUNT_PER_OP * DUP_PK_CLOUD_BATCH_COUNT; ++i) {
         changedDataForTable.primaryData[ChangeType::OP_INSERT].push_back({i});
     }
     observer->SetExpectedResult(changedDataForTable);

@@ -24,6 +24,18 @@
 #endif
 namespace DistributedDB {
 #ifdef USE_DISTRIBUTEDDB_CLOUD
+namespace {
+void FillMissingKeyOutFields(DdData &dataRow, const std::vector<DataDonationSchema::DdKeyOut> &keyOut)
+{
+    for (const auto &key : keyOut) {
+        std::string fieldName = DataDonationUtils::GetFieldName(key.item.table, key.item.field);
+        if (dataRow.data.find(fieldName) == dataRow.data.end()) {
+            dataRow.data.insert_or_assign(fieldName, Nil{});
+        }
+    }
+}
+} // namespace
+
 int SQLiteSingleVerRelationalStorageExecutor::QuerySubscribeOutputWithCursor(
     const DataDonationSchema::DdRelationsPath &path,
     const std::vector<std::pair<std::string, int64_t>> &inputCursorValues,
@@ -346,12 +358,7 @@ void SQLiteSingleVerRelationalStorageExecutor::EmitRecoveredParentRows(
         dataRow.fileIdx = cursorIt->second.first;
         dataRow.cursor = cursorIt->second.second;
         DataDonationUtils::FilterNonOutputKeys(dataRow, keyOut);
-        for (const auto &key : keyOut) {
-            std::string fieldName = DataDonationUtils::GetFieldName(key.item.table, key.item.field);
-            if (dataRow.data.find(fieldName) == dataRow.data.end()) {
-                dataRow.data.insert_or_assign(fieldName, Nil{});
-            }
-        }
+        FillMissingKeyOutFields(dataRow, keyOut);
         dataOut.emplace_back(std::move(dataRow));
     }
 }

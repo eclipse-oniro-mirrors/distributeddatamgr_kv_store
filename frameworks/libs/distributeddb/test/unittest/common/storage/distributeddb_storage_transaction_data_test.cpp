@@ -1364,7 +1364,7 @@ static bool PutFirstSyncCommitData(MultiVerCommitNode &multiVerCommit)
      * @tc.steps: step1. Create the multiver commit.
      */
     multiVerCommit.commitId.resize(20); // commit id size
-    DBCommon::GetRandomBytes(multiVerCommit.commitId.data(), 20); // commit id size
+    DBCommon::GetRandomBytes(multiVerCommit.commitId.data(), multiVerCommit.commitId.size());
     multiVerCommit.deviceInfo = DBCommon::TransferHashString("deviceB") + "deviceB1";
     multiVerCommit.timestamp = 1000UL; // the first data timestamp.
     /**
@@ -1394,7 +1394,7 @@ static bool PutSecondSyncCommitData(const MultiVerCommitNode &multiVerCommit, Mu
     entries.push_back(&entry);
 
     newCommit.commitId.resize(20); // commit id size
-    DBCommon::GetRandomBytes(newCommit.commitId.data(), 20); // commit id size.
+    DBCommon::GetRandomBytes(newCommit.commitId.data(), newCommit.commitId.size());
     newCommit.leftParent = multiVerCommit.commitId;
     newCommit.deviceInfo = DBCommon::TransferHashString("deviceB") + "deviceB1";
     newCommit.timestamp = 2000UL; // bigger than the first one.

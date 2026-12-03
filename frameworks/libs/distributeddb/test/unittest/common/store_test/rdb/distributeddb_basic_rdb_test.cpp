@@ -266,7 +266,7 @@ HWTEST_F(DistributedDBBasicRDBTest, RdbPushAfterReopenWithSkipMetadataTableTest0
      * @tc.steps: step2. A close store
      * @tc.expected: step2. Ok
      */
-     EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
 
     /**
      * @tc.steps: step3. A reopen with skipMetadataTable=true.
