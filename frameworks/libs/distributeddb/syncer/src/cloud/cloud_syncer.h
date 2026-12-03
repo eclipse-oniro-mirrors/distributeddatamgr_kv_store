@@ -599,7 +599,7 @@ protected:
 
     int UpdateCloudMarkAndCleanExpiredCursor(SyncParam &param, std::string &newCursor);
 
-    int DownloadGIDFromCloud(SyncParam &param);
+    int DownloadGIDFromCloud(SyncParam &param, ErrorDetail &externalDetail);
 
     int SaveGIDRecord(SyncParam &param);
 

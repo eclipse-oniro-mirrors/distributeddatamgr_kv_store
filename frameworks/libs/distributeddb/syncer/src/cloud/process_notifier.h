@@ -69,13 +69,13 @@ public:
 
     // a real failure whose errno has no DetailCode mapping and no non-failure exemption:
     // the detail layer classifies it as the generic CLOUD_ERROR instead of reporting no
-    // detail; the proxy layer also relies on it to name the failing interface in the message
+    // detail; the proxy layer also relies on it to fill the generic message early
     static bool IsUnclassifiedFailure(int errCode);
 
-    // fill the message of an unmapped-failure detail with the failing interface name when
-    // the adapter reported nothing beyond the raw errno; the base text comes from the
-    // CLOUD_ERROR message so the message stays consistent with the detail code composed for it
-    static void FillUnmappedFailureMessage(int errCode, const char *actionName, ErrorDetail &errorDetail);
+    // fill the message of an unmapped-failure detail with the generic CLOUD_ERROR text when
+    // the adapter reported nothing beyond the raw errno; the interface name and the raw
+    // value are kept out of the message so every path surfaces one stable shape
+    static void FillUnmappedFailureMessage(int errCode, ErrorDetail &errorDetail);
 
     static const char *GetDetailMsg(DetailCode code);
 
