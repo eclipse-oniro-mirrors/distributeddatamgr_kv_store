@@ -13,7 +13,42 @@
  * limitations under the License.
  */
 
-#include "richard_distrbute_fuzzer.h"
+/*
+ * Fuzz target scope
+ *
+ * Unlike the per-interface fuzzers under test/fuzztest/*_fuzzer, which call one
+ * API with freshly generated arguments, this target replays a stateful sequence
+ * of DistributedKvDataManager and KvStore operations. Every step is selected
+ * from the fuzzer input, so one store instance keeps its state across steps
+ * (opened stores, entries, transactions, subscriptions, backup files) and the
+ * call order itself is part of the fuzzed surface. The goal is to reach
+ * order-dependent behaviour that single-call fuzzers cannot cover, and to check
+ * that the backend cleans up correctly when a call fails halfway through.
+ *
+ * Covered interfaces
+ *
+ * DistributedKvDataManager:
+ *   GetSingleKvStore, GetAllKvStoreId, CloseKvStore, CloseAllKvStore,
+ *   DeleteKvStore, DeleteAllKvStore, RegisterKvStoreServiceDeathRecipient,
+ *   UnRegisterKvStoreServiceDeathRecipient, SetExecutors, PutSwitch, GetSwitch,
+ *   SubscribeSwitchData, UnsubscribeSwitchData.
+ *
+ * SingleKvStore / DeviceKvStore:
+ *   Put, PutBatch, Get, GetEntry, Delete, DeleteBatch, StartTransaction,
+ *   Commit, Rollback, GetEntries, GetResultSet, GetCount, GetStoreId,
+ *   GetSecurityLevel, IsSchemaStore, SetSyncParam, GetSyncParam,
+ *   SetCapabilityEnabled, SetCapabilityRange, SubscribeKvStore,
+ *   UnSubscribeKvStore, SubscribeWithQuery, UnsubscribeWithQuery, Sync,
+ *   RegisterSyncCallback, UnRegisterSyncCallback, Backup, Restore,
+ *   DeleteBackup, RemoveDeviceData, GetDeviceEntries.
+ *
+ * KvStoreResultSet:
+ *   GetCount, GetPosition, GetEntry, MoveToFirst, MoveToLast, MoveToNext,
+ *   MoveToPrevious, MoveToPosition, IsFirst, IsLast, IsBeforeFirst,
+ *   IsAfterLast, CloseResultSet.
+ */
+
+#include "kvstoreoperation_fuzzer.h"
 
 #include <algorithm>
 #include <array>

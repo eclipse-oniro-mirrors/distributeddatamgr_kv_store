@@ -73,6 +73,7 @@ group("fuzztest") {
     "test/fuzztest/devicekvstoresyncquery_fuzzer:fuzztest",
     "test/fuzztest/devicekvstoreunsubscribequery_fuzzer:fuzztest",
     "test/fuzztest/distributedkvdatamanager_fuzzer:fuzztest",
+    "test/fuzztest/kvstoreoperation_fuzzer:fuzztest",
     "test/fuzztest/kvutil_fuzzer:fuzztest",
     "test/fuzztest/singlekvstoreasyncget_fuzzer:fuzztest",
     "test/fuzztest/singlekvstoreasyncgetentries_fuzzer:fuzztest",

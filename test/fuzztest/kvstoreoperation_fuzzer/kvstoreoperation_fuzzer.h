@@ -13,14 +13,14 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_DISTRIBUTED_DATA_RICHARD_DISTRBUTE_FUZZER_H
-#define OHOS_DISTRIBUTED_DATA_RICHARD_DISTRBUTE_FUZZER_H
+#ifndef OHOS_DISTRIBUTED_DATA_KVSTORE_OPERATION_FUZZER_H
+#define OHOS_DISTRIBUTED_DATA_KVSTORE_OPERATION_FUZZER_H
 
 #include <cstddef>
 #include <cstdint>
 
-#define FUZZ_PROJECT_NAME "richard_distrbute_fuzzer"
+#define FUZZ_PROJECT_NAME "kvstoreoperation_fuzzer"
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
-#endif // OHOS_DISTRIBUTED_DATA_RICHARD_DISTRBUTE_FUZZER_H
+#endif // OHOS_DISTRIBUTED_DATA_KVSTORE_OPERATION_FUZZER_H

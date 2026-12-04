@@ -346,8 +346,7 @@
         "//foundation/distributeddatamgr/kv_store/test/unittest/distributedKVStore:unittest",
         "//foundation/distributeddatamgr/kv_store/frameworks/common/test:unittest",
         "//foundation/distributeddatamgr/kv_store/frameworks/innerkitsimpl/kvdb/test:unittest",
-        "//foundation/distributeddatamgr/kv_store/databaseutils/test:unittest",
-        "//foundation/distributeddatamgr/kv_store/test/fuzztest/richard_distrbute_fuzzer:fuzztest"
+        "//foundation/distributeddatamgr/kv_store/databaseutils/test:unittest"
       ]
     }
   }
