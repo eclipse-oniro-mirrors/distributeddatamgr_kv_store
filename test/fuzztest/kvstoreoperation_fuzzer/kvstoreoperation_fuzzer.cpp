@@ -16,14 +16,15 @@
 /*
  * Fuzz target scope
  *
- * Unlike the per-interface fuzzers under test/fuzztest/*_fuzzer, which call one
- * API with freshly generated arguments, this target replays a stateful sequence
- * of DistributedKvDataManager and KvStore operations. Every step is selected
- * from the fuzzer input, so one store instance keeps its state across steps
- * (opened stores, entries, transactions, subscriptions, backup files) and the
- * call order itself is part of the fuzzed surface. The goal is to reach
- * order-dependent behaviour that single-call fuzzers cannot cover, and to check
- * that the backend cleans up correctly when a call fails halfway through.
+ * Unlike the per-interface fuzzers under test/fuzztest, each named after a
+ * single API and calling it once with freshly generated arguments, this target
+ * replays a stateful sequence of DistributedKvDataManager and KvStore
+ * operations. Every step is selected from the fuzzer input, so one store
+ * instance keeps its state across steps (opened stores, entries, transactions,
+ * subscriptions, backup files) and the call order itself is part of the fuzzed
+ * surface. The goal is to reach order-dependent behaviour that single-call
+ * fuzzers cannot cover, and to check that the backend cleans up correctly when
+ * a call fails halfway through.
  *
  * Covered interfaces
  *
