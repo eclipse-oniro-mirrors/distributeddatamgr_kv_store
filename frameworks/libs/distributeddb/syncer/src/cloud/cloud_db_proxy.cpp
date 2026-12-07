@@ -334,7 +334,7 @@ int CloudDBProxy::Download(const std::string &tableName, const std::string &gid,
     return errCode;
 }
 
-int CloudDBProxy::RemoveLocalAssets(const std::vector<Asset> &assets, ErrorDetail &errorDetail)
+int CloudDBProxy::RemoveLocalAssets(const std::vector<Asset> &assets)
 {
     if (assets.empty()) {
         return E_OK;
@@ -347,7 +347,6 @@ int CloudDBProxy::RemoveLocalAssets(const std::vector<Asset> &assets, ErrorDetai
     DBStatus status = iAssetLoader_->RemoveLocalAssets(assets);
     if (status != OK) {
         LOGE("[CloudDBProxy] remove local asset failed %d", static_cast<int>(status));
-        FetchErrorDetailFromAssetLoader(iAssetLoader_, status, errorDetail);
         return -E_REMOVE_ASSETS_FAILED;
     }
     return E_OK;

@@ -1660,8 +1660,7 @@ int CloudSyncer::CleanCloudData(ClearMode mode, const std::vector<std::string> &
     }
     LOGI("[CloudSyncer] Clean cloud data success, mode=%d", mode);
     if (!assets.empty() && mode == FLAG_AND_DATA) {
-        ErrorDetail unusedDetail;
-        errCode = cloudDB_.RemoveLocalAssets(assets, unusedDetail);
+        errCode = cloudDB_.RemoveLocalAssets(assets);
         if (errCode != E_OK) {
             LOGE("[Storage Executor] failed to remove local assets, %d.", errCode);
             storageProxy_->Rollback();
