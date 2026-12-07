@@ -28,7 +28,7 @@
 #include "log_print.h"
 #include "platform_specific.h"
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
+#ifdef RELATIONAL_STORE
 namespace DistributedDB {
 
 MatrixFile::MatrixFile()
@@ -151,4 +151,4 @@ int MatrixFile::GetAndCheckRealPath(const std::string &src, std::string &out) co
     return E_OK;
 }
 }   // DistributedDB
-#endif  // USE_DISTRIBUTEDDB_CLOUD
+#endif  // RELATIONAL_STORE

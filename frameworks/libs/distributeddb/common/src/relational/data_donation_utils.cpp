@@ -13,12 +13,14 @@
  * limitations under the License.
  */
 
-#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
+#if defined(RELATIONAL_STORE)
 #include "data_donation_utils.h"
 
 #include <cstdio>
 #include <fcntl.h>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -32,14 +34,18 @@
 #include "kv_store_errno.h"
 #include "log_print.h"
 #include "sqlite_utils.h"
-#include "cloud/cloud_storage_utils.h"
 #include "store_types.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+#include "cloud/cloud_storage_utils.h"
+#endif
 
 namespace DistributedDB {
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 constexpr int MAX_MONITOR_COLUMN_COUNT = 100;
 
 constexpr uint16_t BINLOG_DATA_PAIR_SIZE = 2;
+#endif
 
 namespace {
 std::mutex g_matrixOperateMutex;
@@ -47,6 +53,7 @@ std::mutex g_matrixInfoMutex;
 std::map<std::string, MatrixFileInfo> g_matrixInfoMap;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 std::string DataDonationUtils::JoinPrimaryKey(const std::vector<DonateDataField> &changedData)
 {
     std::string out = "(";
@@ -694,6 +701,7 @@ int DataDonationUtils::GetCursorByPkColumn(const VBucket &bucket, const BinlogCh
     }
     return found ? E_OK : -E_NOT_FOUND;
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
 
 std::pair<int, std::shared_ptr<MatrixFile>> DataDonationUtils::MmapMatrixFile(const std::string &path)
 {
@@ -794,6 +802,7 @@ bool DataDonationUtils::GetDbFileName(sqlite3 *db, std::string &fileName)
     return true;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 bool DataDonationUtils::EndsWith(const std::string &str, const std::string &suffix)
 {
     if (suffix.size() > str.size()) {
@@ -891,6 +900,7 @@ int DataDonationUtils::FlushToFile(const std::string &filePath, const std::strin
     }
     return E_OK;
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
 
 bool DataDonationUtils::IsFilePathValid(const std::string &path)
 {
@@ -987,6 +997,7 @@ int DataDonationUtils::UnsetTrackerMatrixInfo(sqlite3 *db)
     return E_OK;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 void DataDonationUtils::DataChangedObserver(const char *dbPath, char *tableName)
 {
     std::string hashFileName;
@@ -1514,5 +1525,6 @@ int DataDonationUtils::StatJsonFromFile(const std::string &dbPath, const std::st
     size = static_cast<uint64_t>(fileStat.st_size);
     return errCode;
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
 }   // namespace DistributedDB
-#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
+#endif // defined(RELATIONAL_STORE)

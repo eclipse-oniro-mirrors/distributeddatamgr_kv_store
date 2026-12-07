@@ -29,7 +29,7 @@
 #include <openssl/crypto.h>
 #endif
 #include "cloud/cloud_db_constant.h"
-#ifdef USE_DISTRIBUTEDDB_CLOUD
+#ifdef RELATIONAL_STORE
 #include "relational/data_donation_utils.h"
 #endif
 #include "db_common.h"
@@ -882,7 +882,7 @@ void ClientObserverCallback(const std::string &hashFileName)
         }
     }
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
+#ifdef RELATIONAL_STORE
     MatrixFileInfo fileInfo;
     int errCode = DataDonationUtils::FindMatrixFileInfo(hashFileName, fileInfo);
     if (errCode != E_OK) {
