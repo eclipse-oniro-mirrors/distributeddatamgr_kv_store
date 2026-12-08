@@ -914,10 +914,10 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest013, TestSize.Level0)
     std::pair<int, std::string> ver = proxy.GetCloudVersion("test");
     EXPECT_EQ(ver.first, -E_NOT_SUPPORT);
     std::vector<Asset> assets;
-    ret = proxy.RemoveLocalAssets(assets, detail);
+    ret = proxy.RemoveLocalAssets(assets);
     EXPECT_EQ(ret, -E_OK);
     assets = {{}};
-    ret = proxy.RemoveLocalAssets(assets, detail);
+    ret = proxy.RemoveLocalAssets(assets);
     EXPECT_EQ(ret, -E_OK);
 }
 

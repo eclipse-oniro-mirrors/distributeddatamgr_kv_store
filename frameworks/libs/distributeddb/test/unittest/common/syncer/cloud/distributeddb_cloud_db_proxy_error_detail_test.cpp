@@ -562,7 +562,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail007, T
 
 /**
  * @tc.name: CloudDBProxyErrorDetail008
- * @tc.desc: Verify proxy remove local assets fetches error detail for both overloads.
+ * @tc.desc: Verify proxy remove local assets fetches error detail for the table and gid overload.
  * @tc.type: FUNC
  * @tc.require:
  * @tc.author: ztx
@@ -571,18 +571,15 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail008, T
 {
     /**
      * @tc.steps: step1. remove local assets fails by the asset list overload
-     * @tc.expected: step1. proxy returns -E_REMOVE_ASSETS_FAILED with the external detail
+     * @tc.expected: step1. proxy returns -E_REMOVE_ASSETS_FAILED and fetches no detail —
+     *               the local clean-up path has no sync detail consumer
      */
     CloudDBProxy proxy;
     auto loader = std::make_shared<ErrorDetailAssetLoader>();
     loader->SetRemoveStatus(CLOUD_ERROR);
-    loader->SetErrorDetailToReturn({ 0x40010Eu, "remove local assets failed" });
     proxy.SetIAssetLoader(loader);
     std::vector<Asset> assetList = { ASSET_FOR_DETAIL };
-    ErrorDetail errorDetail;
-    EXPECT_EQ(proxy.RemoveLocalAssets(assetList, errorDetail), -E_REMOVE_ASSETS_FAILED);
-    EXPECT_EQ(errorDetail.detailCode, 0x40010Eu);
-    EXPECT_EQ(errorDetail.errorMessage, "remove local assets failed");
+    EXPECT_EQ(proxy.RemoveLocalAssets(assetList), -E_REMOVE_ASSETS_FAILED);
     /**
      * @tc.steps: step2. remove local assets fails by the table and gid overload
      * @tc.expected: step2. proxy returns -E_REMOVE_ASSETS_FAILED with the external detail
@@ -598,13 +595,11 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail008, T
      * @tc.expected: step3. proxy returns E_OK and the detail keeps not set
      */
     loader->SetRemoveStatus(OK);
-    ErrorDetail successDetail;
-    EXPECT_EQ(proxy.RemoveLocalAssets(assetList, successDetail), E_OK);
-    EXPECT_EQ(successDetail.detailCode, 0u);
+    EXPECT_EQ(proxy.RemoveLocalAssets(assetList), E_OK);
     ErrorDetail emptyAssetsDetail;
     std::vector<Asset> emptyAssetList;
     std::map<std::string, Assets> emptyAssets;
-    EXPECT_EQ(proxy.RemoveLocalAssets(emptyAssetList, emptyAssetsDetail), E_OK);
+    EXPECT_EQ(proxy.RemoveLocalAssets(emptyAssetList), E_OK);
     EXPECT_EQ(proxy.RemoveLocalAssets(TABLE_NAME, "gid1", Type {}, emptyAssets, emptyAssetsDetail), E_OK);
     EXPECT_EQ(emptyAssetsDetail.detailCode, 0u);
 }
@@ -783,10 +778,7 @@ HWTEST_F(DistributedDBCloudDBProxyErrorDetailTest, CloudDBProxyErrorDetail012, T
 
     // the first remove overload tolerates an absent loader
     std::vector<Asset> assetList = { ASSET_FOR_DETAIL };
-    ErrorDetail removeDetail;
-    EXPECT_EQ(proxy.RemoveLocalAssets(assetList, removeDetail), E_OK);
-    EXPECT_EQ(removeDetail.detailCode, 0u);
-    EXPECT_TRUE(removeDetail.errorMessage.empty());
+    EXPECT_EQ(proxy.RemoveLocalAssets(assetList), E_OK);
 
     // the second remove overload and batch operations require the loader
     ErrorDetail removeGidDetail;

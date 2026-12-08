@@ -67,7 +67,10 @@ public:
     int Download(const std::string &tableName, const std::string &gid, const Type &prefix,
         std::map<std::string, Assets> &assets, ErrorDetail &errorDetail);
 
-    int RemoveLocalAssets(const std::vector<Asset> &assets, ErrorDetail &errorDetail);
+    // Clean-cloud-data path only: local file removal outside any sync task, so no ErrorDetail
+    // is taken — the loader-side detail describes the last cloud interaction and has no
+    // consumer on this path.
+    int RemoveLocalAssets(const std::vector<Asset> &assets);
 
     int RemoveLocalAssets(const std::string &tableName, const std::string &gid, const Type &prefix,
         std::map<std::string, Assets> &assets, ErrorDetail &errorDetail);
