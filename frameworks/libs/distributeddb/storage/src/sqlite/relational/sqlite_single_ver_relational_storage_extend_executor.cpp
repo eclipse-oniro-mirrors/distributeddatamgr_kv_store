@@ -381,8 +381,7 @@ int SQLiteSingleVerRelationalStorageExecutor::InitFillUploadAssetStatement(OpTyp
         if (DBCommon::IsRecordAssetsMissing(data.extend.at(index))) {
             CloudStorageUtils::FillAssetFromVBucketFinish(assetOpType, vBucket, dbAssets,
                 CloudStorageUtils::FillAssetForAbnormal, CloudStorageUtils::FillAssetsForAbnormal);
-        } else if (DBCommon::IsRecordAssetsSpaceInsufficient(data.extend.at(index)) ||
-            DBCommon::IsRecordError(data.extend.at(index))) {
+        } else if (DBCommon::IsRecordError(data.extend.at(index))) {
             CloudStorageUtils::FillAssetFromVBucketFinish(assetOpType, vBucket, dbAssets,
                 CloudStorageUtils::FillAssetForUploadFailed, CloudStorageUtils::FillAssetsForUploadFailed);
         } else {

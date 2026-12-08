@@ -553,12 +553,25 @@ HWTEST_F(DistributedDBBasicRDBTest, RdbCloudSyncExample008, TestSize.Level0)
     ASSERT_EQ(SetDistributedTables(info1, {g_defaultTable1}, TableSyncType::CLOUD_COOPERATION), E_OK);
     RDBGeneralUt::SetCloudDbConfig(info1);
     Query query = Query::Select().FromTable({g_defaultTable1});
-    RDBGeneralUt::CloudBlockSync(info1, query, OK, SKIP_WHEN_CLOUD_SPACE_INSUFFICIENT);
+    // upload only, exclude the effect of download phase on cloud_gid
+    CloudSyncOption uploadOnlyOption = RDBGeneralUt::GetCloudSyncOption();
+    uploadOnlyOption.query = query;
+    uploadOnlyOption.queryMode = QueryMode::UPLOAD_ONLY;
+    RDBGeneralUt::CloudBlockSync(info1, uploadOnlyOption, OK, SKIP_WHEN_CLOUD_SPACE_INSUFFICIENT);
+
+    std::string logTable = DBCommon::GetLogTableName(g_defaultTable1);
+    // step1: check gid is not filled back when record skipped by cloud space insufficient
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid=''"), 1);
+    // step2: check skipped record is still marked as upload finished
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable,
+        DBCommon::IsSameFlagSQL(LogInfoFlag::FLAG_UPLOAD_FINISHED)), 1);
 
     std::string sql = "UPDATE " + g_defaultTable1 + " SET name='update'";
     EXPECT_EQ(ExecuteSQL(sql, info1), E_OK);
     virtualCloudDb->SetUploadRecordStatus(DBStatus::OK);
     RDBGeneralUt::CloudBlockSync(info1, query, OK, OK);
+    // step3: check gid is filled back after the record is uploaded again
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), 1);
 }
 #endif // USE_DISTRIBUTEDDB_CLOUD
 
