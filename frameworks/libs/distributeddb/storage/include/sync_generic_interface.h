@@ -156,7 +156,7 @@ public:
         return {};
     }
 
-    virtual void GetDBInfo(DBInfo &dbInfo) const
+    void GetDBInfo(DBInfo &dbInfo) const override
     {
         dbInfo.appId = GetDbProperties().GetStringProp(DBProperties::APP_ID, "");
         dbInfo.userId = GetDbProperties().GetStringProp(DBProperties::USER_ID, "");

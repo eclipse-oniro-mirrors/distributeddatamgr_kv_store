@@ -61,7 +61,7 @@ void ThreadPoolStub::SetThreadPool(const std::shared_ptr<IThreadPool> &threadPoo
 {
     std::unique_lock<std::shared_mutex> writeLock(threadPoolLock_);
     threadPool_ = threadPool;
-    LOGD("[RuntimeContext] Set thread pool finished");
+    LOGD("[RuntimeContext] Set pool finished");
 }
 
 std::shared_ptr<IThreadPool> ThreadPoolStub::GetThreadPool() const
@@ -85,7 +85,7 @@ int ThreadPoolStub::ScheduleTask(const TaskAction &task, TaskId &taskId)
     auto id = taskID++;
     LOGI("Schedule task succeed, ID:%u", id);
     return taskPool_->Schedule([task, id] {
-        LOGI("Execute task, ID:%u", id);
+        LOGI("execute task, ID:%u", id);
         task();
     });
 #else
@@ -140,7 +140,7 @@ int ThreadPoolStub::ScheduleQueuedTask(const std::string &queueTag, const TaskAc
     auto id = taskID++;
     LOGI("Schedule queued task succeed, ID:%u", id);
     return taskPool_->Schedule(queueTag, [task, id] {
-        LOGI("Execute queued task, ID:%u", id);
+        LOGI("queued task, ID:%u", id);
         task();
     });
 #else

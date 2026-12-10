@@ -912,6 +912,148 @@ HWTEST_F(DistributedDBCloudSyncerUploadTest, UploadModeCheck015, TestSize.Level1
     idb3 = nullptr;
 }
 
+namespace {
+CloudSyncBatch BuildDelDataWithGidForGidRestore(const std::vector<std::string> &gids,
+    const std::vector<Bytes> &hashKeys)
+{
+    CloudSyncBatch delData;
+    for (size_t i = 0; i < gids.size(); ++i) {
+        VBucket ext;
+        ext[CloudDbConstant::GID_FIELD] = gids[i];
+        delData.extend.push_back(std::move(ext));
+
+        VBucket record;
+        record[CloudDbConstant::GID_FIELD] = gids[i];
+        delData.record.push_back(std::move(record));
+
+        Bytes hk = (i < hashKeys.size()) ? hashKeys[i] : Bytes{static_cast<uint8_t>(i)};
+        delData.hashKey.push_back(std::move(hk));
+    }
+    return delData;
+}
+
+void ClearGidToEmptyInExtend(std::vector<VBucket> &extend)
+{
+    for (auto &ext : extend) {
+        ext[CloudDbConstant::GID_FIELD] = std::string("");
+    }
+}
+
+size_t CountNonEmptyGidInExtend(const std::vector<VBucket> &extend)
+{
+    size_t cnt = 0;
+    for (const auto &ext : extend) {
+        auto it = ext.find(CloudDbConstant::GID_FIELD);
+        if (it == ext.end()) {
+            continue;
+        }
+        if (std::holds_alternative<std::string>(it->second) &&
+            !std::get<std::string>(it->second).empty()) {
+            ++cnt;
+        }
+    }
+    return cnt;
+}
+}
+
+/**
+ * @tc.name: BatchDeleteGidRestore001
+ * @tc.desc: gid cleared to empty by BatchDelete is restored from the hashKey-keyed backup.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudSyncerUploadTest, BatchDeleteGidRestore001, TestSize.Level1)
+{
+    const std::vector<std::string> gids = {"gid_001", "gid_002", "gid_003"};
+    const std::vector<Bytes> hashKeys = {
+        Bytes{0x01, 0x02}, Bytes{0x03, 0x04}, Bytes{0x05, 0x06}
+    };
+    CloudSyncBatch delData = BuildDelDataWithGidForGidRestore(gids, hashKeys);
+    ASSERT_EQ(delData.extend.size(), gids.size());
+    ASSERT_EQ(CountNonEmptyGidInExtend(delData.extend), gids.size());
+
+    // 1. Snapshot gid keyed by hashKey before the cloud call.
+    std::unordered_map<std::string, Type> backup;
+    CloudSyncUtils::BackupDelDataExtendGid(delData, backup);
+    ASSERT_EQ(backup.size(), gids.size());
+
+    // 2. Simulate cloudDB_.BatchDelete clearing gid to empty string.
+    ClearGidToEmptyInExtend(delData.extend);
+    EXPECT_EQ(CountNonEmptyGidInExtend(delData.extend), 0u);
+
+    // 3. Restore gid from the backup.
+    CloudSyncUtils::RestoreDelDataExtendGid(delData, backup);
+    EXPECT_EQ(CountNonEmptyGidInExtend(delData.extend), gids.size());
+
+    // 4. Verify each restored gid matches the original value.
+    for (size_t i = 0; i < gids.size(); ++i) {
+        auto it = delData.extend[i].find(CloudDbConstant::GID_FIELD);
+        ASSERT_NE(it, delData.extend[i].end());
+        ASSERT_EQ(it->second.index(), TYPE_INDEX<std::string>);
+        EXPECT_EQ(std::get<std::string>(it->second), gids[i]);
+    }
+}
+
+/**
+ * @tc.name: BatchDeleteGidRestore002
+ * @tc.desc: Backup skips empty gid; Restore is a no-op on an empty backup map.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudSyncerUploadTest, BatchDeleteGidRestore002, TestSize.Level1)
+{
+    CloudSyncBatch delData;
+    VBucket ext;
+    ext[CloudDbConstant::CREATE_FIELD] = static_cast<int64_t>(1);
+    ext[CloudDbConstant::GID_FIELD] = std::string(""); // gid already empty
+    delData.extend.push_back(ext);
+    delData.hashKey.push_back(Bytes{0x0A});
+
+    // An empty gid is not useful to back up.
+    std::unordered_map<std::string, Type> backup;
+    CloudSyncUtils::BackupDelDataExtendGid(delData, backup);
+    EXPECT_TRUE(backup.empty());
+
+    // Empty backup map => Restore is a no-op.
+    CloudSyncUtils::RestoreDelDataExtendGid(delData, backup);
+    EXPECT_EQ(CountNonEmptyGidInExtend(delData.extend), 0u);
+}
+
+/**
+ * @tc.name: BatchDeleteGidRestore003
+ * @tc.desc: Restore directly overwrites all entries from the backup snapshot.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudSyncerUploadTest, BatchDeleteGidRestore003, TestSize.Level1)
+{
+    const std::vector<std::string> gids = {"gid_keep", "gid_clear"};
+    const std::vector<Bytes> hashKeys = {Bytes{0x10}, Bytes{0x20}};
+    CloudSyncBatch delData = BuildDelDataWithGidForGidRestore(gids, hashKeys);
+
+    std::unordered_map<std::string, Type> backup;
+    CloudSyncUtils::BackupDelDataExtendGid(delData, backup);
+    ASSERT_EQ(backup.size(), gids.size());
+
+    // BatchDelete wrote back a non-empty gid for entry 0 and cleared entry 1's to empty.
+    delData.extend[0][CloudDbConstant::GID_FIELD] = std::string("new_gid_from_cloud");
+    delData.extend[1][CloudDbConstant::GID_FIELD] = std::string("");
+
+    // Restore directly overwrites both entries from the backup snapshot.
+    CloudSyncUtils::RestoreDelDataExtendGid(delData, backup);
+
+    auto it0 = delData.extend[0].find(CloudDbConstant::GID_FIELD);
+    ASSERT_NE(it0, delData.extend[0].end());
+    EXPECT_EQ(std::get<std::string>(it0->second), gids[0]);
+
+    auto it1 = delData.extend[1].find(CloudDbConstant::GID_FIELD);
+    ASSERT_NE(it1, delData.extend[1].end());
+    EXPECT_EQ(std::get<std::string>(it1->second), gids[1]);
+}
+
 void MockCall(MockICloudSyncStorageInterface *iCloud, const std::shared_ptr<MockICloudDB> &idb)
 {
     EXPECT_CALL(*idb, BatchInsert(_, _, _)).WillRepeatedly(Return(OK));

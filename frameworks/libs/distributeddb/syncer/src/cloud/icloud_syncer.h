@@ -22,7 +22,7 @@
 #include "ref_object.h"
 namespace DistributedDB {
 using DownloadAssetUnit = std::tuple<std::string, Type, OpType, std::map<std::string, Assets>, Key,
-    std::vector<Type>, Timestamp>;
+    std::vector<Type>, Timestamp, std::vector<Type>>;
 using DownloadList = std::vector<DownloadAssetUnit>;
 class ICloudSyncer : public virtual RefObject {
 public:

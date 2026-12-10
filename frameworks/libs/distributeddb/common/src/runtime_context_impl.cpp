@@ -205,7 +205,7 @@ int RuntimeContextImpl::SetTimer(int milliSeconds, const TimerAction &action,
     IEventLoop *loop = nullptr;
     errCode = PrepareLoop(loop);
     if (errCode != E_OK) {
-        LOGE("SetTimer(), prepare loop failed.");
+        LOGE("set timer, prepare loop failed.");
         return errCode;
     }
 
@@ -394,7 +394,7 @@ int RuntimeContextImpl::SetPermissionCheckCallback(const PermissionCheckCallback
 {
     std::unique_lock<std::shared_mutex> writeLock(permissionCheckCallbackMutex_);
     permissionCheckCallback_ = callback;
-    LOGI("SetPermissionCheckCallback ok");
+    LOGI("set permission check callback ok");
     return E_OK;
 }
 
@@ -402,7 +402,7 @@ int RuntimeContextImpl::SetPermissionCheckCallback(const PermissionCheckCallback
 {
     std::unique_lock<std::shared_mutex> writeLock(permissionCheckCallbackMutex_);
     permissionCheckCallbackV2_ = callback;
-    LOGI("SetPermissionCheckCallback V2 ok");
+    LOGI("set permission check callback v2 ok");
     return E_OK;
 }
 
@@ -410,7 +410,7 @@ int RuntimeContextImpl::SetPermissionCheckCallback(const PermissionCheckCallback
 {
     std::unique_lock<std::shared_mutex> writeLock(permissionCheckCallbackMutex_);
     permissionCheckCallbackV3_ = callback;
-    LOGI("SetPermissionCheckCallback V3 ok");
+    LOGI("set permission check callback v3 ok");
     return E_OK;
 }
 
@@ -418,7 +418,7 @@ int RuntimeContextImpl::SetPermissionCheckCallback(const PermissionCheckCallback
 {
     std::unique_lock<std::shared_mutex> writeLock(permissionCheckCallbackMutex_);
     permissionCheckCallbackV4_ = callback;
-    LOGI("SetPermissionCheckCallback V4 ok");
+    LOGI("set permission check callback v4 ok");
     return E_OK;
 }
 
@@ -426,7 +426,7 @@ int RuntimeContextImpl::SetDataFlowCheckCallback(const DataFlowCheckCallback &ca
 {
     std::unique_lock<std::shared_mutex> writeLock(permissionCheckCallbackMutex_);
     dataFlowCheckCallback_ = callback;
-    LOGI("SetDataFlowCheckCallback ok");
+    LOGI("set data flow check callback ok");
     return E_OK;
 }
 
@@ -455,7 +455,7 @@ PermissionCheckRet RuntimeContextImpl::RunPermissionCheck(const PermissionCheckP
     if (dataFlowCheckCallback_) {
         ret.ret = dataFlowCheckCallback_(param, property);
     }
-    LOGI("RunPermissionCheck userId[%s] appId[%s] storeId[%s] isPass[%d] dataFlow[%d]",
+    LOGI("userId[%s] appId[%s] storeId[%s] isPass[%d] dataFlow[%d]",
          DBCommon::StringMiddleMasking(param.userId).c_str(),
          DBCommon::StringMiddleMasking(param.appId).c_str(),
          DBCommon::StringMiddleMasking(param.storeId).c_str(),
@@ -526,7 +526,7 @@ NotificationChain::Listener *RuntimeContextImpl::RegisterLockStatusLister(const 
 
     NotificationChain::Listener *listener = lockStatusObserver_->RegisterLockStatusChangedLister(action, errCode);
     if ((listener == nullptr) || (errCode != E_OK)) {
-        LOGE("Register lock status changed listener failed, err = %d", errCode);
+        LOGE("lock status changed listener failed, err = %d", errCode);
         delete lockStatusObserver_;
         lockStatusObserver_ = nullptr;
         return nullptr;
@@ -569,7 +569,7 @@ int RuntimeContextImpl::SetSecurityOption(const std::string &filePath, const Sec
 
     DBStatus dbErrCode = systemApiAdapter_->SetSecurityOption(fileRealPath, option);
     if (dbErrCode != OK) {
-        LOGE("SetSecurityOption failed, errCode = %d", dbErrCode);
+        LOGE("set security option failed, errCode = %d", dbErrCode);
         return TransferDBStatusToErr(dbErrCode);
     }
     return E_OK;
@@ -587,7 +587,7 @@ int RuntimeContextImpl::GetSecurityOption(const std::string &filePath, SecurityO
         if (errCode == NOT_SUPPORT) {
             return -E_NOT_SUPPORT;
         }
-        LOGE("GetSecurityOption failed, errCode = %d", errCode);
+        LOGE("get security option failed, errCode = %d", errCode);
         return -E_SYSTEM_API_ADAPTER_CALL_FAILED;
     }
 
@@ -596,7 +596,7 @@ int RuntimeContextImpl::GetSecurityOption(const std::string &filePath, SecurityO
     if (option.securityFlag == INVALID_SEC_FLAG) {
         // Currently ignoring the failure to obtain flags -1 other than S3, modify the flag to the default value
         if (option.securityLabel == S3) {
-            LOGE("GetSecurityOption failed, SecurityOption is invalid [3, -1]!");
+            LOGE("get security option failed, SecurityOption is invalid [3, -1]!");
             return -E_SYSTEM_API_ADAPTER_CALL_FAILED;
         }
         option.securityFlag = 0; // 0 is default value
@@ -610,7 +610,7 @@ bool RuntimeContextImpl::CheckDeviceSecurityAbility(const std::string &devId, co
     {
         std::lock_guard<std::recursive_mutex> autoLock(systemApiAdapterLock_);
         if (systemApiAdapter_ == nullptr) {
-            LOGI("[CheckDeviceSecurityAbility] security not set");
+            LOGI("security not set");
             return true;
         }
         tempSystemApiAdapter = systemApiAdapter_;
@@ -631,7 +631,7 @@ int RuntimeContextImpl::SetProcessSystemApiAdapter(const std::shared_ptr<IProces
         };
         int errCode = systemApiAdapter_->RegOnAccessControlledEvent(callback);
         if (errCode != OK) {
-            LOGE("Register access controlled event failed while setting adapter, err = %d", errCode);
+            LOGE("access controlled event failed while setting adapter, err = %d", errCode);
             delete lockStatusObserver_;
             lockStatusObserver_ = nullptr;
             return -E_SYSTEM_API_ADAPTER_CALL_FAILED;
@@ -652,7 +652,7 @@ void RuntimeContextImpl::NotifyTimestampChanged(TimeOffset offset) const
     {
         std::lock_guard<std::mutex> autoLock(timeTickMonitorLock_);
         if (timeTickMonitor_ == nullptr) {
-            LOGD("NotifyTimestampChanged fail, timeTickMonitor_ is null.");
+            LOGD("notify timestamp changed fail, timeTickMonitor_ is null.");
             return;
         }
         timeTickMonitor = timeTickMonitor_;
@@ -677,14 +677,14 @@ void RuntimeContextImpl::SetStoreStatusNotifier(const StoreStatusNotifier &notif
 {
     std::unique_lock<std::shared_mutex> writeLock(databaseStatusCallbackMutex_);
     databaseStatusNotifyCallback_ = notifier;
-    LOGI("SetStoreStatusNotifier ok");
+    LOGI("set store status notifier ok");
 }
 
 void RuntimeContextImpl::SetStoreStatusNotifier(const StoreStatusNotifierV2 &notifier)
 {
     std::unique_lock<std::shared_mutex> writeLock(databaseStatusCallbackMutex_);
     databaseStatusNotifyCallbackV2_ = notifier;
-    LOGI("SetStoreStatusNotifier ok");
+    LOGI("set store status notifier v2 ok");
 }
 
 void RuntimeContextImpl::NotifyDatabaseStatusChange(const StoreStatusNotifierParam &param, bool onlineStatus)
@@ -706,7 +706,7 @@ int RuntimeContextImpl::SetSyncActivationCheckCallback(const SyncActivationCheck
 {
     std::unique_lock<std::shared_mutex> writeLock(syncActivationCheckCallbackMutex_);
     syncActivationCheckCallback_ = callback;
-    LOGI("SetSyncActivationCheckCallback ok");
+    LOGI("set sync activation check callback ok");
     return E_OK;
 }
 
@@ -752,7 +752,7 @@ NotificationChain::Listener *RuntimeContextImpl::RegisterUserChangedListener(con
     }
     NotificationChain::Listener *listener = userChangeMonitor_->RegisterUserChangedListener(action, event, errCode);
     if ((listener == nullptr) || (errCode != E_OK)) {
-        LOGE("Register user status changed listener failed, err = %d", errCode);
+        LOGE("user status changed listener failed, err = %d", errCode);
         return nullptr;
     }
     return listener;
@@ -1046,7 +1046,7 @@ int RuntimeContextImpl::SetTimerByThreadPool(int milliSeconds, const TimerAction
     } else {
         std::lock_guard<std::mutex> autoLock(timerTaskLock_);
         if (taskIds_.find(timerId) == taskIds_.end()) {
-            LOGD("[SetTimerByThreadPool] Timer has been remove");
+            LOGD("timer has been remove");
             return -E_NO_SUCH_ENTRY;
         }
     }
@@ -1055,7 +1055,7 @@ int RuntimeContextImpl::SetTimerByThreadPool(int milliSeconds, const TimerAction
     }
     std::lock_guard<std::mutex> autoLock(timerTaskLock_);
     if (!allocTimerId && taskIds_.find(timerId) == taskIds_.end()) {
-        LOGD("[SetTimerByThreadPool] Timer has been remove");
+        LOGD("timer has been remove again");
         return -E_NO_SUCH_ENTRY;
     }
     timerFinalizers_[timerId] = finalizer;
@@ -1125,13 +1125,13 @@ void RuntimeContextImpl::ThreadPoolTimerAction(int milliSeconds, const TimerActi
     {
         std::lock_guard<std::mutex> autoLock(timerTaskLock_);
         if (timerFinalizers_.find(timerId) == timerFinalizers_.end()) {
-            LOGD("[ThreadPoolTimerAction] Timer has been finalize");
+            LOGD("Timer has been finalize");
             return;
         }
         timerFinalizer = timerFinalizers_[timerId];
         timerFinalizers_.erase(timerId);
         if (taskIds_.find(timerId) == taskIds_.end()) {
-            LOGD("[ThreadPoolTimerAction] Timer has been removed");
+            LOGD("Timer has been removed");
             timerExist = false;
         }
     }

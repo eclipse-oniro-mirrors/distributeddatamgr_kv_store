@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #include <utility>
 #include "log_print.h"
 #include "json_object.h"
@@ -229,7 +229,7 @@ int DataDonationSchema::DecodePrimaryKeyFromField(const std::string &tableName, 
     FieldValue columnName;
     errCode = field.GetFieldValueByFieldPath(FieldPath {"columnName"}, columnName);
     if (errCode != E_OK) {
-        LOGE("[DecodePrimaryKeyFromField] table %s parse primaryKey failed errcode %d",
+        LOGE("table %s parse primaryKey failed errcode %d",
             DBCommon::StringMiddleMaskingWithLen(tableName).c_str(), errCode);
         return -E_INVALID_ARGS;
     }
@@ -549,7 +549,7 @@ void DataDonationSchema::MergeRelationsMaps(DdTrigger &trigger)
         path = ddRelations.find(trigger.table); // update path after insert for later merge
     }
     // path cannot be empty
-    size_t tryTimes = 10;
+    size_t tryTimes = DBConstant::MAX_MONITOR_TABLE_COUNT;
     while (!InsertKeyOutAndCheckCompleted(path->second) && (tryTimes-- > 0)) {
         auto subKey = path->second.relations.back();
         auto nextKey = foreignKeys.find(subKey.key.foreignField.table);
@@ -677,4 +677,4 @@ std::vector<DataDonationSchema::DdKeyOut> DataDonationSchema::GetKeyOut()
 
 }  // namespace DistributedDB
 
-#endif
+#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)

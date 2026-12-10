@@ -200,6 +200,10 @@ public:
 
     static std::string IsSameFlagSQL(LogInfoFlag flag);
     static std::string IsNotSameFlagSQL(LogInfoFlag flag);
+
+    static bool IsPrefix(const std::string &source, const std::string &prefix);
+
+    static bool IsSameWithoutOrder(const std::vector<std::string> &source, const std::vector<std::string> &target);
 private:
     static void InsertNodesByScore(const std::map<std::string, std::map<std::string, bool>> &graph,
         const std::vector<std::string> &generateNodes, const std::map<std::string, int> &scoreGraph,

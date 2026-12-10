@@ -344,7 +344,7 @@ bool DBCommon::IsSameCipher(CipherType srcType, CipherType inputType)
 bool DBCommon::CheckQueryWithoutMultiTable(const Query &query)
 {
     if (!QuerySyncObject::GetQuerySyncObject(query).empty()) {
-        LOGE("check query object from table failed!");
+        LOGE("check query from table failed!");
         return false;
     }
     return true;
@@ -824,7 +824,7 @@ void DBCommon::SetCloudSyncConfigProperty(const CloudSyncConfig &from, CloudSync
         target.assetPolicy = from.assetPolicy;
         changeLog.append(" assetPolicy: ").append(std::to_string(static_cast<uint32_t>(from.assetPolicy.value())));
     }
-    LOGI("[DBCommon] Change config[%s]", changeLog.c_str());
+    LOGI("[DBCommon] config[%s]", changeLog.c_str());
 }
 
 bool DBCommon::GreaterEqualThan(const std::string &left, const std::string &right)

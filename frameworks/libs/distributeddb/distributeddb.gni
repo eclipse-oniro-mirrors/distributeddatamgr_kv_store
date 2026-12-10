@@ -17,7 +17,7 @@ distributeddb_path =
 declare_args() {
   kv_store_cloud = true
   kv_store_device = true
-  USE_HITLS_GN    = false
+  USE_HITLS_GN = false
 }
 
 distributeddb_src = [
@@ -25,7 +25,6 @@ distributeddb_src = [
   "${distributeddb_path}/common/src/cloud/asset_operation_utils.cpp",
   "${distributeddb_path}/common/src/cloud/assets_download_manager.cpp",
   "${distributeddb_path}/common/src/data_compression.cpp",
-  "${distributeddb_path}/common/src/data_donation_sql_generator.cpp",
   "${distributeddb_path}/common/src/data_value.cpp",
   "${distributeddb_path}/common/src/db_common.cpp",
   "${distributeddb_path}/common/src/db_common_client.cpp",
@@ -44,7 +43,6 @@ distributeddb_src = [
   "${distributeddb_path}/common/src/json_object.cpp",
   "${distributeddb_path}/common/src/lock_status_observer.cpp",
   "${distributeddb_path}/common/src/log_print.cpp",
-  "${distributeddb_path}/common/src/matrix_file.cpp",
   "${distributeddb_path}/common/src/notification_chain.cpp",
   "${distributeddb_path}/common/src/param_check_utils.cpp",
   "${distributeddb_path}/common/src/param_check_utils_client.cpp",
@@ -55,9 +53,6 @@ distributeddb_src = [
   "${distributeddb_path}/common/src/query_expression.cpp",
   "${distributeddb_path}/common/src/query_utils.cpp",
   "${distributeddb_path}/common/src/ref_object.cpp",
-  "${distributeddb_path}/common/src/relational/data_donation_cache.cpp",
-  "${distributeddb_path}/common/src/relational/data_donation_schema.cpp",
-  "${distributeddb_path}/common/src/relational/data_donation_utils.cpp",
   "${distributeddb_path}/common/src/relational/prepared_stmt.cpp",
   "${distributeddb_path}/common/src/relational/relational_result_set_impl.cpp",
   "${distributeddb_path}/common/src/relational/relational_row_data_set.cpp",
@@ -81,19 +76,6 @@ distributeddb_src = [
   "${distributeddb_path}/common/src/user_change_monitor.cpp",
   "${distributeddb_path}/common/src/value_object.cpp",
   "${distributeddb_path}/common/src/zlib_compression.cpp",
-  "${distributeddb_path}/communicator/src/combine_status.cpp",
-  "${distributeddb_path}/communicator/src/communicator.cpp",
-  "${distributeddb_path}/communicator/src/communicator_aggregator.cpp",
-  "${distributeddb_path}/communicator/src/communicator_linker.cpp",
-  "${distributeddb_path}/communicator/src/db_status_adapter.cpp",
-  "${distributeddb_path}/communicator/src/frame_combiner.cpp",
-  "${distributeddb_path}/communicator/src/frame_retainer.cpp",
-  "${distributeddb_path}/communicator/src/header_converter.cpp",
-  "${distributeddb_path}/communicator/src/message_transform.cpp",
-  "${distributeddb_path}/communicator/src/network_adapter.cpp",
-  "${distributeddb_path}/communicator/src/protocol_proto.cpp",
-  "${distributeddb_path}/communicator/src/send_task_scheduler.cpp",
-  "${distributeddb_path}/communicator/src/serial_buffer.cpp",
   "${distributeddb_path}/interfaces/src/intercepted_data_impl.cpp",
   "${distributeddb_path}/interfaces/src/kv_store_changed_data_impl.cpp",
   "${distributeddb_path}/interfaces/src/kv_store_delegate_impl.cpp",
@@ -227,6 +209,28 @@ distributeddb_src = [
   "${distributeddb_path}/storage/src/sync_able_engine.cpp",
   "${distributeddb_path}/storage/src/upgrader/single_ver_database_upgrader.cpp",
   "${distributeddb_path}/storage/src/upgrader/single_ver_schema_database_upgrader.cpp",
+  "${distributeddb_path}/syncer/src/device/syncer_proxy.cpp",
+  "${distributeddb_path}/syncer/src/sync_config.cpp",
+  "${distributeddb_path}/syncer/src/sync_operation.cpp",
+  "${distributeddb_path}/syncer/src/time_helper.cpp",
+  "${distributeddb_path}/syncer/src/time_helper_client.cpp",
+  "${distributeddb_path}/common/src/value_hash_calc.cpp",
+]
+
+distributeddb_device_src = [
+  "${distributeddb_path}/communicator/src/combine_status.cpp",
+  "${distributeddb_path}/communicator/src/communicator.cpp",
+  "${distributeddb_path}/communicator/src/communicator_aggregator.cpp",
+  "${distributeddb_path}/communicator/src/communicator_linker.cpp",
+  "${distributeddb_path}/communicator/src/db_status_adapter.cpp",
+  "${distributeddb_path}/communicator/src/frame_combiner.cpp",
+  "${distributeddb_path}/communicator/src/frame_retainer.cpp",
+  "${distributeddb_path}/communicator/src/header_converter.cpp",
+  "${distributeddb_path}/communicator/src/message_transform.cpp",
+  "${distributeddb_path}/communicator/src/network_adapter.cpp",
+  "${distributeddb_path}/communicator/src/protocol_proto.cpp",
+  "${distributeddb_path}/communicator/src/send_task_scheduler.cpp",
+  "${distributeddb_path}/communicator/src/serial_buffer.cpp",
   "${distributeddb_path}/syncer/src/device/ability_sync.cpp",
   "${distributeddb_path}/syncer/src/device/commit_history_sync.cpp",
   "${distributeddb_path}/syncer/src/device/communicator_proxy.cpp",
@@ -265,16 +269,15 @@ distributeddb_src = [
   "${distributeddb_path}/syncer/src/device/sync_target.cpp",
   "${distributeddb_path}/syncer/src/device/sync_task_context.cpp",
   "${distributeddb_path}/syncer/src/device/syncer_factory.cpp",
-  "${distributeddb_path}/syncer/src/device/syncer_proxy.cpp",
   "${distributeddb_path}/syncer/src/device/time_sync.cpp",
-  "${distributeddb_path}/syncer/src/sync_config.cpp",
-  "${distributeddb_path}/syncer/src/sync_operation.cpp",
-  "${distributeddb_path}/syncer/src/time_helper.cpp",
-  "${distributeddb_path}/syncer/src/time_helper_client.cpp",
-  "${distributeddb_path}/common/src/value_hash_calc.cpp",
 ]
 
 distributeddb_cloud_src = [
+  "${distributeddb_path}/common/src/data_donation_sql_generator.cpp",
+  "${distributeddb_path}/common/src/matrix_file.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_cache.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_schema.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_utils.cpp",
   "${distributeddb_path}/syncer/src/cloud/cloud_db_proxy.cpp",
   "${distributeddb_path}/syncer/src/cloud/cloud_locker.cpp",
   "${distributeddb_path}/syncer/src/cloud/cloud_syncer.cpp",
@@ -327,6 +330,7 @@ distributeddb_src_rd = [
 ]
 
 distributeddb_base_src = [
+  "${distributeddb_path}/common/src/data_donation_sql_generator.cpp",
   "${distributeddb_path}/common/src/db_common_client.cpp",
   "${distributeddb_path}/common/src/dfx_helper.cpp",
   "${distributeddb_path}/common/src/json_object.cpp",
@@ -334,6 +338,9 @@ distributeddb_base_src = [
   "${distributeddb_path}/common/src/matrix_file.cpp",
   "${distributeddb_path}/common/src/param_check_utils_client.cpp",
   "${distributeddb_path}/common/src/platform_specific.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_cache.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_schema.cpp",
+  "${distributeddb_path}/common/src/relational/data_donation_utils.cpp",
   "${distributeddb_path}/common/src/relational/relational_schema_object.cpp",
   "${distributeddb_path}/common/src/relational/table_info.cpp",
   "${distributeddb_path}/common/src/relational/tracker_table.cpp",
@@ -343,7 +350,6 @@ distributeddb_base_src = [
   "${distributeddb_path}/common/src/task_pool_impl.cpp",
   "${distributeddb_path}/common/src/task_queue.cpp",
   "${distributeddb_path}/common/src/thread_pool_stub.cpp",
-  "${distributeddb_path}/common/src/relational/data_donation_utils.cpp",
   "${distributeddb_path}/interfaces/src/relational/relational_store_manager_client.cpp",
   "${distributeddb_path}/interfaces/src/kv_store_errno.cpp",
   "${distributeddb_path}/storage/src/cloud/cloud_storage_utils_client.cpp",

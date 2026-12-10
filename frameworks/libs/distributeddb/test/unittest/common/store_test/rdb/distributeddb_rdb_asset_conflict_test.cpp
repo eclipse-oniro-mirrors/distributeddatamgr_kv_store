@@ -519,5 +519,30 @@ HWTEST_F(DistributedDBRDBAssetConflictTest, AssetConflictPolicy012, TestSize.Lev
     auto cloud = GetVirtualCloudDb();
     EXPECT_EQ(cloud->GetUpdateCount(), 0);
 }
+
+/**
+ * @tc.name: AssetConflictPolicy013
+ * @tc.desc: Test download with time first asset conflict policy.
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBRDBAssetConflictTest, AssetConflictPolicy013, TestSize.Level1)
+{
+    CloudSyncConfig config = {
+        .assetPolicy = AssetConflictPolicy::CONFLICT_POLICY_TIME_FIRST
+    };
+    ASSERT_NO_FATAL_FAILURE(SetCloudSyncConfig(info1_, config));
+    // set cloud data modifyTime to INT64_MAX and make sure record conflict result is cloud win
+    const int begin = 0;
+    const int count = 1;
+    ASSERT_EQ(ExecuteSQL("INSERT INTO " + std::string(CLOUD_SYNC_TABLE_B) + " VALUES(0, null)", info1_), E_OK);
+    ASSERT_EQ(CountTableData(info1_, CLOUD_SYNC_TABLE_B), count);
+    ASSERT_NO_FATAL_FAILURE(InsertCloudData(begin, count, CLOUD_SYNC_TABLE_B, INT64_MAX, INT64_MAX));
+    Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE_B});
+    ASSERT_NO_FATAL_FAILURE(CloudBlockSync(info1_, query));
+    auto loader = GetVirtualAssetLoader();
+    ASSERT_NE(loader, nullptr);
+    EXPECT_EQ(loader->GetBatchDownloadCount(), 1);
+}
 } // namespace
 #endif // USE_DISTRIBUTEDDB_CLOUD

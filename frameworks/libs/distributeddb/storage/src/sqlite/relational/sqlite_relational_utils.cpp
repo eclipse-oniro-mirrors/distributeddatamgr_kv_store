@@ -662,6 +662,7 @@ int SQLiteRelationalUtils::CheckDistributedSchemaValid(const RelationalSchemaObj
         LOGE("[RDBUtils][CheckDistributedSchemaValid] sqlite handle failed %d", errCode);
         return errCode;
     }
+    std::map<std::string, TableInfo, CaseInsensitiveComparator> tableInfoCache;
     for (const auto &table : schema.tables) {
         if (table.tableName.empty()) {
             LOGE("[RDBUtils][CheckDistributedSchemaValid] Table name cannot be empty");
@@ -682,6 +683,48 @@ int SQLiteRelationalUtils::CheckDistributedSchemaValid(const RelationalSchemaObj
                 DBCommon::StringMiddleMasking(table.tableName).c_str(), table.tableName.size());
             return errCode;
         }
+        tableInfoCache[table.tableName] = std::move(tableInfo);
+    }
+    return CheckTableSyncPoliciesValid(schemaObj, schema, db, tableInfoCache);
+}
+
+int SQLiteRelationalUtils::CheckTableSyncPoliciesValid(const RelationalSchemaObject &schemaObj,
+    const DistributedSchema &schema, sqlite3 *db,
+    const std::map<std::string, TableInfo, CaseInsensitiveComparator> &tableInfoCache)
+{
+    for (const auto &policy : schema.tableSyncPolicies) {
+        auto cacheIt = tableInfoCache.find(policy.tableName);
+        TableInfo tableInfo;
+        if (cacheIt != tableInfoCache.end()) {
+            tableInfo = cacheIt->second;
+        } else {
+            int errCode = SQLiteUtils::AnalysisSchema(db, policy.tableName, tableInfo);
+            if (errCode != E_OK) {
+                LOGE("table %s not found in DB", DBCommon::StringMiddleMaskingWithLen(policy.tableName).c_str());
+                return -E_SCHEMA_MISMATCH;
+            }
+        }
+        auto distributedTable = schemaObj.GetDistributedTable(policy.tableName);
+        for (const auto &field : policy.fieldSyncPolicies) {
+            // Field must exist as a real column of the table
+            if (!tableInfo.IsFieldExist(field.colName)) {
+                LOGE("Field %s does not exist in table %s",
+                    DBCommon::StringMiddleMaskingWithLen(field.colName).c_str(),
+                    DBCommon::StringMiddleMaskingWithLen(policy.tableName).c_str());
+                return -E_SCHEMA_MISMATCH;
+            }
+            // tableSyncPolicies only applies to non-sync fields;
+            auto distFieldIt = std::find_if(distributedTable.fields.begin(), distributedTable.fields.end(),
+                [&field](const DistributedField &distributedField) {
+                return DBCommon::CaseInsensitiveCompare(distributedField.colName, field.colName);
+            });
+            if (distFieldIt != distributedTable.fields.end() && distFieldIt->isP2pSync) {
+                LOGE("Field %s in table %s is a sync field",
+                    DBCommon::StringMiddleMaskingWithLen(field.colName).c_str(),
+                    DBCommon::StringMiddleMaskingWithLen(policy.tableName).c_str());
+                return -E_SCHEMA_MISMATCH;
+            }
+        }
     }
     return E_OK;
 }
@@ -690,7 +733,11 @@ DistributedSchema SQLiteRelationalUtils::FilterRepeatDefine(const DistributedSch
 {
     DistributedSchema res;
     res.version = schema.version;
-    res.tableSyncPolicies = schema.tableSyncPolicies;
+    std::set<std::string> policyTableName;
+    std::list<TableSyncPolicy> policyList;
+    for (const auto &policy : schema.tableSyncPolicies) {
+        res.tableSyncPolicies.push_back(FilterRepeatDefine(policy));
+    }
     std::set<std::string> tableName;
     std::list<DistributedTable> tableList;
     for (auto it = schema.tables.rbegin();it != schema.tables.rend(); it++) {
@@ -721,6 +768,25 @@ DistributedTable SQLiteRelationalUtils::FilterRepeatDefine(const DistributedTabl
     }
     for (auto &item : fieldList) {
         res.fields.push_back(std::move(item));
+    }
+    return res;
+}
+
+TableSyncPolicy SQLiteRelationalUtils::FilterRepeatDefine(const TableSyncPolicy &policy)
+{
+    TableSyncPolicy res;
+    res.tableName = policy.tableName;
+    std::set<std::string> fieldName;
+    std::list<FieldSyncPolicy> fieldList;
+    for (auto it = policy.fieldSyncPolicies.rbegin(); it != policy.fieldSyncPolicies.rend(); it++) {
+        if (fieldName.find(it->colName) != fieldName.end()) {
+            continue;
+        }
+        fieldName.insert(it->colName);
+        fieldList.push_front(*it);
+    }
+    for (auto &item : fieldList) {
+        res.fieldSyncPolicies.push_back(std::move(item));
     }
     return res;
 }
@@ -1062,7 +1128,10 @@ int SQLiteRelationalUtils::GetLocalDataByRowid(sqlite3 *db, const TableInfo &tab
         if (errCode != E_OK) {
             return errCode;
         }
-        dataInfoWithLog.localData.insert({fieldInfos[i].colName, cloudValue});
+        errCode = PutVBucketByType(dataInfoWithLog.localData, fieldInfos[i], cloudValue);
+        if (errCode != E_OK) {
+            return errCode;
+        }
     }
     dataInfoWithLog.localData.insert({CloudDbConstant::MODIFY_FIELD,
         static_cast<int64_t>(dataInfoWithLog.logInfo.timestamp)});
@@ -1139,7 +1208,11 @@ Field SQLiteRelationalUtils::ConvertToField(const FieldInfo &fieldInfo)
     Field field;
     field.colName = fieldInfo.GetFieldName();
     field.nullable = !fieldInfo.IsNotNull();
-    field.type = ConvertToType(fieldInfo.GetStorageType());
+    if (fieldInfo.IsBoolType()) {
+        field.type = TYPE_INDEX<bool>;
+    } else {
+        field.type = ConvertToType(fieldInfo.GetStorageType());
+    }
     return field;
 }
 
@@ -1206,6 +1279,25 @@ std::vector<Field> SQLiteRelationalUtils::GetSaveSyncField(const VBucket &vBucke
         fields.push_back(field);
     }
     return fields;
+}
+
+int SQLiteRelationalUtils::CheckFieldsExistInLocalTable(const std::vector<Field> &fields,
+    const RelationalSchemaObject &localSchema, const std::string &tableName)
+{
+    const TableInfo &localTable = localSchema.GetTable(tableName);
+    for (const auto &field : fields) {
+        if (DBCommon::CaseInsensitiveCompare(field.colName, DBConstant::ROWID) ||
+            DBCommon::CaseInsensitiveCompare(field.colName, DBConstant::SQLITE_INNER_ROWID)) {
+            continue;
+        }
+        if (!localTable.IsFieldExist(field.colName)) {
+            LOGE("Field %s does not exist in local table %s",
+                DBCommon::StringMiddleMaskingWithLen(field.colName).c_str(),
+                DBCommon::StringMiddleMaskingWithLen(tableName).c_str());
+            return -E_TABLE_FIELD_MISMATCH;
+        }
+    }
+    return E_OK;
 }
 
 std::pair<int, TableInfo> SQLiteRelationalUtils::AnalyzeTable(sqlite3 *db, const std::string &tableName)
@@ -1574,6 +1666,112 @@ int SQLiteRelationalUtils::ResetUploadStatus(sqlite3 *db, const std::string &tab
     }
     return errCode;
 }
+
+std::string SQLiteRelationalUtils::GetConflictUpdateSql(const std::string &tableName,
+    const std::vector<Field> &dupFields)
+{
+    std::string sql = "UPDATE " + tableName + " SET";
+    for (const auto &field : dupFields) {
+        sql += " " + field.colName + " = ?,";
+    }
+    sql.pop_back();
+    sql += " WHERE rowid = (SELECT data_key FROM " + DBCommon::GetLogTableName(tableName) +
+        " WHERE cloud_gid = ? LIMIT 1) AND (";
+    for (size_t i = 0; i < dupFields.size(); i++) {
+        if (i > 0) {
+            sql += " OR ";
+        }
+        sql += dupFields[i].colName + " IS NOT ?";
+    }
+    sql += ")";
+    return sql;
+}
+
+int SQLiteRelationalUtils::BindAndStepConflictStmt(sqlite3_stmt *stmt, const VBucket &vBucket,
+    const std::vector<Field> &dupFields, const std::string &gidStr,
+    const std::function<int(const VBucket &, const std::vector<Field> &, sqlite3_stmt *, int)> &bindFunc)
+{
+    int errCode = bindFunc(vBucket, dupFields, stmt, 0);
+    if (errCode != E_OK) {
+        LOGE("[BindConflictStmt] bind set failed, %d", errCode);
+        return errCode;
+    }
+    int gidIdx = static_cast<int>(dupFields.size()) + 1;
+    errCode = SQLiteUtils::BindTextToStatement(stmt, gidIdx, gidStr);
+    if (errCode != E_OK) {
+        LOGE("[BindConflictStmt] bind gid failed, %d", errCode);
+        return errCode;
+    }
+    errCode = bindFunc(vBucket, dupFields, stmt, gidIdx);
+    if (errCode != E_OK) {
+        LOGE("[BindConflictStmt] bind where failed, %d", errCode);
+        return errCode;
+    }
+    errCode = SQLiteUtils::StepWithRetry(stmt, false);
+    return (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) ? E_OK : errCode;
+}
+
+int SQLiteRelationalUtils::UpdateConflictColumn(sqlite3 *db, const VBucket &vBucket,
+    const TableSchema &tableSchema, const std::function<int(const VBucket &, const std::vector<Field> &,
+    sqlite3_stmt *, int)> &bindFunc)
+{
+    std::vector<Field> dupFields;
+    for (const auto &field : tableSchema.fields) {
+        if (field.dupCheckCol) {
+            dupFields.push_back(field);
+        }
+    }
+    if (dupFields.empty()) {
+        return E_OK;
+    }
+    std::string gidStr;
+    int errCode = CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::GID_FIELD, vBucket, gidStr);
+    if (errCode != E_OK || gidStr.empty()) {
+        LOGE("[UpdateConflictColumn] get gid failed, %d", errCode);
+        return errCode == E_OK ? -E_CLOUD_ERROR : errCode;
+    }
+    std::string sql = GetConflictUpdateSql(tableSchema.name, dupFields);
+    sqlite3_stmt *stmt = nullptr;
+    errCode = SQLiteUtils::GetStatement(db, sql, stmt);
+    if (errCode != E_OK) {
+        LOGE("[UpdateConflictColumn] get stmt failed, %d", errCode);
+        return errCode;
+    }
+    errCode = BindAndStepConflictStmt(stmt, vBucket, dupFields, gidStr, bindFunc);
+    if (errCode != E_OK) {
+        LOGE("[UpdateConflictColumn] bind and step failed, %d", errCode);
+    }
+    int ret = E_OK;
+    SQLiteUtils::ResetStatement(stmt, true, ret);
+    return errCode != E_OK ? errCode : ret;
+}
+
+int SQLiteRelationalUtils::BindConflictFields(const VBucket &vBucket, const std::vector<Field> &fields,
+    sqlite3_stmt *stmt, int startIdx)
+{
+    int idx = startIdx;
+    for (const auto &field : fields) {
+        idx++;
+        Type typeVal;
+        bool isExisted = CloudStorageUtils::GetTypeCaseInsensitive(field.colName, vBucket, typeVal);
+        if (!isExisted || typeVal.index() == TYPE_INDEX<Nil>) {
+            if (!field.nullable) {
+                LOGE("[BindConflictFields] field %s not found or nil", field.colName.c_str());
+                return -E_CLOUD_ERROR;
+            }
+            int errCode = SQLiteUtils::MapSQLiteErrno(sqlite3_bind_null(stmt, idx));
+            if (errCode != E_OK) {
+                return errCode;
+            }
+            continue;
+        }
+        int errCode = BindStatementByType(stmt, idx, typeVal);
+        if (errCode != E_OK) {
+            return errCode;
+        }
+    }
+    return E_OK;
+}
 #endif
 
 int SQLiteRelationalUtils::BindAndStepDevicesToStatement(sqlite3_stmt *stmt,
@@ -1817,6 +2015,21 @@ int SQLiteRelationalUtils::SqliteStepReturningValues(const std::vector<std::stri
         }
         errCode = SQLiteUtils::StepWithRetry(stmt, false);
     };
+    return errCode;
+}
+
+int SQLiteRelationalUtils::GetLocalPkByStatement(sqlite3_stmt *statement, const std::vector<std::string> &localPkNames,
+    int &stmtIndex, DataInfoWithLog &dataInfoWithLog)
+{
+    int errCode = E_OK;
+    for (const auto &pkName : localPkNames) {
+        Type cloudValue;
+        errCode = SQLiteRelationalUtils::GetTypeValByStatement(statement, stmtIndex++, cloudValue);
+        if (errCode != E_OK) {
+            break;
+        }
+        dataInfoWithLog.dupLocalPkValues.insert_or_assign(pkName, cloudValue);
+    }
     return errCode;
 }
 } // namespace DistributedDB

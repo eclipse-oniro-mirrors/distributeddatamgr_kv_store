@@ -17,7 +17,9 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_utils.h"
+#endif
 #include "rdb_general_ut.h"
 #include "sqlite_relational_utils.h"
 #include "relational_store_client.h"
@@ -237,6 +239,55 @@ HWTEST_F(DistributedDBBasicRDBTest, RdbSyncExample001, TestSize.Level0)
     EXPECT_EQ(ExecuteSQL(sql, info1), E_OK);
     ASSERT_NO_FATAL_FAILURE(BlockPush(info1, info2, g_defaultTable1));
     EXPECT_EQ(RDBGeneralUt::CountTableData(info2, g_defaultTable1, "name='update'"), 2);
+}
+
+/**
+ * @tc.name: RdbPushAfterReopenWithSkipMetadataTableTest001
+ * @tc.desc: Reopen a db which already has distributed schema with skipMetadataTable=true, then a push sync
+             from another device should succeed.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, RdbPushAfterReopenWithSkipMetadataTableTest001, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. A open with skipMetadataTable=false, create distributed table and set distributed schema
+     * @tc.expected: step1. Ok
+     */
+    RelationalStoreDelegate::Option option;
+    option.tableMode = DistributedTableMode::COLLABORATION;
+    SetOption(option);
+    auto info1 = GetStoreInfo1(); // dev1 as A
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    ASSERT_EQ(SetDistributedTables(info1, {g_defaultTable1}), E_OK);
+
+    /**
+     * @tc.steps: step2. A close store
+     * @tc.expected: step2. Ok
+     */
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+
+    /**
+     * @tc.steps: step3. A reopen with skipMetadataTable=true.
+     * @tc.expected: step3. Ok
+     */
+    option.skipMetadataTable = true;
+    SetOption(option);
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+
+    /**
+     * @tc.steps: step4. B open normally, create distributed table and insert data, then push sync to A.
+     * @tc.expected: step4. Sync succeed, data is received by A.
+     */
+    option.skipMetadataTable = false;
+    SetOption(option);
+    auto info2 = GetStoreInfo2(); // dev2 as B
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info2, g_deviceB), E_OK);
+    ASSERT_EQ(SetDistributedTables(info2, {g_defaultTable1}), E_OK);
+    InsertLocalDBData(0, 2, info2);
+    ASSERT_NO_FATAL_FAILURE(BlockPush(info2, info1, g_defaultTable1));
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, g_defaultTable1), 2);
 }
 #endif // USE_DISTRIBUTEDDB_DEVICE
 
@@ -600,6 +651,7 @@ HWTEST_F(DistributedDBBasicRDBTest, OpenClose001, TestSize.Level4)
     t2.join();
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 /**
  * @tc.name: SetTrackerMatrixInfoTest001
  * @tc.desc: Test set tracker matrix info on success
@@ -939,4 +991,115 @@ HWTEST_F(DistributedDBBasicRDBTest, UpdateMatrixFileTest005, TestSize.Level0)
     MatrixFileUpdateConfig config = {.isFullSync = true};
     EXPECT_EQ(UpdateMatrixFile(db, {"table1", "table2"}, config), INVALID_FILE);
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+/**
+ * @tc.name: PrepareAndSetCloudDbSchemaTest001
+ * @tc.desc: Verify SetCloudDbSchema returns NOT_SUPPORT when metadata table is not needed
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, PrepareAndSetCloudDbSchemaTest001, TestSize.Level1)
+{
+    RelationalStoreDelegate::Option option;
+    option.skipMetadataTable = true;
+    SetOption(option);
+    auto info1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    DataBaseSchema schema;
+    EXPECT_EQ(RDBGeneralUt::GetDelegate(info1)->SetCloudDbSchema(schema), DBStatus::NOT_SUPPORT);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+}
+#endif // USE_DISTRIBUTEDDB_CLOUD
+
+#ifdef USE_DISTRIBUTEDDB_DEVICE
+/**
+ * @tc.name: CreateDistributedTableNotSupportTest001
+ * @tc.desc: Verify CreateDistributedTable returns NOT_SUPPORT when metadata table is not needed
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, CreateDistributedTableNotSupportTest001, TestSize.Level1)
+{
+    RelationalStoreDelegate::Option option;
+    option.skipMetadataTable = true;
+    SetOption(option);
+    auto info1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    EXPECT_EQ(RDBGeneralUt::GetDelegate(info1)->CreateDistributedTable(g_defaultTable1), DBStatus::NOT_SUPPORT);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+}
+
+/**
+ * @tc.name: SetTrackerTableNotSupportTest001
+ * @tc.desc: Verify SetTrackerTable returns NOT_SUPPORT when metadata table is not needed
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, SetTrackerTableNotSupportTest001, TestSize.Level1)
+{
+    RelationalStoreDelegate::Option option;
+    option.skipMetadataTable = true;
+    SetOption(option);
+    auto info1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    TrackerSchema trackerSchema;
+    trackerSchema.tableName = g_defaultTable1;
+    EXPECT_EQ(RDBGeneralUt::GetDelegate(info1)->SetTrackerTable(trackerSchema), DBStatus::NOT_SUPPORT);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+}
+
+/**
+ * @tc.name: SetDistributedSchemaNotSupportTest001
+ * @tc.desc: Verify SetDistributedSchema returns NOT_SUPPORT when metadata table is not needed
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, SetDistributedSchemaNotSupportTest001, TestSize.Level1)
+{
+    RelationalStoreDelegate::Option option;
+    option.skipMetadataTable = true;
+    SetOption(option);
+    auto info1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    // The delegate pre-checks reject an empty schema with SCHEMA_MISMATCH, so use a non-empty one to
+    // reach the store-level metadata-table guard that returns NOT_SUPPORT.
+    DistributedSchema schema;
+    schema.version = 1;
+    DistributedTable table;
+    table.tableName = g_defaultTable1;
+    DistributedField field;
+    field.colName = "id";
+    table.fields.push_back(field);
+    schema.tables.push_back(table);
+    EXPECT_EQ(RDBGeneralUt::GetDelegate(info1)->SetDistributedSchema(schema, false), DBStatus::NOT_SUPPORT);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+}
+
+/**
+ * @tc.name: SyncNotSupportTest001
+ * @tc.desc: Verify device Sync returns NOT_SUPPORT when metadata table is not needed
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBBasicRDBTest, SyncNotSupportTest001, TestSize.Level1)
+{
+    RelationalStoreDelegate::Option option;
+    option.skipMetadataTable = true;
+    SetOption(option);
+    auto info1 = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info1, g_deviceA), E_OK);
+    std::vector<std::string> devices = {g_deviceB};
+    Query query;
+    EXPECT_EQ(RDBGeneralUt::GetDelegate(info1)->Sync(devices, SyncMode::SYNC_MODE_PUSH_ONLY, query, nullptr, false),
+        DBStatus::NOT_SUPPORT);
+    EXPECT_EQ(RDBGeneralUt::CloseDelegate(info1), E_OK);
+}
+#endif // USE_DISTRIBUTEDDB_DEVICE
 } // namespace

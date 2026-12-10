@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#ifdef RELATIONAL_STORE
 namespace DistributedDB {
 
 class MatrixFile {
@@ -47,4 +48,5 @@ private:
 };
 
 }   // DistributedDB
+#endif  // RELATIONAL_STORE
 #endif  // MATRIX_FILE_H

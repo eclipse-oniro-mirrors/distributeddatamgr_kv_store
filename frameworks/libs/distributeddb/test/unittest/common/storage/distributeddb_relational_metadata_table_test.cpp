@@ -183,7 +183,7 @@ HWTEST_F(DistributedDBRelationalMetadataTableTest, MetadataTableTest002, TestSiz
      * @tc.expected: step3. Metadata table exists (skipMetadataTable=false)
      */
     ASSERT_EQ(sqlite3_open(testDbPath.c_str(), &db), SQLITE_OK);
-    EXPECT_FALSE(IsMetaTableExists(db));
+    EXPECT_TRUE(IsMetaTableExists(db));
     sqlite3_close(db);
 
     /**

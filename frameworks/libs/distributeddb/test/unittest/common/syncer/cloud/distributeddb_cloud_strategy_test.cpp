@@ -31,6 +31,13 @@ public:
     void TearDown();
 };
 
+void SetConflictRetCallback(const std::shared_ptr<TestCloudConflictHandler> &handler, ConflictRet ret)
+{
+    handler->SetCallback([ret](const std::string &, const VBucket &, const VBucket &, VBucket &) {
+        return ret;
+    });
+}
+
 void DistributedDBCloudStrategyTest::SetUpTestCase(void)
 {
 }
@@ -557,6 +564,13 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest010, TestSize.Level0)
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::INSERT);
     statusInfo.isExistInLocal = true;
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::UPDATE);
+    cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::CLEAR_GID);
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        upsert["col"] = std::string("value");
+        return ConflictRet::UPSERT;
+    });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData), OpType::UPDATE);
 }
 
 /**
@@ -596,9 +610,7 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     auto strategy = StrategyFactory::BuildSyncStrategy(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL);
     ASSERT_NE(strategy, nullptr);
     auto handler = std::make_shared<TestCloudConflictHandler>();
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::UPSERT;
-    });
+    SetConflictRetCallback(handler, ConflictRet::UPSERT);
     strategy->SetCloudConflictHandler(handler);
     DataStatusInfo statusInfo;
     VBucket localData;
@@ -608,24 +620,31 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest012, TestSize.Level0)
     statusInfo.isExistInLocal = true;
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::UPDATE);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::NOT_HANDLE;
-    });
+    SetConflictRetCallback(handler, ConflictRet::NOT_HANDLE);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::ONLY_UPDATE_GID);
     localInfo.cloudGid = "1";
     cloudInfo.version = "v";
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::ONLY_UPDATE_GID);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::UPSERT;
-    });
+    SetConflictRetCallback(handler, ConflictRet::UPSERT);
     localInfo.flag = localInfo.flag | static_cast<uint32_t>(LogInfoFlag::FLAG_ARCHIVED);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::INSERT);
-    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
-        return ConflictRet::DELETE;
+    SetConflictRetCallback(handler, ConflictRet::DELETE);
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::CLEAR_GID);
+    auto before = cloudData.size();
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        upsert["#_col"] = Nil();
+        return ConflictRet::NOT_HANDLE;
     });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::ONLY_UPDATE_GID);
+    EXPECT_EQ(cloudData.size(), before);
+    SetConflictRetCallback(handler, ConflictRet::INTEGRATE);
+    statusInfo.isExistInLocal = false;
+    cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::CLEAR_GID);
 }
@@ -684,5 +703,53 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest013, TestSize.Level1)
 
     cloudInfo.flag = 0;
     EXPECT_EQ(pullStrategy->TagSyncDataStatus(true, false, localInfo, cloudInfo), OpType::INSERT);
+}
+
+/**
+ * @tc.name: TagOpTyeTest014
+ * @tc.desc: Verify custom pull strategy when local data is deleted.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest014, TestSize.Level0)
+{
+    auto strategy = StrategyFactory::BuildSyncStrategy(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL);
+    ASSERT_NE(strategy, nullptr);
+    auto handler = std::make_shared<TestCloudConflictHandler>();
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
+        return ConflictRet::NOT_HANDLE;
+    });
+    strategy->SetCloudConflictHandler(handler);
+    DataStatusInfo statusInfo;
+    statusInfo.isExistInLocal = true;
+    VBucket localData;
+    VBucket cloudData;
+    LogInfo localInfo;
+    LogInfo cloudInfo;
+    localInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    cloudInfo.flag = 0;
+    cloudInfo.version = "v2"; // cloud has update
+    /**
+     * @tc.steps: local deleted with gid, cloud has update
+     * @tc.expected: ONLY_UPDATE_GID, sync-ed record still needs update
+     */
+    localInfo.cloudGid = "gid";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::ONLY_UPDATE_GID);
+    /**
+     * @tc.steps: local deleted with empty gid, cloud has update
+     * @tc.expected: NOT_HANDLE, never sync-ed so skip update
+     */
+    localInfo.cloudGid = "";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::NOT_HANDLE);
+    /**
+     * @tc.steps: local deleted with gid, cloud version matches
+     * @tc.expected: NOT_HANDLE, already up-to-date
+     */
+    localInfo.cloudGid = "gid";
+    cloudInfo.version = "";
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::NOT_HANDLE);
 }
 }

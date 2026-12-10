@@ -23,6 +23,8 @@
 namespace DistributedDB {
 constexpr const char *ASSET_STR = "asset";
 constexpr const char *ASSETS_STR = "assets";
+constexpr const char *BOOL_STR = "bool";
+constexpr const char *BOOLEAN_STR = "boolean";
 constexpr const char *ROW_ID = "rowid";
 constexpr const char *TYPE_VIEW = "view";
 
@@ -266,6 +268,12 @@ bool FieldInfo::IsAssetsType() const
     return strcasecmp(dataType_.c_str(), ASSETS_STR) == 0;
 }
 
+bool FieldInfo::IsBoolType() const
+{
+    return strcasecmp(dataType_.c_str(), BOOL_STR) == 0 ||
+        strcasecmp(dataType_.c_str(), BOOLEAN_STR) == 0;
+}
+
 CollateType FieldInfo::GetCollateType() const
 {
     return collateType_;
@@ -359,7 +367,7 @@ const std::vector<FieldInfo> &TableInfo::GetFieldInfos() const
     }
     fieldInfos_.resize(fields_.size());
     if (fieldInfos_.size() != fields_.size()) {
-        LOGE("GetField error, alloc memory failed.");
+        LOGE("error, alloc memory failed.");
         return fieldInfos_;
     }
     for (const auto &entry : fields_) {
@@ -415,6 +423,15 @@ void TableInfo::SetUniqueDefine(const std::vector<CompositeFields> &uniqueDefine
 const std::map<int, FieldName> &TableInfo::GetPrimaryKey() const
 {
     return primaryKey_;
+}
+
+const CompositeFields TableInfo::GetPrimaryKeyDefine() const
+{
+    std::vector<FieldName> res;
+    for (const auto &[_, key] : primaryKey_) {
+        res.push_back(key);
+    }
+    return res;
 }
 
 bool TableInfo::IsPrimaryKey(const std::string &colName) const
@@ -936,7 +953,7 @@ bool TableInfo::IsFieldExist(const std::string &fieldName) const
     if (fields_.find(fieldName) != fields_.end()) {
         return true;
     }
-    LOGE("[TableInfo][IsFieldExist] table %s table len %zu not exist field %s",
+    LOGE("[TableInfo] table %s table len %zu not exist field %s",
         DBCommon::StringMiddleMasking(tableName_).c_str(), tableName_.size(),
         DBCommon::StringMiddleMasking(fieldName).c_str());
     return false;

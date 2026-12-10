@@ -20,6 +20,7 @@
 #include "db_errno.h"
 #include "distributeddb_tools_unit_test.h"
 #include "log_print.h"
+#include "param_check_utils.h"
 #include "relational_schema_object.h"
 #include "schema_utils.h"
 #include "schema_constant.h"
@@ -1570,5 +1571,186 @@ HWTEST_F(DistributedDBRelationalSchemaObjectTest, EqualConstraintNegotiateTest00
         static_cast<uint8_t>(SchemaType::RELATIVE), SOFTWARE_VERSION_RELEASE_11_0, negotiateErrCode);
     // Without equal constraint, isNotNull mismatch should block sync
     EXPECT_EQ(negotiateErrCode, -E_TABLE_FIELD_MISMATCH);
+}
+
+namespace {
+DistributedSchema BuildValidSchema()
+{
+    DistributedSchema schema;
+    schema.version = 1;
+    DistributedTable table;
+    table.tableName = "STUDENT";
+    DistributedField nonSyncField;
+    nonSyncField.colName = "name";
+    nonSyncField.isP2pSync = false;
+    nonSyncField.isSpecified = false;
+    table.fields.push_back(nonSyncField);
+    DistributedField syncField;
+    syncField.colName = "sync_col";
+    syncField.isP2pSync = true;
+    syncField.isSpecified = false;
+    table.fields.push_back(syncField);
+    schema.tables.push_back(table);
+    return schema;
+}
+
+FieldSyncPolicy BuildValidFieldPolicy(const std::string &colName)
+{
+    FieldSyncPolicy field;
+    field.colName = colName;
+    EqualConstraint ec1{.notNull = true, .hasDefault = true};
+    EqualConstraint ec2{.notNull = false, .hasDefault = true};
+    field.equalConstraints = {ec1, ec2};
+    return field;
+}
+
+TableSyncPolicy BuildValidTablePolicy(const std::string &tableName)
+{
+    TableSyncPolicy policy;
+    policy.tableName = tableName;
+    policy.fieldSyncPolicies.push_back(BuildValidFieldPolicy("name"));
+    return policy;
+}
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest001
+ * @tc.desc: Test valid tableSyncPolicies passes validation
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest001, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with valid tableSyncPolicies referencing existing table/field.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns false.
+     */
+    DistributedSchema schema = BuildValidSchema();
+    schema.tableSyncPolicies.push_back(BuildValidTablePolicy("STUDENT"));
+    EXPECT_FALSE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest002
+ * @tc.desc: Test tableSyncPolicies with empty table name is rejected
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest002, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with a policy whose tableName is empty.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns true.
+     */
+    DistributedSchema schema = BuildValidSchema();
+    schema.tableSyncPolicies.push_back(BuildValidTablePolicy(""));
+    EXPECT_TRUE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest003
+ * @tc.desc: Test tableSyncPolicies with empty field name is rejected
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest003, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with a field policy whose colName is empty.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns true.
+     */
+    DistributedSchema schema = BuildValidSchema();
+    TableSyncPolicy policy = BuildValidTablePolicy("STUDENT");
+    policy.fieldSyncPolicies[0].colName = "";
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_TRUE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest004
+ * @tc.desc: Test config-layer does NOT validate field existence (handled in engine layer)
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest004, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with a field policy referencing field NOT_EXIST.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns false at config layer
+     *               (field existence is validated in the engine layer with DB access).
+     */
+    DistributedSchema schema = BuildValidSchema();
+    TableSyncPolicy policy = BuildValidTablePolicy("STUDENT");
+    policy.fieldSyncPolicies[0].colName = "NOT_EXIST";
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_FALSE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest005
+ * @tc.desc: Test tableSyncPolicies with empty equalConstraints is allowed (defaults to strong check)
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest005, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with a field policy whose equalConstraints is empty.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns false (empty means strong check).
+     */
+    DistributedSchema schema = BuildValidSchema();
+    TableSyncPolicy policy = BuildValidTablePolicy("STUDENT");
+    policy.fieldSyncPolicies[0].equalConstraints.clear();
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_FALSE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest006
+ * @tc.desc: Test case-insensitive matching of table/field names in tableSyncPolicies
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest006, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with policy using lowercase table/field names while
+     *           distributed table uses uppercase.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns false (case-insensitive match).
+     */
+    DistributedSchema schema = BuildValidSchema();
+    TableSyncPolicy policy;
+    policy.tableName = "student"; // lowercase, matches "STUDENT"
+    FieldSyncPolicy field = BuildValidFieldPolicy("NAME"); // uppercase, matches "name"
+    policy.fieldSyncPolicies.push_back(field);
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_FALSE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
+}
+
+/**
+ * @tc.name: FieldSyncPoliciesValidateTest007
+ * @tc.desc: Test config-layer does NOT validate sync fields (handled in engine layer)
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSchemaObjectTest, FieldSyncPoliciesValidateTest007, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Build schema with a field policy referencing sync_col, which is a sync field.
+     * @tc.expected: step1. IsSchemaSyncPoliciesInvalid returns false at config layer
+     *               (sync field exclusion is validated in the engine layer with DB access).
+     */
+    DistributedSchema schema = BuildValidSchema();
+    schema.tableSyncPolicies.push_back(BuildValidTablePolicy("STUDENT"));
+    // Override the field name to sync_col, which has isP2pSync=true in BuildValidSchema
+    schema.tableSyncPolicies[0].fieldSyncPolicies[0].colName = "sync_col";
+    EXPECT_FALSE(ParamCheckUtils::IsSchemaSyncPoliciesInvalid(schema));
 }
 #endif

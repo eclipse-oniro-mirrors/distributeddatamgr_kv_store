@@ -62,8 +62,10 @@ public:
 
     virtual int SetTrackerTable(const TrackerSchema &schema) = 0;
     virtual int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records) = 0;
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     virtual int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
         DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut) = 0;
+#endif
     virtual int CleanTrackerData(const std::string &tableName, int64_t cursor) = 0;
 
     virtual int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty) = 0;
@@ -123,15 +125,19 @@ public:
 
     virtual int SetProperty(const Property &property) = 0;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     virtual int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath) = 0;
 
     virtual int SetSubscribeCursor(const DBSubscribeCursor &cursorIn) = 0;
+#endif
 
     virtual int StopTask(TaskType type) = 0;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     virtual int SetSubscribeSchema(const SubscribeSchema &schema) = 0;
 
     virtual int SetTrackerMatrixInfo(const MatrixFileInfo &info) = 0;
+#endif
 protected:
     // Get the stashed 'RelationalDB_ pointer' without ref.
     template<typename DerivedDBType>

@@ -437,7 +437,7 @@ int CloudSyncTagAssets::TagDownloadAssetsTimeFirst(const AssetRecordInfo &info, 
     }
     param.assetsDownloadList.push_back(
         std::make_tuple(dataInfo.cloudLogInfo.cloudGid, prefix, strategy, assetsMap, info.hashKey,
-            pkVals, dataInfo.cloudLogInfo.timestamp));
+            pkVals, dataInfo.cloudLogInfo.timestamp, std::vector<Type>{}));
     return ret;
 }
 
@@ -462,7 +462,7 @@ int CloudSyncTagAssets::TagDownloadAssetsTempPath(const AssetRecordInfo &info, I
     }
     param.assetsDownloadList.push_back(
         std::make_tuple(dataInfo.cloudLogInfo.cloudGid, prefix, strategy, assetsMap, info.hashKey,
-            pkVals, dataInfo.cloudLogInfo.timestamp));
+            pkVals, dataInfo.cloudLogInfo.timestamp, std::vector<Type>{}));
     return ret;
 }
 
@@ -471,8 +471,14 @@ int CloudSyncTagAssets::GetRecordPrefix(size_t idx, ICloudSyncer::SyncParam &par
 {
     OpType strategy = param.downloadData.opType[idx];
     bool isDelStrategy = (strategy == OpType::DELETE);
-    int ret = CloudSyncUtils::GetCloudPkVals(isDelStrategy ? dataInfo.localInfo.primaryKeys :
-        param.downloadData.data[idx], param.pkColNames, dataInfo.localInfo.logInfo.dataKey, pkVals);
+    int ret = E_OK;
+    if (CloudSyncUtils::IsUseDupLocalPkForNotify(param.dupLocalPkNames.size()) && isDelStrategy) {
+        ret = CloudSyncUtils::GetCloudPkVals(dataInfo.localInfo.dupLocalPkValues, param.dupLocalPkNames,
+            dataInfo.localInfo.logInfo.dataKey, pkVals);
+    } else {
+        ret = CloudSyncUtils::GetCloudPkVals(isDelStrategy ? dataInfo.localInfo.primaryKeys :
+            param.downloadData.data[idx], param.pkColNames, dataInfo.localInfo.logInfo.dataKey, pkVals);
+    }
     if (ret != E_OK || pkVals.empty()) {
         LOGE("[CloudSyncer] HandleTagAssets cannot get primary key value list. ret[%d] pk[%zu]", ret, pkVals.size());
         return ret == E_OK ? -E_INTERNAL_ERROR : ret;
@@ -604,6 +610,7 @@ Asset ProcessCloudAssetToLocal(const Asset &cloudAsset, const Asset &localAsset,
 {
     if (localAsset.hash == cloudAsset.hash) {
         Asset noChangeAsset = localAsset;
+        noChangeAsset.assetId = cloudAsset.assetId;
         noChangeAsset.flag = static_cast<uint32_t>(AssetOpType::NO_CHANGE);
         noChangeAsset.status = static_cast<uint32_t>(AssetStatus::NORMAL);
         return noChangeAsset;
@@ -628,6 +635,7 @@ Asset ProcessCloudAssetToLocalTempPath(const Asset &cloudAsset, const Asset &loc
 {
     if (localAsset.hash == cloudAsset.hash && !AssetOperationUtils::IsAssetNeedDownload(localAsset)) {
         Asset noChangeAsset = localAsset;
+        noChangeAsset.assetId = cloudAsset.assetId;
         noChangeAsset.flag = static_cast<uint32_t>(AssetOpType::NO_CHANGE);
         noChangeAsset.status = static_cast<uint32_t>(AssetStatus::NORMAL) |
             (noChangeAsset.status & static_cast<uint32_t>(AssetStatus::TEMP_PATH));
@@ -793,16 +801,20 @@ void CloudSyncTagAssets::TagDownloadAssetsTempPathInner(const AssetRecordInfo &i
     VBucket &cloud, std::map<std::string, Assets> &assetsMap)
 {
     for (const auto &field : info.assetFields) {
-        auto localVal = local.find(field.colName);
-        auto cloudVal = cloud.find(field.colName);
-        if (localVal == local.end() && cloudVal == cloud.end()) {
+        const auto localVal = local.find(field.colName);
+        const auto cloudVal = cloud.find(field.colName);
+        bool isLocalAssetType = localVal != local.end() && (localVal->second.index() == TYPE_INDEX<Asset> ||
+            localVal->second.index() == TYPE_INDEX<Assets>);
+        bool isCloudAssetType = cloudVal != cloud.end() && (cloudVal->second.index() == TYPE_INDEX<Asset> ||
+            cloudVal->second.index() == TYPE_INDEX<Assets>);
+        if (!isLocalAssetType && !isCloudAssetType) {
             continue;
         }
-        if (localVal != local.end() && cloudVal == cloud.end()) {
+        if (isLocalAssetType && !isCloudAssetType) {
             HandleLocalOnlyAssets(field, local, assetsMap);
             continue;
         }
-        if (localVal == local.end() && cloudVal != cloud.end()) {
+        if (!isLocalAssetType && isCloudAssetType) {
             HandleCloudOnlyAssets(field, cloud, assetsMap, true);
             continue;
         }
@@ -817,25 +829,23 @@ bool CloudSyncTagAssets::TagDownloadAssetsTimeFirstInner(const AssetRecordInfo &
 {
     bool isNeedKeepFlag = false;
     for (const auto &field : info.assetFields) {
-        auto localVal = local.find(field.colName);
-        auto cloudVal = cloud.find(field.colName);
-        if (localVal == local.end() && cloudVal == cloud.end()) {
+        const auto localVal = local.find(field.colName);
+        const auto cloudVal = cloud.find(field.colName);
+        bool isLocalAssetType = localVal != local.end() && (localVal->second.index() == TYPE_INDEX<Asset> ||
+            localVal->second.index() == TYPE_INDEX<Assets>);
+        bool isCloudAssetType = cloudVal != cloud.end() && (cloudVal->second.index() == TYPE_INDEX<Asset> ||
+            cloudVal->second.index() == TYPE_INDEX<Assets>);
+        if (!isLocalAssetType && !isCloudAssetType) {
             continue;
         }
-        if (localVal != local.end() && cloudVal == cloud.end()) {
-            // Local exists, cloud not exists: mark local assets as delete
-            if (!IsDataContainField<Assets>(field.colName, local) && !IsDataContainField<Asset>(field.colName, local)) {
-                continue;
-            }
-            HandleAssetFieldCloudNoneExist(field, local, localVal->second, assetsMap);
+        if (isLocalAssetType && !isCloudAssetType) {
+            // Local exists, cloud not exists: merge local to cloud
+            HandleAssetFieldCloudNoneExist(field, localVal->second, cloud);
             continue;
         }
-        if (localVal == local.end() && cloudVal != cloud.end()) {
+        if (!isLocalAssetType && isCloudAssetType) {
             // Local not exists, cloud exists: mark cloud assets as insert
-            if (!IsDataContainField<Assets>(field.colName, cloud) && !IsDataContainField<Asset>(field.colName, cloud)) {
-                continue;
-            }
-            HandleAssetFieldLocalNoneExist(field, cloud, cloudVal->second, assetsMap);
+            HandleAssetFieldLocalNoneExist(field, cloudVal->second, cloud, assetsMap);
             continue;
         }
         // Both local and cloud exist: compare and resolve conflicts based on modifyTime
@@ -844,31 +854,28 @@ bool CloudSyncTagAssets::TagDownloadAssetsTimeFirstInner(const AssetRecordInfo &
     return isNeedKeepFlag;
 }
 
-void CloudSyncTagAssets::HandleAssetFieldCloudNoneExist(const Field &field, const VBucket &local, const Type &localType,
-    std::map<std::string, Assets> &assetsMap)
+void CloudSyncTagAssets::HandleAssetFieldCloudNoneExist(const Field &field, const Type &localType, VBucket &cloud)
 {
-    if (IsDataContainField<Assets>(field.colName, local)) {
-        Assets assetsToDelete = MarkAssetsAsDelete(std::get<Assets>(localType));
-        if (!assetsToDelete.empty()) {
-            assetsMap[field.colName] = assetsToDelete;
-        }
-    } else if (IsDataContainField<Asset>(field.colName, local)) {
-        Asset assetToDelete = MarkAssetAsDelete(std::get<Asset>(localType));
-        assetsMap[field.colName] = Assets{assetToDelete};
+    if (localType.index() == TYPE_INDEX<Assets>) {
+        cloud[field.colName] = std::get<Assets>(localType);
+    } else if (localType.index() == TYPE_INDEX<Asset>) {
+        cloud[field.colName] = std::get<Asset>(localType);
     }
 }
 
-void CloudSyncTagAssets::HandleAssetFieldLocalNoneExist(const Field &field, const VBucket &cloud, const Type &cloudType,
+void CloudSyncTagAssets::HandleAssetFieldLocalNoneExist(const Field &field, const Type &cloudType, VBucket &cloud,
     std::map<std::string, Assets> &assetsMap)
 {
     if (IsDataContainField<Assets>(field.colName, cloud)) {
         Assets assetsToInsert = MarkAssetsAsInsert(std::get<Assets>(cloudType));
         if (!assetsToInsert.empty()) {
             assetsMap[field.colName] = assetsToInsert;
+            cloud[field.colName] = assetsToInsert;
         }
     } else if (IsDataContainField<Asset>(field.colName, cloud)) {
         Asset assetToInsert = MarkAssetAsInsert(std::get<Asset>(cloudType));
         assetsMap[field.colName] = Assets{assetToInsert};
+        cloud[field.colName] = assetToInsert;
     }
 }
 
@@ -893,16 +900,21 @@ void CloudSyncTagAssets::MergeAssetWithId(VBucket &cloud, VBucket &local)
 
 void CloudSyncTagAssets::MergeAssetsWithIdInner(Assets &cloud, const Assets &local)
 {
-    for (auto &localAsset : local) {
+    Assets result;
+    result.reserve(local.size());
+    for (const auto &localAsset : local) {
         auto assetIt = std::find_if(cloud.begin(), cloud.end(),
             [&localAsset](const Asset &a) { return a.name == localAsset.name; });
         if (assetIt != cloud.end()) {
-            auto id = assetIt->assetId;
-            AssetOperationUtils::CopyAsset(localAsset, *assetIt);
-            assetIt->assetId = id;
+            Asset merged;
+            AssetOperationUtils::CopyAsset(localAsset, merged);
+            merged.assetId = assetIt->assetId;
+            result.push_back(std::move(merged));
+        } else {
+            result.push_back(localAsset);
         }
     }
-    cloud = local;
+    cloud = std::move(result);
 }
 
 void CloudSyncTagAssets::MergeAssetWithIdInner(Asset &cloud, const Asset &local)

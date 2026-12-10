@@ -136,7 +136,7 @@ void AssetOperationUtils::FilterDeleteAsset(VBucket &record)
         }
     }
     if (filterCount > 0) {
-        LOGW("[AssetOperationUtils] Filter %d asset", filterCount);
+        LOGW("[AssetOperationUtils] %d asset", filterCount);
     }
 }
 

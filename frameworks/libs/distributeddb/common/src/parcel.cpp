@@ -152,7 +152,7 @@ uint32_t Parcel::ReadVectorChar(std::vector<uint8_t>& val)
 int Parcel::WriteString(const std::string &inVal)
 {
     if (inVal.size() > INT32_MAX) {
-        LOGE("[WriteString] Invalid string, size:%zu.", inVal.size());
+        LOGE("Invalid string, size:%zu.", inVal.size());
         isError_ = true;
         return -E_PARSE_FAIL;
     }
@@ -163,7 +163,7 @@ int Parcel::WriteString(const std::string &inVal)
     uint64_t stepLen = sizeof(uint32_t) + static_cast<uint64_t>(inVal.size());
     len = HostToNet(len);
     if (stepLen > INT32_MAX || parcelLen_ + BYTE_8_ALIGN(stepLen) > totalLen_) {
-        LOGE("[WriteString] stepLen:%" PRIu64 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, stepLen, totalLen_,
+        LOGE("write string stepLen:%" PRIu64 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, stepLen, totalLen_,
             parcelLen_);
         isError_ = true;
         return -E_PARSE_FAIL;
@@ -173,7 +173,7 @@ int Parcel::WriteString(const std::string &inVal)
     }
     errno_t errCode = memcpy_s(bufPtr_, totalLen_ - parcelLen_, &len, sizeof(uint32_t));
     if (errCode != EOK) {
-        LOGE("[WriteString] bufPtr:%d, totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufPtr_ != nullptr, totalLen_,
+        LOGE("write string bufPtr:%d, totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufPtr_ != nullptr, totalLen_,
             parcelLen_);
         isError_ = true;
         return -E_SECUREC_ERROR;
@@ -186,7 +186,7 @@ int Parcel::WriteString(const std::string &inVal)
     }
     errCode = memcpy_s(bufPtr_, totalLen_ - parcelLen_ - sizeof(uint32_t), inVal.c_str(), inVal.size());
     if (errCode != EOK) {
-        LOGE("[WriteString] totalLen:%" PRIu64 ", parcelLen:%" PRIu64 ", inVal.size:%zu.",
+        LOGE("totalLen:%" PRIu64 ", parcelLen:%" PRIu64 ", inVal.size:%zu.",
             totalLen_, parcelLen_, inVal.size());
         isError_ = true;
         return -E_SECUREC_ERROR;
@@ -203,7 +203,7 @@ uint32_t Parcel::ReadString(std::string &outVal)
         return 0;
     }
     if (bufPtr_ == nullptr || parcelLen_ + sizeof(uint32_t) > totalLen_) {
-        LOGE("[ReadString] bufPtr:%d, totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufPtr_ != nullptr, totalLen_,
+        LOGE("read string bufPtr:%d, totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufPtr_ != nullptr, totalLen_,
             parcelLen_);
         isError_ = true;
         return 0;
@@ -212,7 +212,7 @@ uint32_t Parcel::ReadString(std::string &outVal)
     len = NetToHost(len);
     uint64_t stepLen = static_cast<uint64_t>(len) + sizeof(uint32_t);
     if (stepLen > INT32_MAX || parcelLen_ + BYTE_8_ALIGN(stepLen) > totalLen_) {
-        LOGE("[ReadString] stepLen:%" PRIu64 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, stepLen, totalLen_,
+        LOGE("read string stepLen:%" PRIu64 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, stepLen, totalLen_,
             parcelLen_);
         isError_ = true;
         return 0;
@@ -235,38 +235,38 @@ int Parcel::WriteMultiVerCommit(const MultiVerCommitNode &commit)
 {
     int errCode = WriteVectorChar(commit.commitId);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write commitId err!");
+        LOGE("write single commit commitId err!");
         isError_ = true;
         return errCode;
     }
     errCode = WriteVectorChar(commit.leftParent);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write leftParent err!");
+        LOGE("write single commit leftParent err!");
         return errCode;
     }
     errCode = WriteVectorChar(commit.rightParent);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write rightParent err!");
+        LOGE("write single commit rightParent err!");
         return errCode;
     }
     errCode = WriteUInt64(commit.timestamp);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write timestamp err!");
+        LOGE("write single commit timestamp err!");
         return errCode;
     }
     errCode = WriteUInt64(commit.version);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write version err!");
+        LOGE("write single commit version err!");
         return errCode;
     }
     errCode = WriteUInt64(commit.isLocal);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write isLocal err!");
+        LOGE("write single commit isLocal err!");
         return errCode;
     }
     errCode = WriteString(commit.deviceInfo);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write deviceInfo err!");
+        LOGE("write single commit deviceInfo err!");
     }
     return errCode;
 }
@@ -294,44 +294,44 @@ int Parcel::WriteMultiVerCommits(const std::vector<MultiVerCommitNode> &commits)
     uint64_t len = commits.size();
     int errCode = WriteUInt64(len);
     if (errCode != E_OK) {
-        LOGE("Parcel::WriteMultiVerCommit write len err!");
+        LOGE("write commits len err!");
         isError_ = true;
         return errCode;
     }
     for (auto &iter : commits) {
         errCode = WriteVectorChar(iter.commitId);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write commitId err!");
+            LOGE("write commits commitId err!");
             return errCode;
         }
         errCode = WriteVectorChar(iter.leftParent);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write leftParent err!");
+            LOGE("write commits leftParent err!");
             return errCode;
         }
         errCode = WriteVectorChar(iter.rightParent);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write rightParent err!");
+            LOGE("write commits rightParent err!");
             return errCode;
         }
         errCode = WriteUInt64(iter.timestamp);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write timestamp err!");
+            LOGE("write commits timestamp err!");
             return errCode;
         }
         errCode = WriteUInt64(iter.version);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write version err!");
+            LOGE("write commits version err!");
             return errCode;
         }
         errCode = WriteUInt64(iter.isLocal);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write isLocal err!");
+            LOGE("write commits isLocal err!");
             return errCode;
         }
         errCode = WriteString(iter.deviceInfo);
         if (errCode != E_OK) {
-            LOGE("Parcel::WriteMultiVerCommit write deviceInfo err!");
+            LOGE("write commits deviceInfo err!");
             return errCode;
         }
         EightByteAlign();
@@ -350,7 +350,7 @@ uint32_t Parcel::ReadMultiVerCommits(std::vector<MultiVerCommitNode> &commits)
     }
     if (size > DBConstant::MAX_COMMIT_SIZE) {
         isError_ = true;
-        LOGE("Parcel::ReadMultiVerCommits commits size too large: %" PRIu64, size);
+        LOGE("read commits size too large: %" PRIu64, size);
         return 0;
     }
     for (uint64_t i = 0; i < size; i++) {
@@ -379,7 +379,7 @@ uint32_t Parcel::ReadMultiVerCommits(std::vector<MultiVerCommitNode> &commits)
 int Parcel::WriteBlob(const char *buffer, uint32_t bufLen)
 {
     if (buffer == nullptr) {
-        LOGE("[WriteBlob] Invalid buffer.");
+        LOGE("write blob invalid buffer.");
         isError_ = true;
         return -E_INVALID_ARGS;
     }
@@ -387,14 +387,14 @@ int Parcel::WriteBlob(const char *buffer, uint32_t bufLen)
         return -E_PARSE_FAIL;
     }
     if (parcelLen_ + bufLen > totalLen_) {
-        LOGE("[WriteBlob] bufLen:%" PRIu32 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufLen, totalLen_, parcelLen_);
+        LOGE("write blob bufLen:%" PRIu32 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufLen, totalLen_, parcelLen_);
         isError_ = true;
         return -E_PARSE_FAIL;
     }
     uint32_t leftLen = static_cast<uint32_t>(totalLen_ - parcelLen_);
     int errCode = memcpy_s(bufPtr_, leftLen, buffer, bufLen);
     if (errCode != EOK) {
-        LOGE("[WriteBlob] leftLen:%" PRIu32 ", bufLen:%" PRIu32, leftLen, bufLen);
+        LOGE("leftLen:%" PRIu32 ", bufLen:%" PRIu32, leftLen, bufLen);
         isError_ = true;
         return -E_SECUREC_ERROR;
     }
@@ -406,7 +406,7 @@ int Parcel::WriteBlob(const char *buffer, uint32_t bufLen)
 uint32_t Parcel::ReadBlob(char *buffer, uint32_t bufLen)
 {
     if (buffer == nullptr) {
-        LOGE("[ReadBlob] Invalid buffer.");
+        LOGE("read blob invalid buffer.");
         isError_ = true;
         return 0;
     }
@@ -415,13 +415,13 @@ uint32_t Parcel::ReadBlob(char *buffer, uint32_t bufLen)
     }
     uint32_t leftLen = static_cast<uint32_t>(totalLen_ - parcelLen_);
     if (parcelLen_ + bufLen > totalLen_) {
-        LOGE("[ReadBlob] bufLen:%" PRIu32 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufLen, totalLen_, parcelLen_);
+        LOGE("read blob bufLen:%" PRIu32 ", totalLen:%" PRIu64 ", parcelLen:%" PRIu64, bufLen, totalLen_, parcelLen_);
         isError_ = true;
         return 0;
     }
     int errCode = memcpy_s(buffer, bufLen, bufPtr_, bufLen);
     if (errCode != EOK) {
-        LOGE("[ReadBlob] bufLen:%u", bufLen);
+        LOGE("read blob bufLen:%u", bufLen);
         isError_ = true;
         return 0;
     }
@@ -474,13 +474,13 @@ uint32_t Parcel::GetVectorCharLen(const std::vector<uint8_t> &data)
 uint32_t Parcel::GetStringLen(const std::string &data)
 {
     if (data.size() > INT32_MAX) {
-        LOGE("GetStringLen data size is too large");
+        LOGE("data size is too large");
         return 0;
     }
     uint64_t len = sizeof(uint32_t) + static_cast<uint64_t>(data.size());
     len = BYTE_8_ALIGN(len);
     if (len > INT32_MAX) {
-        LOGE("GetStringLen byte 8 align len is too large");
+        LOGE("byte 8 align len is too large");
         return 0;
     }
     return static_cast<uint32_t>(len);
@@ -529,7 +529,7 @@ uint32_t Parcel::GetMultiVerCommitsLen(const std::vector<MultiVerCommitNode> &co
 void Parcel::EightByteAlign()
 {
     if (IsError()) {
-        LOGE("EightByteAlign already error");
+        LOGE("eight byte align already error");
         return;
     }
     if (BYTE_8_ALIGN(parcelLen_) > totalLen_) {

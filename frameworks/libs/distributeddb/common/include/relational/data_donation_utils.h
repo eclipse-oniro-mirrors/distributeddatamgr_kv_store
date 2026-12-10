@@ -15,17 +15,27 @@
 #ifndef DATA_DONATION_UTILS_H
 #define DATA_DONATION_UTILS_H
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE)
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "matrix_file.h"
+#include "sqlite3sym.h"
+#include "store_types.h"
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include <unordered_set>
 
 #include "cloud/cloud_store_types.h"
 #include "data_donation_types.h"
 #include "data_donation_schema.h"
-#include "matrix_file.h"
-#include "sqlite3sym.h"
+#endif
 
 namespace DistributedDB {
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 struct DonateDataCursor {
     uint64_t cursor = 0;
     int64_t cloudOpType = 0;
@@ -36,6 +46,8 @@ struct DonateDataField {
     std::vector<int> colType;
     std::vector<uint32_t> opType;
     std::pair<int, uint64_t> binlogCursor;
+    // Foreign key value extracted from binlog DELETE records (old row value), empty for other operations.
+    std::string foreignValue;
 };
 
 struct BinlogChangedData {
@@ -56,9 +68,18 @@ constexpr struct {
     {SQLITE_UPDATE, static_cast<int64_t>(SubDataOpType::OP_UPDATE)},
     {SQLITE_DELETE, static_cast<int64_t>(SubDataOpType::OP_DELETE)},
 };
+#endif
 
 class DataDonationUtils {
 public:
+    static int SetTrackerMatrixInfo(sqlite3 *db, const MatrixFileInfo &info);
+    static int UnsetTrackerMatrixInfo(sqlite3 *db);
+    static int FindMatrixFileInfo(const std::string &hashFileName, MatrixFileInfo &fileInfo);
+    static std::pair<int, std::shared_ptr<MatrixFile>> MmapMatrixFile(const std::string &path);
+    static int UpdateMatrixFile(const MatrixFileInfo &fileInfo, const std::vector<std::string> &changedData,
+        const MatrixFileUpdateConfig &config);
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     static int GenerateQuerySql(sqlite3* db, DataDonationSchema &schema,
         std::unordered_map<std::string, BinlogChangedData> &changedDatas,
         std::unordered_map<std::string, std::string> &sqls);
@@ -69,12 +90,6 @@ public:
     static std::string GetFieldName(const std::string &tableName, const std::string &columnName);
 
     static void SetDataChangedObserver(sqlite3 *db);
-    static int SetTrackerMatrixInfo(sqlite3 *db, const MatrixFileInfo &info);
-    static int UnsetTrackerMatrixInfo(sqlite3 *db);
-    static int FindMatrixFileInfo(const std::string &hashFileName, MatrixFileInfo &fileInfo);
-    static std::pair<int, std::shared_ptr<MatrixFile>> MmapMatrixFile(const std::string &path);
-    static int UpdateMatrixFile(const MatrixFileInfo &fileInfo, const std::vector<std::string> &changedData,
-        const MatrixFileUpdateConfig &config);
 
     static int MapCloudOpType(int opType, uint32_t &cloudOpType);
 
@@ -126,7 +141,16 @@ public:
         const std::string &binlogDirPath, uint64_t &mtime, uint64_t &size);
     static constexpr const char *DATA_DONATION_SCHEMA_FILE = "data_donation_schema.json";
     static constexpr const char *DATA_NOTIFY_SCHEMA_FILE = "notify_schema.json";
+#endif
 private:
+    static std::vector<uint64_t> GetMatrixTableIndexs(const MatrixFileInfo &matrixFileInfo,
+        const std::vector<std::string> &changedData, const MatrixFileUpdateConfig &config);
+
+    static bool IsFilePathValid(const std::string &path);
+
+    static bool GetDbFileName(sqlite3 *db, std::string &fileName);
+
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     static std::string JoinPrimaryKey(const std::vector<DonateDataField> &changedData);
 
     static std::string BuildWhereClause(const std::string &tableName, const BinlogChangedData &changedData);
@@ -136,14 +160,7 @@ private:
 
     static std::string GetSelectFieldName(const std::string &tableName, const std::string &columnName);
 
-    static std::vector<uint64_t> GetMatrixTableIndexs(const MatrixFileInfo &matrixFileInfo,
-        const std::vector<std::string> &changedData, const MatrixFileUpdateConfig &config);
-
-    static bool IsFilePathValid(const std::string &path);
-
     static void DataChangedObserver(const char *dbPath, char *tableName);
-
-    static bool GetDbFileName(sqlite3 *db, std::string &fileName);
 
     static std::string GenerateSqlByTableName(const std::string &tableName,
         const DataDonationSchema::DdRelationsPath &path, const BinlogChangedData &changedData);
@@ -151,11 +168,13 @@ private:
     static BinlogChangedData *EnsureTableInChangedDatas(DataDonationSchema &schema,
         std::unordered_map<std::string, BinlogChangedData> &changedDatas, const std::string &tableName);
 
-    static void ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &pkColumn,
+    static std::string GetChildForeignKeyColumn(DataDonationSchema &schema, const std::string &tableName);
+
+    static void ExtractPkValueFromRow(const BinlogSearchResult &row, const std::string &fkColumn,
         uint32_t cloudOpType, const std::pair<int, uint64_t> &batchCursor, BinlogChangedData &changedData);
 
     static int GetTableAndColumnName(const JsonObject &jsonValue, std::string &tableName, std::string &columnName);
-    
+
     static int InitNewTableEntry(MonitorTableCol &table, const std::string &tableName, const std::string &columnName);
 
     static int TryAddColumnToTable(MonitorTableCol &table, const std::string &columnName);
@@ -199,9 +218,9 @@ private:
 
     static constexpr const char *ROWID_HWM_FILE = "subscribe_rowid_hwm.json";
     static constexpr size_t QUERY_BINLOG_LOG_MAX_LEN = 240;
+#endif
 };
 
 }
-#endif  // RELATIONAL_STORE
+#endif  // defined(RELATIONAL_STORE)
 #endif  // DATA_DONATION_UTILS_H
-

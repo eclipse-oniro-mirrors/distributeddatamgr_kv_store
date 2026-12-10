@@ -23,7 +23,7 @@
 #include "db_types.h"
 #include "unique_queue.h"
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 namespace DistributedDB {
 
 // Generic variable-length data structure
@@ -143,5 +143,5 @@ struct DdCursor {
 };
 
 }  // namespace DistributedDB
-#endif  // RELATIONAL_STORE
+#endif  // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #endif  // DATA_DONATION_TYPES_H

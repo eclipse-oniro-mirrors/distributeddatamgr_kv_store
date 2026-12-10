@@ -43,6 +43,14 @@ using namespace DistributedDB;
 namespace {
 constexpr const char *TABLE_NAME = "TestTable";
 
+// assert the error detail keeps the not-set default: detailCode 0 and empty message, shared by
+// the proxy interfaces that must keep the detail unset when the cloud db or loader is absent
+void ExpectDetailNotSet(const ErrorDetail &detail)
+{
+    EXPECT_EQ(detail.detailCode, 0u);
+    EXPECT_TRUE(detail.errorMessage.empty());
+}
+
 const Asset ASSET_FOR_DETAIL = { .version = 1,
     .name = "Phone",
     .assetId = "1",
@@ -201,14 +209,6 @@ CloudSyncBatch BuildOneRecordBatch()
     extend[CloudDbConstant::DELETE_FIELD] = false; // insert extends must not carry a gid
     batch.extend.push_back(extend);
     return batch;
-}
-
-// assert the error detail keeps the not-set default: detailCode 0 and empty message, shared by
-// the proxy interfaces that must keep the detail unset when the cloud db or loader is absent
-void ExpectDetailNotSet(const ErrorDetail &detail)
-{
-    EXPECT_EQ(detail.detailCode, 0u);
-    EXPECT_TRUE(detail.errorMessage.empty());
 }
 }
 

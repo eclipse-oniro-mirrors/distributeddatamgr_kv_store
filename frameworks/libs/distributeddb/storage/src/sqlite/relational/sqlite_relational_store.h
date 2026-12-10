@@ -83,8 +83,10 @@ public:
 
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
         DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut);
+#endif
 
     int CleanTrackerData(const std::string &tableName, int64_t cursor);
 
@@ -100,11 +102,11 @@ public:
 
     int SetTableMode(DistributedTableMode tableMode);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetSubscribeSchema(const SubscribeSchema &schema);
 
     int SetTrackerMatrixInfo(const MatrixFileInfo &info);
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
     int PrepareAndSetCloudDbSchema(const DataBaseSchema &schema);
 
     int32_t GetCloudSyncTaskCount();
@@ -156,9 +158,11 @@ public:
 
     int SetProperty(const Property &property);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetBinlogEnabled(bool enabled, const std::string &binlogDirPath = "");
 
     int SetSubscribeCursor(const DBSubscribeCursor &cursorIn);
+#endif
 
     void StopAllBackgroundTask(TaskType type);
 protected:
@@ -166,6 +170,7 @@ protected:
 
     // 1 store 1 connection
     void DecreaseConnectionCounter(uint64_t connectionId);
+    bool CheckMetadataTableNeeded() const;
     int CheckDBMode();
     int GetSchemaFromMeta(RelationalSchemaObject &schema);
     int CheckTableModeFromMeta(DistributedTableMode mode, bool isUnSet);
@@ -269,11 +274,13 @@ protected:
     int RemoveExceptDeviceDataInner(
         const std::map<std::string, std::vector<std::string>> &tableMap, int64_t &changedRows);
 #endif
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetBinlogEnabled(bool enabled, bool isExternal, const std::string &binlogDirPath) const;
 
     int ApplyBinlogToAllDatabases(bool enabled, const std::string &binlogDirPath) const;
 
     void UpdateBinlogState(bool enabled, const std::string &binlogDirPath);
+#endif
     // use for sync Interactive
     std::shared_ptr<SyncAbleEngine> syncAbleEngine_ = nullptr; // For storage operate sync function
     // use ref obj same as kv
@@ -287,9 +294,11 @@ protected:
 
     mutable std::mutex initalMutex_;
     bool isInitialized_ = false;
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     mutable std::mutex binlogMutex_;
     bool isBinlogEnabled_ = false;
     std::string binlogDirPath_;
+#endif
 
     // lifeCycle
     std::mutex lifeCycleMutex_;

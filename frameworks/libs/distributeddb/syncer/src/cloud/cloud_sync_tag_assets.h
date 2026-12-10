@@ -67,9 +67,8 @@ public:
 private:
     static bool TagDownloadAssetsTimeFirstInner(const AssetRecordInfo &info, VBucket &local, VBucket &cloud,
         std::map<std::string, Assets> &assetsMap);
-    static void HandleAssetFieldCloudNoneExist(const Field &field, const VBucket &local, const Type &localType,
-        std::map<std::string, Assets> &assetsMap);
-    static void HandleAssetFieldLocalNoneExist(const Field &field, const VBucket &cloud, const Type &cloudType,
+    static void HandleAssetFieldCloudNoneExist(const Field &field, const Type &localType, VBucket &cloud);
+    static void HandleAssetFieldLocalNoneExist(const Field &field, const Type &cloudType, VBucket &cloud,
         std::map<std::string, Assets> &assetsMap);
     static void TagDownloadAssetsTempPathInner(const AssetRecordInfo &info, VBucket &local, VBucket &cloud,
         std::map<std::string, Assets> &assetsMap);

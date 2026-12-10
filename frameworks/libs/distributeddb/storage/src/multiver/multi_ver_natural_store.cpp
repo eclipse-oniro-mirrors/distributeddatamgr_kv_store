@@ -111,7 +111,7 @@ namespace {
         block.version = version;
         int errCode = E_OK;
     #ifdef SQLITE_HAS_CODEC
-        errCode = CRYPT_EAL_RandBytes(block.tag, sizeof(block.tag));
+        errCode = CRYPT_EAL_Randbytes(block.tag, sizeof(block.tag));
         if (errCode != E_OK) {
             return errCode;
         }
@@ -168,7 +168,7 @@ namespace {
         block.version = version;
 
         if (isChangeTag) {
-            errCode = CRYPT_EAL_RandBytes(block.tag, sizeof(block.tag));
+            errCode = CRYPT_EAL_Randbytes(block.tag, sizeof(block.tag));
             if (errCode != E_OK) {
                 goto END;
             }

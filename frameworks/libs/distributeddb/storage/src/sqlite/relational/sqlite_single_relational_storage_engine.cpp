@@ -19,7 +19,9 @@
 
 #include "db_common.h"
 #include "db_errno.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_utils.h"
+#endif
 #include "log_table_manager_factory.h"
 #include "res_finalizer.h"
 #include "runtime_context.h"
@@ -666,6 +668,7 @@ int SQLiteSingleRelationalStorageEngine::ExecuteSql(const SqlCondition &conditio
     return errCode;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleRelationalStorageEngine::QuerySubscribeOutput(
     const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
 {
@@ -694,6 +697,7 @@ int SQLiteSingleRelationalStorageEngine::QuerySubscribeOutput(
     }
     return errCode;
 }
+#endif
 
 static int CheckReference(const std::vector<TableReferenceProperty> &tableReferenceProperty,
     const RelationalSchemaObject &schema)
@@ -797,6 +801,7 @@ int SQLiteSingleRelationalStorageEngine::CleanTrackerData(const std::string &tab
     return errCode;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleRelationalStorageEngine::SetSubscribeCursor(const DBSubscribeCursor &cursorIn)
 {
     if (cursorIn.queryType == SubQueryType::GET_ALL) {
@@ -843,7 +848,6 @@ int SQLiteSingleRelationalStorageEngine::SetSubscribeCursor(const DBSubscribeCur
     return errCode;
 }
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleRelationalStorageEngine::UpgradeSharedTable(const DataBaseSchema &cloudSchema,
     const std::vector<std::string> &deleteTableNames, const std::map<std::string, std::vector<Field>> &updateTableNames,
     const std::map<std::string, std::string> &alterTableNames)
@@ -1868,6 +1872,7 @@ int SQLiteSingleRelationalStorageEngine::CheckTableExists(const std::string &tab
     return handle->CheckTableExists(tableName, isCreated);
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 void SQLiteSingleRelationalStorageEngine::SetBinlogDirPath(const std::string &path)
 {
     std::lock_guard<std::mutex> autoLock(donationCacheMutex_);
@@ -1944,5 +1949,6 @@ int SQLiteSingleRelationalStorageEngine::SetTrackerMatrixInfo(const MatrixFileIn
     });
     return handle->SetTrackerMatrixInfo(info);
 }
+#endif
 }
 #endif

@@ -21,6 +21,7 @@
 #include "data_donation_schema.h"
 #include "db_types.h"
 
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 namespace DistributedDB {
 
 class DataDonationSqlGenerator {
@@ -53,4 +54,5 @@ private:
 
 } // namespace DistributedDB
 
+#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #endif // DATA_DONATION_SQL_GENERATOR_H

@@ -1230,8 +1230,7 @@ void SqliteQueryHelper::AppendCloudQuery(bool isCloudForcePush, bool isCompensat
         }
     }
     if (isCloudForcePush) {
-        sql += " (b.flag & " + forcePushIgnoreBit + " != " + forcePushIgnoreBit + ") AND (b.flag & " +
-            archivedBit + " != " + archivedBit + ")";
+        sql += " (b.flag & " + forcePushIgnoreBit + " != " + forcePushIgnoreBit + ")";
     } else {
         sql += "(b.flag & " + localBit + " = " + localBit + ")";
         if (!isCompensatedTask) {
@@ -1239,6 +1238,7 @@ void SqliteQueryHelper::AppendCloudQuery(bool isCloudForcePush, bool isCompensat
             sql += " AND (b.flag & " + uploadFinishedBit + " != " + uploadFinishedBit + ")";
         }
     }
+    sql += " AND (b.flag & " + archivedBit + " != " + archivedBit + ")";
     sql += " AND (b.flag & " + logicDeleteBit + " != " + logicDeleteBit +
         ") AND (b.cloud_gid != '' or"; // actually, b.cloud_gid will not be null.
     sql += " (b.cloud_gid == '' and (b.flag & " + deleteBit + " = 0)))) ";

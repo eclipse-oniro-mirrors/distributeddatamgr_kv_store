@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "distributeddb_tools_unit_test.h"
+#include "distributeddb_data_generate_unit_test.h"
 #include "relational_sync_able_storage.h"
 #include "sqlite_single_relational_storage_engine.h"
 #include "sqlite_relational_store_connection.h"
@@ -226,5 +227,44 @@ HWTEST_F(DistributedDBRelationalSyncableStorageTest, FuncExceptionTest002, TestS
     EXPECT_EQ(SQLiteRelationalUtils::CheckDistributedSchemaValid({}, {}, false, executor.get()), -E_NOT_FOUND);
     int32_t localCount = 0;
     EXPECT_EQ(executor->GetFlagIsLocalCount("tableName", localCount), -E_INVALID_DB);
+}
+
+/**
+ * @tc.name: FilterRepeatDefineTest001
+ * @tc.desc: Test FilterRepeatDefine deduplicates repeated fields within a TableSyncPolicy (keep last).
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRelationalSyncableStorageTest, FilterRepeatDefineTest001, TestSize.Level1)
+{
+    DistributedSchema schema;
+    schema.version = 1;
+    DistributedTable table;
+    table.tableName = "STUDENT";
+    schema.tables.push_back(table);
+
+    TableSyncPolicy policy;
+    policy.tableName = "STUDENT";
+    FieldSyncPolicy nameFirst;
+    nameFirst.colName = "name";
+    nameFirst.equalConstraints.push_back({false, false}); // notNull=false, hasDefault=false
+    FieldSyncPolicy nameLast;
+    nameLast.colName = "name";
+    nameLast.equalConstraints.push_back({true, true}); // notNull=true, hasDefault=true (last wins)
+    FieldSyncPolicy ageField;
+    ageField.colName = "age";
+    ageField.equalConstraints.push_back({false, false});
+    policy.fieldSyncPolicies = {nameFirst, nameLast, ageField};
+    schema.tableSyncPolicies.push_back(policy);
+
+    DistributedSchema filtered = SQLiteRelationalUtils::FilterRepeatDefine(schema);
+    ASSERT_EQ(filtered.tableSyncPolicies.size(), 1u);
+    const auto &outPolicy = filtered.tableSyncPolicies[0];
+    ASSERT_EQ(outPolicy.fieldSyncPolicies.size(), 2u); // "name"(last) + "age", first "name" removed
+    EXPECT_EQ(outPolicy.fieldSyncPolicies[0].colName, "name");
+    ASSERT_EQ(outPolicy.fieldSyncPolicies[0].equalConstraints.size(), 1u);
+    EXPECT_EQ(outPolicy.fieldSyncPolicies[0].equalConstraints[0].notNull, true); // last config kept
+    EXPECT_EQ(outPolicy.fieldSyncPolicies[1].colName, "age");
 }
 #endif // RELATIONAL_STORE

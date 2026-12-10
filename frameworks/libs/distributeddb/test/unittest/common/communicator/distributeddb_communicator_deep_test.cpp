@@ -1526,7 +1526,7 @@ void TriggerSendMsg(const std::shared_ptr<CommunicatorAggregator> &aggregator, c
  * @tc.type: FUNC
  * @tc.author: zqq
  */
-HWTEST_F(DistributedDBCommunicatorDeepTest, SendFailed001, TestSize.Level0)
+HWTEST_F(DistributedDBCommunicatorDeepTest, SendFailed001, TestSize.Level4)
 {
     std::condition_variable cv;
     std::mutex endMutex;

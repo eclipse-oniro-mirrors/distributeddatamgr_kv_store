@@ -24,8 +24,6 @@
 
 #include "db_errno.h"
 #include "db_common.h"
-#include "db_constant.h"
-#include "value_hash_calc.h"
 #include "data_compression.h"
 #include "distributeddb_data_generate_unit_test.h"
 #include "kvdb_manager.h"
@@ -40,6 +38,7 @@
 #include "task_queue.h"
 #include "time_tick_monitor.h"
 #include "user_change_monitor.h"
+#include "value_hash_calc.h"
 #include "relational_store_instance.h"
 #include "relationaldb_properties.h"
 #include "schema_utils.h"

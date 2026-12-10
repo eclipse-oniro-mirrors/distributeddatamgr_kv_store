@@ -18,7 +18,9 @@
 #include <utility>
 
 #include "cloud/cloud_storage_utils.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_utils.h"
+#endif
 
 namespace DistributedDB {
 void SQLiteRelationalStore::StopAllBackgroundTask(TaskType type)
@@ -258,9 +260,15 @@ int SQLiteRelationalStore::GetTargetDevices(const std::string &localDeviceId,
     return errCode;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteRelationalStore::SetBinlogEnabled(bool enabled, const std::string &binlogDirPath)
 {
     std::lock_guard<std::mutex> lock(initalMutex_);
+    if (enabled && !binlogDirPath.empty() && binlogDirPath.front() != DBConstant::SEPARATOR) {
+        LOGE("[RelationalStore][SetBinlogEnabled] binlog dir path must be absolute, dir:%s",
+            DBCommon::StringMiddleMasking(binlogDirPath).c_str());
+        return -E_INVALID_ARGS;
+    }
     if (isBinlogEnabled_ == enabled) {
         if (!enabled || binlogDirPath_ == binlogDirPath) {
             return E_OK;
@@ -365,6 +373,7 @@ int SQLiteRelationalStore::QuerySubscribeOutput(
     }
     return sqliteStorageEngine_->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
 }
+#endif // USE_DISTRIBUTEDDB_CLOUD
 
 void SQLiteRelationalStore::CleanDirtyLogIfNeed(const std::string &tableName) const
 {

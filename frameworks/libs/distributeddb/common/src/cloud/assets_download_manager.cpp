@@ -81,7 +81,7 @@ std::pair<int, NotificationChain::Listener*> AssetsDownloadManager::BeginDownloa
         notificationChain->RegisterListener(DOWNLOAD_FINISH_EVENT, finishAction, finalizeAction, errCode);
     RefObject::DecObjRef(notificationChain);
     if (errCode != E_OK) {
-        LOGW("[AssetsDownloadManager] Register listener failed %d", errCode);
+        LOGW("[AssetsDownloadManager] listener failed %d", errCode);
     } else {
         errCode = -E_MAX_LIMITS;
     }

@@ -11,8 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import("//build/ohos.gni")
-import("distributeddb.gni")
 import("//foundation/distributeddatamgr/kv_store/kv_store_deps.gni")
+import("distributeddb.gni")
 
 config("distrdb_config") {
   visibility = [ ":*" ]
@@ -73,8 +73,7 @@ config("distrdb_config") {
   if (kv_store_device) {
     defines += [ "USE_DISTRIBUTEDDB_DEVICE" ]
   }
-  if (is_ohos && !is_arkui_x &&
-      defined(global_parts_info) &&
+  if (is_ohos && !is_arkui_x && defined(global_parts_info) &&
       defined(global_parts_info.thirdparty_openhitls)) {
     USE_HITLS_GN = global_parts_info.thirdparty_openhitls
   }
@@ -117,6 +116,9 @@ ohos_shared_library("distributeddb") {
   if (kv_store_cloud) {
     sources += distributeddb_cloud_src
   }
+  if (kv_store_device) {
+    sources += distributeddb_device_src
+  }
 
   configs = [ ":distrdb_config" ]
   public_configs = [ ":distrdb_public_config" ]
@@ -146,28 +148,23 @@ ohos_shared_library("distributeddb") {
   deps += deps_hitrace_meter
 
   external_deps = [
-    "c_utils:utils",
     "bounds_checking_function:libsec_shared",
+    "c_utils:utils",
     "jsoncpp:jsoncpp",
-    "zlib:shared_libz",
     "sqlite:sqlite",
+    "zlib:shared_libz",
   ]
-  if (is_ohos && !is_arkui_x &&
-      defined(global_parts_info) &&
+  if (is_ohos && !is_arkui_x && defined(global_parts_info) &&
       defined(global_parts_info.thirdparty_openhitls)) {
     USE_HITLS_GN = global_parts_info.thirdparty_openhitls
   }
   if (USE_HITLS_GN) {
-    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+    external_deps += [
+      "openhitls:openhitls_bsl",
+      "openhitls:openhitls_crypto",
+    ]
   } else {
     external_deps += [ "openssl:libcrypto_shared" ]
-  }
-  if (is_ohos && is_standard_system && !is_arkui_x &&
-      defined(global_parts_info) &&
-      defined(global_parts_info.resourceschedule_qos_manager)) {
-    external_deps += [ "qos_manager:pi_mutex" ]
-  } else {
-    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
   }
   external_deps += external_deps_hilog
   external_deps += external_deps_hisysevent
@@ -186,7 +183,10 @@ config("tokenizer_config") {
     "$tokenizer_path/sqlite_adapter/include",
     "$tokenizer_path/sqlite_adapter/src",
   ]
-  defines = [ "HARMONY_OS" ]
+  defines = [
+    "HARMONY_OS",
+    "USE_HITLS",
+  ]
 }
 
 config("tokenizer_public_config") {
@@ -223,8 +223,8 @@ ohos_shared_library("customtokenizer") {
   deps += deps_hilog
 
   external_deps = [
-    "c_utils:utils",
     "bounds_checking_function:libsec_shared",
+    "c_utils:utils",
     "sqlite:sqlite",
   ]
   external_deps += external_deps_hilog
@@ -293,8 +293,7 @@ config("distributeddb_client_config") {
   if (kv_store_device) {
     defines += [ "USE_DISTRIBUTEDDB_DEVICE" ]
   }
-  if (is_ohos && !is_arkui_x &&
-      defined(global_parts_info) &&
+  if (is_ohos && !is_arkui_x && defined(global_parts_info) &&
       defined(global_parts_info.thirdparty_openhitls)) {
     USE_HITLS_GN = global_parts_info.thirdparty_openhitls
   }
@@ -342,28 +341,23 @@ ohos_shared_library("distributeddb_client") {
   deps += deps_hilog
 
   external_deps = [
+    "bounds_checking_function:libsec_shared",
     "cJSON:cjson",
     "c_utils:utils",
-    "bounds_checking_function:libsec_shared",
     "jsoncpp:jsoncpp",
     "sqlite:sqlite",
   ]
-  if (is_ohos && !is_arkui_x &&
-      defined(global_parts_info) &&
+  if (is_ohos && !is_arkui_x && defined(global_parts_info) &&
       defined(global_parts_info.thirdparty_openhitls)) {
     USE_HITLS_GN = global_parts_info.thirdparty_openhitls
   }
   if (USE_HITLS_GN) {
-    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+    external_deps += [
+      "openhitls:openhitls_bsl",
+      "openhitls:openhitls_crypto",
+    ]
   } else {
     external_deps += [ "openssl:libcrypto_shared" ]
-  }
-  if (is_ohos && is_standard_system && !is_arkui_x &&
-      defined(global_parts_info) &&
-      defined(global_parts_info.resourceschedule_qos_manager)) {
-    external_deps += [ "qos_manager:pi_mutex" ]
-  } else {
-    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
   }
   external_deps += external_deps_hilog
 

@@ -1299,7 +1299,7 @@ HWTEST_F(DistributedDBCloudCheckSyncTest, CloudSyncTest012, TestSize.Level1)
  * @tc.require:
  * @tc.author: tankaisheng
  */
-HWTEST_F(DistributedDBCloudCheckSyncTest, CloudSyncTest013, TestSize.Level0)
+HWTEST_F(DistributedDBCloudCheckSyncTest, CloudSyncTest013, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. insert 1 record to user table
@@ -3432,6 +3432,81 @@ HWTEST_F(DistributedDBCloudCheckSyncTest, RDBQueryUploadModeSyncTest008, TestSiz
     BlockQuerySyncWithOption(delegate_, g_actualDBStatus, option, NOT_SUPPORT);
     int64_t expectCount = 10;
     CheckCloudTableCount(tableName_, expectCount);
+}
+
+/**
+ * @tc.name: AsyncDownloadAssetsWithQuery001
+ * @tc.desc: Test async download assets with partial field query should return NOT_SUPPORT.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudCheckSyncTest, AsyncDownloadAssetsWithQuery001, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. async download assets with partial field query (From with conditions) and
+     * priorityTask should fail.
+     * @tc.expected: step1. NOT_SUPPORT.
+     */
+    CloudSyncOption option;
+    Query query = Query::Select().From(tableName_).EqualTo("id", "0");
+    PrepareOption(option, query, true);
+    option.asyncDownloadAssets = true;
+    ASSERT_EQ(delegate_->Sync(option, nullptr), NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step2. async download assets with partial field query and custom push mode should fail.
+     * @tc.expected: step2. NOT_SUPPORT.
+     */
+    CloudSyncOption option2;
+    Query query2 = Query::Select().From(tableName_).EqualTo("id", "0");
+    PrepareOption(option2, query2, false);
+    option2.mode = SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    option2.asyncDownloadAssets = true;
+    ASSERT_EQ(delegate_->Sync(option2, nullptr), NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: CustomSyncCompatibility001
+ * @tc.desc: Test custom sync mode compatibility: custom+compensatedSyncOnly and custom+merge are not supported.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudCheckSyncTest, CustomSyncCompatibility001, TestSize.Level0)
+{
+    /**
+     * @tc.steps:step1. custom push + compensatedSyncOnly should return NOT_SUPPORT.
+     * @tc.expected: step1. NOT_SUPPORT.
+     */
+    CloudSyncOption option;
+    Query query = Query::Select().FromTable({ tableName_ });
+    PrepareOption(option, query, false, true);
+    option.mode = SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    ASSERT_EQ(delegate_->Sync(option, nullptr), NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step2. custom pull + compensatedSyncOnly should return NOT_SUPPORT.
+     * @tc.expected: step2. NOT_SUPPORT.
+     */
+    option.mode = SYNC_MODE_CLOUD_CUSTOM_PULL;
+    ASSERT_EQ(delegate_->Sync(option, nullptr), NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step3. custom push + merge=true should return NOT_SUPPORT.
+     * @tc.expected: step3. NOT_SUPPORT.
+     */
+    option.compensatedSyncOnly = false;
+    option.merge = true;
+    option.mode = SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    ASSERT_EQ(delegate_->Sync(option, nullptr), NOT_SUPPORT);
+
+    /**
+     * @tc.steps:step4. custom pull + merge=true should return NOT_SUPPORT.
+     * @tc.expected: step4. NOT_SUPPORT.
+     */
+    option.mode = SYNC_MODE_CLOUD_CUSTOM_PULL;
+    ASSERT_EQ(delegate_->Sync(option, nullptr), NOT_SUPPORT);
 }
 }
 #endif

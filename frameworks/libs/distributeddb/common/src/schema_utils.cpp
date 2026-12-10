@@ -89,12 +89,12 @@ int SchemaUtils::SplitSchemaAttribute(const std::string &inAttrString, std::vect
     for (size_t i = 0; i < inAttrString.size(); i++) {
         int id = MakeTrans(inAttrString, i);
         if (id < 0) {
-            LOGD("Split Schema Attribute err, Contains unrecognized content [%c]", inAttrString[i]);
+            LOGD("Schema err, Contains unrecognized content [%c]", inAttrString[i]);
             return -E_SCHEMA_PARSE_FAIL;
         }
         state = STATE_TRANSFER[state][id];
         if (state < 0) {
-            LOGD("Split Schema Attribute err, err state [%d]", state);
+            LOGD("split schema attribute unrecognized err, state [%d]", state);
             return -E_SCHEMA_PARSE_FAIL;
         }
         switch (state) {
@@ -118,7 +118,7 @@ int SchemaUtils::SplitSchemaAttribute(const std::string &inAttrString, std::vect
     }
     // Only these states are legal, The meaning of the state can be seen in the matrix STATE_TRANSFER explanation
     if (!(state == 1 || state == 3 || state == 7)) { // 1 is state; 3 is state; 7 is state;
-        LOGD("Split Schema Attribute err, err state [%d]", state);
+        LOGD("split schema attribute err, state [%d]", state);
         return -E_SCHEMA_PARSE_FAIL;
     }
     return E_OK;
@@ -382,7 +382,7 @@ int SchemaUtils::ParseAndCheckFieldPath(const std::string &inPathString, FieldPa
     bool hasPrefix = false;
     int errCode = CheckDollarDotPrefix(tempInPathString, hasPrefix);
     if (errCode != E_OK) {
-        LOGE("CheckDollarDotPrefix Fail.");
+        LOGE("check dollar dot prefix fail.");
         return errCode;
     }
 
@@ -406,13 +406,13 @@ int SchemaUtils::ParseAndCheckFieldPath(const std::string &inPathString, FieldPa
     }
 
     if (outPath.size() > SchemaConstant::SCHEMA_FEILD_PATH_DEPTH_MAX) {
-        LOGE("Parse Schema Index  depth illegality!");
+        LOGE("Schema Index depth illegality!");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     for (const auto &iter : outPath) {
         if (CheckFieldName(iter) != E_OK) {
-            LOGE("Parse Schema Index field illegality!");
+            LOGE("Schema Index field illegality!");
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
