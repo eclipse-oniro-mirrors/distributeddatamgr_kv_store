@@ -453,4 +453,47 @@ HWTEST_F(DistributedDBJsonPrecheckUnitTest, BuildObj004, TestSize.Level0)
     EXPECT_EQ(validOriObj.InsertField({"field3"}, insertVal, false), E_OK);
     EXPECT_EQ(validOriObj.InsertField({"field1"}, insertVal), -E_JSON_INSERT_PATH_EXIST);
 }
+
+/**
+ * @tc.name: GetObjectArrayByFieldPath001
+ * @tc.desc: Test GetObjectArrayByFieldPath isIgnore overload: missing path is ignored and returns
+ *           E_OK when isIgnore is true, while other error branches are unaffected.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBJsonPrecheckUnitTest, GetObjectArrayByFieldPath001, TestSize.Level1)
+{
+    std::string json = R"({"array_field":[{"inner1":"v1"},{"inner2":"v2"}],"obj_field":{}})";
+    JsonObject obj;
+    ASSERT_EQ(obj.Parse(json), E_OK);
+    std::vector<JsonObject> outArray;
+
+    /**
+     * @tc.steps: step1. Query a non-existent path with isIgnore=true.
+     * @tc.expected: step1. Return E_OK and outArray stays empty.
+     */
+    EXPECT_EQ(obj.GetObjectArrayByFieldPath({"not_exist"}, true, outArray), E_OK);
+    EXPECT_TRUE(outArray.empty());
+
+    /**
+     * @tc.steps: step2. Query a non-existent path with isIgnore=false (and legacy overload).
+     * @tc.expected: step2. Return -E_INVALID_PATH.
+     */
+    EXPECT_EQ(obj.GetObjectArrayByFieldPath({"not_exist"}, false, outArray), -E_INVALID_PATH);
+    EXPECT_EQ(obj.GetObjectArrayByFieldPath({"not_exist"}, outArray), -E_INVALID_PATH);
+
+    /**
+     * @tc.steps: step3. Query an existing array with isIgnore=true.
+     * @tc.expected: step3. Return E_OK and outArray contains both elements.
+     */
+    EXPECT_EQ(obj.GetObjectArrayByFieldPath({"array_field"}, true, outArray), E_OK);
+    ASSERT_EQ(outArray.size(), static_cast<size_t>(2)); // 2 is array element num
+
+    /**
+     * @tc.steps: step4. Query a non-array node with isIgnore=true (ignore only affects path errors).
+     * @tc.expected: step4. Return -E_NOT_PERMIT.
+     */
+    EXPECT_EQ(obj.GetObjectArrayByFieldPath({"obj_field"}, true, outArray), -E_NOT_PERMIT);
+}
 #endif

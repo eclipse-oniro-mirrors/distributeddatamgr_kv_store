@@ -1309,6 +1309,63 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest022, TestSize.Level0)
 }
 
 /**
+ * @tc.name: CloudDBProxyTest023
+ * @tc.desc: Test CloudSyncUtils helpers added for dup local pk notify and no-primary-key table,
+ *           plus OpType mapping of INTEGRATE and logic-delete rejection of custom sync mode.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest023, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. OpType INTEGRATE/ONLY_UPDATE_GID should map to OP_UPDATE.
+     * @tc.expected: step1. Both return ChangeType::OP_UPDATE.
+     */
+    CloudSyncUtils utilsObj;
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::INTEGRATE), ChangeType::OP_UPDATE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::UPDATE), ChangeType::OP_UPDATE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::DELETE), ChangeType::OP_DELETE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::INSERT), ChangeType::OP_INSERT);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::NOT_HANDLE), ChangeType::OP_BUTT);
+
+    /**
+     * @tc.steps: step2. Check IsUseDupLocalPkForNotify boundary and IsCustomSyncMode.
+     * @tc.expected: step2. Return true only when dup local pk count is positive.
+     */
+    EXPECT_FALSE(CloudSyncUtils::IsUseDupLocalPkForNotify(0));
+    EXPECT_TRUE(CloudSyncUtils::IsUseDupLocalPkForNotify(1));
+    EXPECT_TRUE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH));
+    EXPECT_TRUE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL));
+    EXPECT_FALSE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_MERGE));
+
+    /**
+     * @tc.steps: step3. Check IsNoPrimaryKeyTable with/without primary field.
+     * @tc.expected: step3. Return true only when no field is primary.
+     */
+    TableSchema noPkSchema;
+    noPkSchema.name = "no_pk_table";
+    noPkSchema.fields = {{"col1", TYPE_INDEX<std::string>}, {"col2", TYPE_INDEX<int64_t>}};
+    EXPECT_TRUE(CloudSyncUtils::IsNoPrimaryKeyTable(noPkSchema));
+
+    TableSchema pkSchema;
+    pkSchema.name = "pk_table";
+    pkSchema.fields = {{"id", TYPE_INDEX<int64_t>, true}, {"col1", TYPE_INDEX<std::string>}};
+    EXPECT_FALSE(CloudSyncUtils::IsNoPrimaryKeyTable(pkSchema));
+
+    /**
+     * @tc.steps: step4. Custom sync mode with logic delete enabled should be rejected.
+     * @tc.expected: step4. Return -E_NOT_SUPPORT.
+     */
+    CloudSyncOption option;
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, true), -E_NOT_SUPPORT);
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, true), -E_NOT_SUPPORT);
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, false), E_OK);
+}
+
+/**
  * @tc.name: StorageProxy001
  * @tc.desc: Test expired cursor in storage proxy
  * @tc.type: FUNC

@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include "cloud_db_constant.h"
 #include "cloud_db_types.h"
 #include "db_common.h"
 #include "db_constant.h"
@@ -807,5 +808,202 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, TrackerTableRepair003, TestSize
     });
     EXPECT_TRUE(callbackInvoked);
     EXPECT_TRUE(capturedExistNullCursorLog);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest007
+ * @tc.desc: Test CheckTableSyncPoliciesValid validates tableSyncPolicies at engine layer, including
+ *           table-not-in-DB, field-not-exist, sync-field-rejected and valid policy (cache/DB paths).
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest007, TestSize.Level0)
+{
+    RelationalSchemaObject schemaObj;
+    DistributedSchema schema;
+    std::map<std::string, TableInfo, CaseInsensitiveComparator> emptyCache;
+    TableSyncPolicy policy;
+    policy.tableName = "worker1";
+    FieldSyncPolicy fieldPolicy;
+    fieldPolicy.colName = "name";
+
+    /**
+     * @tc.steps: step1. Policy references a table which is neither in cache nor in DB.
+     * @tc.expected: step1. Return -E_SCHEMA_MISMATCH.
+     */
+    TableSyncPolicy notExistTablePolicy;
+    notExistTablePolicy.tableName = "NotExistTable";
+    notExistTablePolicy.fieldSyncPolicies.push_back(fieldPolicy);
+    schema.tableSyncPolicies.push_back(notExistTablePolicy);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(schemaObj, schema, g_db, emptyCache),
+        -E_SCHEMA_MISMATCH);
+    schema.tableSyncPolicies.clear();
+
+    /**
+     * @tc.steps: step2. Policy table exists in DB (cache miss, analyze from DB) but field not exist.
+     * @tc.expected: step2. Return -E_SCHEMA_MISMATCH.
+     */
+    FieldSyncPolicy notExistFieldPolicy;
+    notExistFieldPolicy.colName = "NotExistField";
+    policy.fieldSyncPolicies.push_back(notExistFieldPolicy);
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(schemaObj, schema, g_db, emptyCache),
+        -E_SCHEMA_MISMATCH);
+    schema.tableSyncPolicies.clear();
+
+    /**
+     * @tc.steps: step3. Policy field exists in table but is a p2p sync field in schemaObj.
+     * @tc.expected: step3. Return -E_SCHEMA_MISMATCH.
+     */
+    DistributedTable distTable;
+    distTable.tableName = "worker1";
+    DistributedField syncField;
+    syncField.colName = "name";
+    syncField.isP2pSync = true;
+    distTable.fields.push_back(syncField);
+    DistributedSchema objSchema;
+    objSchema.tables.push_back(distTable);
+    schemaObj.SetDistributedSchema(objSchema);
+    policy.fieldSyncPolicies.clear();
+    policy.fieldSyncPolicies.push_back(fieldPolicy);
+    schema.tableSyncPolicies.push_back(policy);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(schemaObj, schema, g_db, emptyCache),
+        -E_SCHEMA_MISMATCH);
+
+    /**
+     * @tc.steps: step4. Valid policy on non-sync field, cache miss path (table analyzed from DB).
+     * @tc.expected: step4. Return E_OK.
+     */
+    syncField.isP2pSync = false;
+    DistributedSchema validObjSchema;
+    validObjSchema.tables.push_back(distTable);
+    RelationalSchemaObject validSchemaObj;
+    validSchemaObj.SetDistributedSchema(validObjSchema);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, emptyCache), E_OK);
+
+    /**
+     * @tc.steps: step5. Valid policy, cache hit path (table taken from tableInfoCache).
+     * @tc.expected: step5. Return E_OK.
+     */
+    TableInfo workerInfo;
+    ASSERT_EQ(SQLiteUtils::AnalysisSchema(g_db, "worker1", workerInfo), E_OK);
+    std::map<std::string, TableInfo, CaseInsensitiveComparator> cache;
+    cache["worker1"] = workerInfo;
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, cache), E_OK);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest008
+ * @tc.desc: Test UpdateConflictColumn/BindConflictFields error branches and normal conflict update,
+ *           including no-dup-check-column early return, missing/empty gid and DB update verification.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest008, TestSize.Level0)
+{
+    const std::string tableName = "book1";
+    const std::string logTable = DBCommon::GetLogTableName(tableName);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "CREATE TABLE IF NOT EXISTS book1(id INT PRIMARY KEY,"
+        "name TEXT);"), E_OK);
+
+    /**
+     * @tc.steps: step1. Schema without dupCheckCol field, early return without touching DB.
+     * @tc.expected: step1. Return E_OK.
+     */
+    TableSchema noDupSchema;
+    noDupSchema.name = tableName;
+    noDupSchema.fields = {{"id", TYPE_INDEX<int64_t>}, {"name", TYPE_INDEX<std::string>}};
+    VBucket vBucket;
+    EXPECT_EQ(SQLiteRelationalUtils::UpdateConflictColumn(g_db, vBucket, noDupSchema,
+        SQLiteRelationalUtils::BindConflictFields), E_OK);
+
+    /**
+     * @tc.steps: step2. Schema with dupCheckCol field but vBucket has no gid.
+     * @tc.expected: step2. Return -E_NOT_FOUND.
+     */
+    TableSchema bookSchema;
+    bookSchema.name = tableName;
+    bookSchema.fields = {{"id", TYPE_INDEX<int64_t>},
+        {"name", TYPE_INDEX<std::string>, false, true, true}}; // name is dup check column
+    EXPECT_EQ(SQLiteRelationalUtils::UpdateConflictColumn(g_db, vBucket, bookSchema,
+        SQLiteRelationalUtils::BindConflictFields), -E_NOT_FOUND);
+
+    /**
+     * @tc.steps: step3. vBucket carries an empty gid string.
+     * @tc.expected: step3. Return -E_CLOUD_ERROR.
+     */
+    vBucket.insert_or_assign(CloudDbConstant::GID_FIELD, std::string(""));
+    EXPECT_EQ(SQLiteRelationalUtils::UpdateConflictColumn(g_db, vBucket, bookSchema,
+        SQLiteRelationalUtils::BindConflictFields), -E_CLOUD_ERROR);
+
+    /**
+     * @tc.steps: step4. Prepare log entry with gid and local row, then update conflict column.
+     * @tc.expected: step4. Return E_OK and local column is updated by gid.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "INSERT INTO book1(id, name) VALUES (1, 'oldName');"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "CREATE TABLE IF NOT EXISTS " + logTable +
+        "(data_key INT NOT NULL, cloud_gid TEXT);"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "INSERT INTO " + logTable +
+        "(data_key, cloud_gid) VALUES (1, 'gid1');"), E_OK);
+    vBucket.insert_or_assign(CloudDbConstant::GID_FIELD, std::string("gid1"));
+    vBucket.insert_or_assign("name", std::string("newName"));
+    EXPECT_EQ(SQLiteRelationalUtils::UpdateConflictColumn(g_db, vBucket, bookSchema,
+        SQLiteRelationalUtils::BindConflictFields), E_OK);
+    sqlite3_stmt *queryStmt = nullptr;
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT name FROM book1 WHERE id = 1;", queryStmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(queryStmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    EXPECT_EQ(std::string(reinterpret_cast<const char *>(sqlite3_column_text(queryStmt, 0))), "newName");
+    int errCode = E_OK;
+    SQLiteUtils::ResetStatement(queryStmt, true, errCode);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest009
+ * @tc.desc: Test BindConflictFields returns error for missing non-nullable field, and
+ *           GetLocalPkByStatement extracts local primary key values into DataInfoWithLog.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest009, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. Call BindConflictFields with a non-nullable field absent from vBucket.
+     * @tc.expected: step1. Return -E_CLOUD_ERROR.
+     */
+    std::vector<Field> fields = {{"name", TYPE_INDEX<std::string>, false, false, true}};
+    sqlite3_stmt *stmt = nullptr;
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "INSERT INTO worker1(id, name) VALUES (?, ?);", stmt), E_OK);
+    VBucket emptyBucket;
+    EXPECT_EQ(SQLiteRelationalUtils::BindConflictFields(emptyBucket, fields, stmt, 0), -E_CLOUD_ERROR);
+    int errCode = E_OK;
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+
+    /**
+     * @tc.steps: step1.1. Call BindConflictFields with a nullable field absent from vBucket.
+     * @tc.expected: step1.1. Return E_OK (binds null for the nullable field).
+     */
+    std::vector<Field> nullableFields = {{"name", TYPE_INDEX<std::string>, false, true, true}};
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "INSERT INTO worker1(id, name) VALUES (?, ?);", stmt), E_OK);
+    EXPECT_EQ(SQLiteRelationalUtils::BindConflictFields(emptyBucket, nullableFields, stmt, 0), E_OK);
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+
+    /**
+     * @tc.steps: step2. Insert a row into worker1 and select its primary key via GetLocalPkByStatement.
+     * @tc.expected: step2. Return E_OK and dupLocalPkValues contains the pk column value.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "INSERT INTO worker1(id, name) VALUES (1, 'lihua');"), E_OK);
+    sqlite3_stmt *pkStmt = nullptr;
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT id FROM worker1 WHERE id = 1;", pkStmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(pkStmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    DataInfoWithLog dataInfo;
+    int stmtIndex = 0;
+    EXPECT_EQ(SQLiteRelationalUtils::GetLocalPkByStatement(pkStmt, {"id"}, stmtIndex, dataInfo), E_OK);
+    EXPECT_EQ(stmtIndex, 1); // 1 means one pk column consumed
+    ASSERT_NE(dataInfo.dupLocalPkValues.find("id"), dataInfo.dupLocalPkValues.end());
+    EXPECT_EQ(std::get<int64_t>(dataInfo.dupLocalPkValues["id"]), 1L);
+    SQLiteUtils::ResetStatement(pkStmt, true, errCode);
 }
 }

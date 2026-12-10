@@ -1494,4 +1494,33 @@ HWTEST_F(DistributedDBCommonTest, HighByteInputValidation001, TestSize.Level1)
     EXPECT_EQ(SchemaUtils::CheckFieldName(mixedStr), -E_SCHEMA_PARSE_FAIL);
     EXPECT_EQ(SchemaUtils::CheckFieldName("legal_name1"), E_OK);
 }
+
+/**
+ * @tc.name: DbCommonStringHelper001
+ * @tc.desc: Test DBCommon::IsPrefix and DBCommon::IsSameWithoutOrder basic behaviors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, DbCommonStringHelper001, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Check IsPrefix with matching/mismatching prefix and boundary sizes.
+     * @tc.expected: step1. Return true only when source starts with the exact prefix.
+     */
+    EXPECT_TRUE(DBCommon::IsPrefix("#_gid_value", "#_"));
+    EXPECT_FALSE(DBCommon::IsPrefix("#_gid_value", "#_GID"));
+    EXPECT_FALSE(DBCommon::IsPrefix("#_", "#_gid_value"));
+    EXPECT_TRUE(DBCommon::IsPrefix("#_", "#_"));
+    EXPECT_TRUE(DBCommon::IsPrefix("same", ""));
+
+    /**
+     * @tc.steps: step2. Check IsSameWithoutOrder for order-insensitive vector comparison.
+     * @tc.expected: step2. Return true when same elements regardless of order, false otherwise.
+     */
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({"a", "b", "c"}, {"c", "a", "b"}));
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({"a"}, {"a"}));
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({}, {}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a", "b"}, {"a", "c"}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a", "a", "b"}, {"a", "b", "b"}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a"}, {"a", "a"}));
+}
 }
