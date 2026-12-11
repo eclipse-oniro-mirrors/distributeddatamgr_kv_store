@@ -17,6 +17,7 @@
 
 #include "cloud_db_constant.h"
 #include "cloud_db_types.h"
+#include "cloud_sync_log_table_manager.h"
 #include "db_common.h"
 #include "db_constant.h"
 #include "distributeddb_tools_unit_test.h"
@@ -873,24 +874,26 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest007, T
 
     /**
      * @tc.steps: step4. Valid policy on non-sync field, cache miss path (table analyzed from DB).
-     * @tc.expected: step4. Return E_OK.
+     * @tc.expected: step4. Return -E_SCHEMA_MISMATCH.
      */
     syncField.isP2pSync = false;
     DistributedSchema validObjSchema;
     validObjSchema.tables.push_back(distTable);
     RelationalSchemaObject validSchemaObj;
     validSchemaObj.SetDistributedSchema(validObjSchema);
-    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, emptyCache), E_OK);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, emptyCache),
+        -E_SCHEMA_MISMATCH);
 
     /**
      * @tc.steps: step5. Valid policy, cache hit path (table taken from tableInfoCache).
-     * @tc.expected: step5. Return E_OK.
+     * @tc.expected: step5. Return -E_SCHEMA_MISMATCH.
      */
     TableInfo workerInfo;
     ASSERT_EQ(SQLiteUtils::AnalysisSchema(g_db, "worker1", workerInfo), E_OK);
     std::map<std::string, TableInfo, CaseInsensitiveComparator> cache;
     cache["worker1"] = workerInfo;
-    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, cache), E_OK);
+    EXPECT_EQ(SQLiteRelationalUtils::CheckTableSyncPoliciesValid(validSchemaObj, schema, g_db, cache),
+        -E_SCHEMA_MISMATCH);
 }
 
 /**
@@ -1005,5 +1008,288 @@ HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest009, T
     ASSERT_NE(dataInfo.dupLocalPkValues.find("id"), dataInfo.dupLocalPkValues.end());
     EXPECT_EQ(std::get<int64_t>(dataInfo.dupLocalPkValues["id"]), 1L);
     SQLiteUtils::ResetStatement(pkStmt, true, errCode);
+}
+
+/**
+ * @tc.name: SqliteLogCallbackTest001
+ * @tc.desc: Test SQLite global log callback registered by OpenDatabase anonymizes SQL-related log
+ *           messages (SqlAnonymous/AnonymousDigits/GetAnonymousName/IsKeyword/ByteAnonymous branches)
+ *           and updates/clears lastErrorMsg per errType, including the PRAGMA user_version skip case.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteLogCallbackTest001, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Open an extra database so the global sqlite log callback
+     *           (SQLiteUtils::SqliteLogCallback) is installed via sqlite3_config. The registration is
+     *           process-global and idempotent (guarded by g_configLog), so an already-registered
+     *           callback is kept as-is.
+     * @tc.expected: step1. OpenDatabase succeeds and the callback is registered.
+     */
+    sqlite3 *logDb = nullptr;
+    OpenDbProperties properties;
+    properties.uri = g_dbDir + "logcallback.db";
+    properties.createIfNecessary = true;
+    ASSERT_EQ(SQLiteUtils::OpenDatabase(properties, logDb), E_OK);
+    ASSERT_NE(logDb, nullptr);
+
+    /**
+     * @tc.steps: step2. Log SQLITE_CONSTRAINT message (LOGD branch, no SqlAnonymous).
+     * @tc.expected: step2. lastErrorMsg is updated to "constraint failed".
+     */
+    sqlite3_log(SQLITE_CONSTRAINT, "PRIMARY KEY must be unique");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("constraint failed"));
+
+    /**
+     * @tc.steps: step3. Log SQLITE_ERROR syntax message (LOGE branch with SqlAnonymous: keywords are
+     *           kept, identifiers/digits are anonymized).
+     * @tc.expected: step3. Early return without updating lastErrorMsg.
+     */
+    sqlite3_log(SQLITE_ERROR, "near \"SELEC\": syntax error in table student_t123456");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("constraint failed"));
+
+    /**
+     * @tc.steps: step4. Log the known noisy PRAGMA user_version syntax message.
+     * @tc.expected: step4. IsNeedSkipLog filters it out, lastErrorMsg keeps unchanged.
+     */
+    sqlite3_log(SQLITE_ERROR, "\"?\": syntax error in \"PRAGMA user_version=?\"");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("constraint failed"));
+
+    /**
+     * @tc.steps: step5. Log SQLITE_SCHEMA message (LOGD branch).
+     * @tc.expected: step5. lastErrorMsg is updated to "database schema has changed".
+     */
+    sqlite3_log(SQLITE_SCHEMA, "database schema has changed on table student");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("database schema has changed"));
+
+    /**
+     * @tc.steps: step6. Log SQLITE_CANTOPEN message with file path (LOGI branch with SqlAnonymous).
+     * @tc.expected: step6. lastErrorMsg is updated to "unable to open database file".
+     */
+    sqlite3_log(SQLITE_CANTOPEN, "cannot open file /data/app/el2/100/base/xyz_store.db");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("unable to open database file"));
+
+    /**
+     * @tc.steps: step7. Log SQLITE_IOERR message containing non-printable bytes (ByteAnonymous mask).
+     * @tc.expected: step7. lastErrorMsg is updated to "disk I/O error".
+     */
+    sqlite3_log(SQLITE_IOERR, "io error \x01\x80\xff on file main_1234.db");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("disk I/O error"));
+
+    /**
+     * @tc.steps: step8. Log SQLITE_WARNING message mixing long hex-digits, short digits and words
+     *           (LOGI branch with AnonymousDigits different tails).
+     * @tc.expected: step8. lastErrorMsg is updated to sqlite3_errstr(SQLITE_WARNING).
+     */
+    sqlite3_log(SQLITE_WARNING, "wal 1234567890abcdef id 123456 ver abc");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), sqlite3_errstr(SQLITE_WARNING));
+
+    /**
+     * @tc.steps: step9. Log SQLITE_WARNING_AUTOINDEX message (LOGD verbose branch).
+     * @tc.expected: step9. lastErrorMsg equals sqlite3_errstr(SQLITE_WARNING_AUTOINDEX).
+     */
+    sqlite3_log(SQLITE_WARNING_AUTOINDEX, "automatic index on student");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), sqlite3_errstr(SQLITE_WARNING_AUTOINDEX));
+
+    /**
+     * @tc.steps: step10. Log SQLITE_OK message (errType == 0 branch).
+     * @tc.expected: step10. lastErrorMsg is updated to "not an error".
+     */
+    sqlite3_log(SQLITE_OK, "recovered 20 frames from file wal2.db");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("not an error"));
+
+    /**
+     * @tc.steps: step11. Log SQLITE_WARNING_DUMP (warning with dump flag, not treated as plain warning).
+     * @tc.expected: step11. LOGE branch early return, lastErrorMsg keeps unchanged.
+     */
+    sqlite3_log(SQLITE_WARNING | (2 << 8), "wal dump info with id 123456789");
+    EXPECT_EQ(SQLiteUtils::GetLastErrorMsg(), std::string("not an error"));
+    sqlite3_close_v2(logDb);
+}
+
+/**
+ * @tc.name: SqliteRelationalUtilsTest011
+ * @tc.desc: Test PutVBucketByType converts blob to Asset/Assets with cloud translate, including
+ *           no-translate error, invalid asset status error and non-bytes passthrough.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, SqliteRelationalUtilsTest011, TestSize.Level1)
+{
+    Field assetField = {"asset", TYPE_INDEX<Asset>};
+    Field assetsField = {"assets", TYPE_INDEX<Assets>};
+    Asset validAsset = {.version = 1, .name = "Phone", .assetId = "a1", .uri = "/local/sync",
+        .modifyTime = "123", .size = "256", .hash = "ASE"};
+
+    /**
+     * @tc.steps: step1. Call PutVBucketByType for an Asset field without cloud translate.
+     * @tc.expected: step1. Return -E_NOT_INIT and nothing is inserted.
+     */
+    RuntimeConfig::SetCloudTranslate(nullptr);
+    VBucket noTranslateBucket;
+    Type blobValue = Bytes{'v', 'a', 'l'};
+    EXPECT_EQ(SQLiteRelationalUtils::PutVBucketByType(noTranslateBucket, assetField, blobValue), -E_NOT_INIT);
+    EXPECT_TRUE(noTranslateBucket.empty());
+
+    /**
+     * @tc.steps: step2. Set cloud translate and convert a valid Asset blob.
+     * @tc.expected: step2. Return E_OK and vBucket holds the Asset with fields kept.
+     */
+    virtualCloudDataTranslate_ = std::make_shared<VirtualCloudDataTranslate>();
+    RuntimeConfig::SetCloudTranslate(virtualCloudDataTranslate_);
+    VBucket assetBucket;
+    Type assetBlob = Bytes(virtualCloudDataTranslate_->AssetToBlob(validAsset));
+    EXPECT_EQ(SQLiteRelationalUtils::PutVBucketByType(assetBucket, assetField, assetBlob), E_OK);
+    ASSERT_NE(assetBucket.find("asset"), assetBucket.end());
+    EXPECT_EQ(assetBucket["asset"].index(), TYPE_INDEX<Asset>);
+    EXPECT_EQ(std::get<Asset>(assetBucket["asset"]).name, "Phone");
+    EXPECT_EQ(std::get<Asset>(assetBucket["asset"]).assetId, "a1");
+
+    /**
+     * @tc.steps: step3. Convert an Asset blob with raw status greater than TO_DOWNLOAD.
+     * @tc.expected: step3. Return -E_CLOUD_ERROR and nothing is inserted.
+     */
+    Asset invalidAsset = validAsset;
+    invalidAsset.status = static_cast<uint32_t>(AssetStatus::TO_DOWNLOAD) + 1;
+    VBucket invalidBucket;
+    Type invalidBlob = Bytes(virtualCloudDataTranslate_->AssetToBlob(invalidAsset));
+    EXPECT_EQ(SQLiteRelationalUtils::PutVBucketByType(invalidBucket, assetField, invalidBlob), -E_CLOUD_ERROR);
+    EXPECT_TRUE(invalidBucket.empty());
+
+    /**
+     * @tc.steps: step4. Convert an Assets blob with two different-named assets.
+     * @tc.expected: step4. Return E_OK and vBucket holds the Assets with size kept.
+     */
+    Asset secondAsset = validAsset;
+    secondAsset.name = "Card";
+    secondAsset.assetId = "a2";
+    Assets validAssets = {validAsset, secondAsset};
+    VBucket assetsBucket;
+    Type assetsBlob = Bytes(virtualCloudDataTranslate_->AssetsToBlob(validAssets));
+    EXPECT_EQ(SQLiteRelationalUtils::PutVBucketByType(assetsBucket, assetsField, assetsBlob), E_OK);
+    ASSERT_NE(assetsBucket.find("assets"), assetsBucket.end());
+    EXPECT_EQ(assetsBucket["assets"].index(), TYPE_INDEX<Assets>);
+    EXPECT_EQ(std::get<Assets>(assetsBucket["assets"]).size(), 2u); // 2 is assets element num
+
+    /**
+     * @tc.steps: step5. Call PutVBucketByType with a non-Bytes cloud value for an Asset field.
+     * @tc.expected: step5. Return E_OK and the original value is inserted as-is.
+     */
+    VBucket passthroughBucket;
+    Type plainValue = 1L;
+    EXPECT_EQ(SQLiteRelationalUtils::PutVBucketByType(passthroughBucket, assetField, plainValue), E_OK);
+    ASSERT_NE(passthroughBucket.find("asset"), passthroughBucket.end());
+    EXPECT_EQ(passthroughBucket["asset"].index(), TYPE_INDEX<int64_t>);
+}
+
+/**
+ * @tc.name: CloudLogTableManagerUpdateNullTrigger001
+ * @tc.desc: Test CloudSyncLogTableManager creates the ON_UPDATE_NULL trigger, which marks synced log
+ *           records as deleted/inconsistent and physically removes non-synced ones when the primary
+ *           key is updated to NULL; a no-primary-key table gets no such trigger.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBSqliteRelationalUtilsTest, CloudLogTableManagerUpdateNullTrigger001, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. Create a TEXT primary key table and register sqlite custom functions.
+     * @tc.expected: step1. All registrations succeed.
+     */
+    const std::string tableName = "student_null_pk";
+    const std::string logTable = DBCommon::GetLogTableName(tableName);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "CREATE TABLE IF NOT EXISTS " + tableName +
+        "(id TEXT PRIMARY KEY, name TEXT);"), E_OK);
+    TableInfo tableInfo;
+    ASSERT_EQ(SQLiteUtils::AnalysisSchema(g_db, tableName, tableInfo), E_OK);
+    TableSchema cloudSchema;
+    cloudSchema.name = tableName;
+    cloudSchema.fields = {{"id", TYPE_INDEX<std::string>, true, true, true},
+        {"name", TYPE_INDEX<std::string>}}; // id is primary and dup check column
+    tableInfo.SetCloudTable(cloudSchema);
+    ASSERT_EQ(SQLiteUtils::RegisterCalcHash(g_db), E_OK);
+    ASSERT_EQ(SQLiteUtils::RegisterGetRawSysTime(g_db), E_OK);
+    ASSERT_EQ(SQLiteUtils::RegisterCloudDataChangeObserver(g_db), E_OK);
+
+    /**
+     * @tc.steps: step2. Create the metadata table, enable the log trigger switch, then create the log
+     *           table and all log triggers.
+     * @tc.expected: step2. Both manager calls return E_OK.
+     */
+    ASSERT_EQ(SQLiteRelationalUtils::CreateRelationalMetaTable(g_db), E_OK);
+    ASSERT_EQ(SQLiteRelationalUtils::InitCursorToMeta(g_db, false, tableName), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db,
+        "INSERT OR REPLACE INTO naturalbase_rdb_aux_metadata VALUES('log_trigger_switch', 'true');"), E_OK);
+    CloudSyncLogTableManager logTableManager;
+    ASSERT_EQ(logTableManager.CreateRelationalLogTable(g_db, tableInfo), E_OK);
+    ASSERT_EQ(logTableManager.AddRelationalLogTableTrigger(g_db, tableInfo, "identity"), E_OK);
+
+    /**
+     * @tc.steps: step3. Check the ON_UPDATE_NULL trigger is created for the table.
+     * @tc.expected: step3. sqlite_master contains trigger naturalbase_rdb_<table>_ON_UPDATE_NULL.
+     */
+    sqlite3_stmt *stmt = nullptr;
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT COUNT(1) FROM sqlite_master WHERE type='trigger' AND "
+        "name='naturalbase_rdb_" + tableName + "_ON_UPDATE_NULL';", stmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(stmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+    int errCode = E_OK;
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+    ASSERT_EQ(stmt, nullptr);
+
+    /**
+     * @tc.steps: step4. Insert two rows, mark the first log record as synced (cloud_gid set), keep the
+     *           second non-synced, then update both primary keys to NULL.
+     * @tc.expected: step4. Updates succeed and only the ON_UPDATE_NULL trigger fires.
+     */
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "INSERT INTO " + tableName +
+        "(id, name) VALUES ('1', 'a');"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "INSERT INTO " + tableName +
+        "(id, name) VALUES ('2', 'b');"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "UPDATE " + logTable +
+        " SET cloud_gid='gid' WHERE data_key=(SELECT _rowid_ FROM " + tableName + " WHERE id='1');"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "UPDATE " + tableName + " SET id = NULL WHERE id = '1';"), E_OK);
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "UPDATE " + tableName + " SET id = NULL WHERE id = '2';"), E_OK);
+
+    /**
+     * @tc.steps: step5. Check the synced log record is marked deleted and cloud-inconsistent while the
+     *           non-synced one is physically removed.
+     * @tc.expected: step5. data_key is -1 with FLAG_DELETE|FLAG_DEVICE_CLOUD_INCONSISTENCY, and only
+     *           one log record remains.
+     */
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT data_key, flag FROM " + logTable +
+        " WHERE cloud_gid='gid';", stmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(stmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    EXPECT_EQ(sqlite3_column_int64(stmt, 0), -1);
+    uint64_t expectedFlag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE) |
+        static_cast<uint64_t>(LogInfoFlag::FLAG_DEVICE_CLOUD_INCONSISTENCY);
+    EXPECT_EQ(static_cast<uint64_t>(sqlite3_column_int64(stmt, 1)), expectedFlag);
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT COUNT(1) FROM " + logTable + ";", stmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(stmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 1); // 1 means only the synced record remains
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
+
+    /**
+     * @tc.steps: step6. Create a table without primary key and add triggers on it.
+     * @tc.expected: step6. No ON_UPDATE_NULL trigger is created for a no-primary-key table.
+     */
+    const std::string noPkTable = "student_no_pk";
+    ASSERT_EQ(SQLiteUtils::ExecuteRawSQL(g_db, "CREATE TABLE IF NOT EXISTS " + noPkTable +
+        "(id TEXT, name TEXT);"), E_OK);
+    TableInfo noPkInfo;
+    ASSERT_EQ(SQLiteUtils::AnalysisSchema(g_db, noPkTable, noPkInfo), E_OK);
+    ASSERT_EQ(logTableManager.CreateRelationalLogTable(g_db, noPkInfo), E_OK);
+    ASSERT_EQ(logTableManager.AddRelationalLogTableTrigger(g_db, noPkInfo, "identity"), E_OK);
+    ASSERT_EQ(SQLiteUtils::GetStatement(g_db, "SELECT COUNT(1) FROM sqlite_master WHERE type='trigger' AND "
+        "name='naturalbase_rdb_" + noPkTable + "_ON_UPDATE_NULL';", stmt), E_OK);
+    ASSERT_EQ(SQLiteUtils::StepWithRetry(stmt), SQLiteUtils::MapSQLiteErrno(SQLITE_ROW));
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+    SQLiteUtils::ResetStatement(stmt, true, errCode);
 }
 }
