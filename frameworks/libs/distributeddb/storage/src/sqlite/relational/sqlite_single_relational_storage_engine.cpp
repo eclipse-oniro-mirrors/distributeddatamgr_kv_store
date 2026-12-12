@@ -236,7 +236,7 @@ int SQLiteSingleRelationalStorageEngine::CreateDistributedTable(const CreateDist
     tableInfo.SetCloudTable(param.cloudTable);
     bool isUpgraded = false;
     if (DBCommon::CaseInsensitiveCompare(tableInfo.GetTableName(), tableName)) {
-        LOGI("upgrade dtable.");
+        LOGD("upgrade dtable.");
         if (schema.GetTable(tableName).GetTableSyncType() != syncType) {
             LOGE("table sync type mismatch.");
             return -E_TYPE_MISMATCH;

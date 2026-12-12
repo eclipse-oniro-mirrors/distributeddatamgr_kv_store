@@ -30,6 +30,35 @@ std::shared_mutex Logger::logMutex;
 std::atomic<bool> Logger::instanceDestroyed{false};
 const std::string Logger::PRIVATE_TAG = "s{private}";
 
+namespace {
+std::atomic<bool> g_onceEventLogged[static_cast<size_t>(LogEvent::BUTT)] = {};
+}
+
+bool Logger::IsFirstLogEvent(LogEvent event)
+{
+    size_t index = static_cast<size_t>(event);
+    if (index >= static_cast<size_t>(LogEvent::BUTT)) {
+        return true; // Invalid event id, degrade to normal logging to avoid losing logs
+    }
+    bool expected = false;
+    return g_onceEventLogged[index].compare_exchange_strong(expected, true);
+}
+
+void Logger::LogOnce(LogEvent event, Level level, const std::string &tag, const char *func, int line,
+    const char *format, ...)
+{
+    if (format == nullptr) {
+        return;
+    }
+    if (!IsFirstLogEvent(event)) {
+        return;
+    }
+    va_list argList;
+    va_start(argList, format);
+    LogV(level, tag, func, line, format, argList);
+    va_end(argList);
+}
+
 class HiLogger : public Logger {
 public:
     void Print(Level level, const std::string &tag, const std::string &msg) override
@@ -92,11 +121,20 @@ void Logger::DeleteInstance()
 
 void Logger::Log(Level level, const std::string &tag, const char *func, int line, const char *format, ...)
 {
-    (void)func;
-    (void)line;
     if (format == nullptr) {
         return;
     }
+    va_list argList;
+    va_start(argList, format);
+    LogV(level, tag, func, line, format, argList);
+    va_end(argList);
+}
+
+void Logger::LogV(Level level, const std::string &tag, const char *func, int line, const char *format,
+    va_list argList)
+{
+    (void)func;
+    (void)line;
 
     // Early return if instance has been destroyed (e.g., during process shutdown)
     if (instanceDestroyed.load(std::memory_order_acquire)) {
@@ -104,8 +142,6 @@ void Logger::Log(Level level, const std::string &tag, const char *func, int line
     }
 
     static const int maxLogLength = 1024;
-    va_list argList;
-    va_start(argList, format);
     char logBuff[maxLogLength];
     std::string msg;
     std::string formatTemp;
@@ -116,7 +152,6 @@ void Logger::Log(Level level, const std::string &tag, const char *func, int line
     } else {
         msg = logBuff;
     }
-    va_end(argList);
 
     auto logger = GetInstance();
     if (logger != nullptr) {

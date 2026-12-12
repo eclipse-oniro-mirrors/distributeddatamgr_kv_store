@@ -368,8 +368,6 @@ int SQLiteSingleVerRelationalStorageExecutor::UpgradeDistributedTable(const Tabl
             DBCommon::StringMiddleMasking(tableName).c_str(), ret);
         return ret;
     }
-    LOGI("[UpgradeDistributedTable] table name is %s length is %zu, the dropped status is %d, errCode is %d",
-        DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size(), onceDropped, errCode);
     if (!onceDropped) {
         if (errCode == -E_RELATIONAL_TABLE_INCOMPATIBLE) {
             LOGE("[UpgradeDistributedTable] Not support with incompatible upgrade.");
@@ -385,6 +383,8 @@ int SQLiteSingleVerRelationalStorageExecutor::UpgradeDistributedTable(const Tabl
     }
 
     schemaChanged = true;
+    LOGI("table name is %s length is %zu, the dropped status is %d, errCode is %d",
+        DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size(), onceDropped, errCode);
     errCode = AlterAuxTableForUpgrade(tableInfo, newTableInfo);
     if (errCode != E_OK) {
         LOGE("[UpgradeDistributedTable] Alter aux table for upgrade failed. %d", errCode);

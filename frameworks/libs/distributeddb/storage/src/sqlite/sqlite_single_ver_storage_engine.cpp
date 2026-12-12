@@ -492,7 +492,7 @@ int SQLiteSingleVerStorageEngine::ExecuteMigrate()
         goto END;
     }
 
-    LOGD("[SqlSingleVerEngine] Current engineState [%u] executorState [%u], begin to executing singleVer db migrate!",
+    LOGW("[SqlSingleVerEngine] EngineState[%u] executorState[%u], begin to migrate!",
         static_cast<unsigned>(preState), static_cast<unsigned>(executorState_.load()));
     // has been attached, Mark start of migration and it can migrate data
     errCode = MigrateLocalData(handle);

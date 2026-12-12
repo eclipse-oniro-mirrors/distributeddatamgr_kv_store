@@ -99,7 +99,7 @@ DBStatus RelationalStoreDelegateImpl::RemoveDeviceTableDataInner(const ClearDevi
 
 DBStatus RelationalStoreDelegateImpl::CreateDistributedTableInner(const std::string &tableName, TableSyncType type)
 {
-    LOGI("[RDBDelegate] Create distributed table for [%s length[%u]], type[%d]",
+    LOGI("[RDBDelegate] Create dtable[n:%s l:%u t:%d]",
         DBCommon::StringMiddleMasking(tableName).c_str(), tableName.length(), static_cast<int>(type));
     std::string tag = std::string("[RDBDelegate] create distributed table for [")
         .append(DBCommon::StringMiddleMaskingWithLen(tableName)).append("]");
@@ -768,7 +768,6 @@ DBStatus RelationalStoreDelegateImpl::SetDistributedSchema(const DistributedSche
 #ifdef USE_DISTRIBUTEDDB_CLOUD
 DBStatus RelationalStoreDelegateImpl::StopTask(TaskType type)
 {
-    LOGW("[RDBDelegate] Stop task by user, type: %u", type);
     if (conn_ == nullptr) {
         LOGE("[RDBDelegate] Invalid connection for stop task.");
         return DB_ERROR;
@@ -782,7 +781,7 @@ DBStatus RelationalStoreDelegateImpl::StopTask(TaskType type)
         return TransferDBErrno(errCode);
     }
     errCode = conn_->StopTask(type);
-    LOGI("[RDBDelegate][StopTask] appId:%s, storeId:%s, taskType: %u, errCode:%d",
+    LOGI("[RDBDelegate] AID:%s SID:%s T:%u stop code:%d",
         DBCommon::StringMiddleMaskingWithLen(appId).c_str(), DBCommon::StringMiddleMaskingWithLen(storeId).c_str(),
         type, errCode);
     return TransferDBErrno(errCode);

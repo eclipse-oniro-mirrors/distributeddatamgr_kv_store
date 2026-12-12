@@ -229,6 +229,20 @@ bool IsNeedSkipLog(const unsigned int errType, const char *msg)
     return errType == SQLITE_ERROR && strstr(msg, "\"?\": syntax error in \"PRAGMA user_ve") != nullptr;
 }
 
+// Errors that are frequent and only logged in verbose mode
+bool IsVerboseLevelLog(const unsigned int errType, int err)
+{
+    return errType == 0 || errType == SQLITE_CONSTRAINT || errType == SQLITE_SCHEMA ||
+        errType == SQLITE_NOTICE || err == SQLITE_WARNING_AUTOINDEX;
+}
+
+// Errors that are printed at info level
+bool IsInfoLevelLog(const unsigned int errType, bool isWarningDump)
+{
+    return (errType == SQLITE_WARNING && !isWarningDump) ||
+        errType == SQLITE_IOERR || errType == SQLITE_CANTOPEN;
+}
+
 void SQLiteUtils::SqliteLogCallback(void *data, int err, const char *msg)
 {
     bool verboseLog = (data != nullptr);
@@ -239,13 +253,15 @@ void SQLiteUtils::SqliteLogCallback(void *data, int err, const char *msg)
     if (IsNeedSkipLog(errType, logMsg.c_str())) {
         return;
     }
-    if (errType == 0 || errType == SQLITE_CONSTRAINT || errType == SQLITE_SCHEMA ||
-        errType == SQLITE_NOTICE || err == SQLITE_WARNING_AUTOINDEX) {
+    if (errType == SQLITE_MISUSE) {
+        LOGD("[SQLite] Error[%d] sys[%d], msg: %s ", err, errno, SQLiteUtils::SqlAnonymous(logMsg).c_str());
+        return;
+    }
+    if (IsVerboseLevelLog(errType, err)) {
         if (verboseLog) {
             LOGD("[SQLite] Error[%d] sys[%d] %s ", err, errno, sqlite3_errstr(err));
         }
-    } else if ((errType == SQLITE_WARNING && !isWarningDump) ||
-        errType == SQLITE_IOERR || errType == SQLITE_CANTOPEN) {
+    } else if (IsInfoLevelLog(errType, isWarningDump)) {
         LOGI("[SQLite] Error[%d], sys[%d], %s, msg: %s ", err, errno,
             sqlite3_errstr(err), SQLiteUtils::SqlAnonymous(logMsg).c_str());
     } else {

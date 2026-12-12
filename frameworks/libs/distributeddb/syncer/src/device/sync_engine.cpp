@@ -101,7 +101,7 @@ int SyncEngine::Initialize(ISyncInterface *syncInterface, const std::shared_ptr<
     }
     metadata_ = metadata;
     isActive_ = true;
-    LOGI("[SyncEngine] Engine [%.3s] init ok", label_.c_str());
+    LOGI("[SyncEngine] init[%.3s] ok", label_.c_str());
     return E_OK;
 }
 
@@ -285,7 +285,7 @@ int SyncEngine::InitComunicator(const ISyncInterface *syncInterface)
     bool isSyncDualTupleMode = syncInterface->GetDbProperties().GetBoolProp(DBProperties::SYNC_DUAL_TUPLE_MODE, false);
     if (isSyncDualTupleMode) {
         std::vector<uint8_t> dualTuplelabel = syncInterface->GetDualTupleIdentifier();
-        LOGI("[SyncEngine] dual tuple mode, original identifier=%.3s, target identifier=%.3s", VEC_TO_STR(label),
+        LOGI("[SyncEngine] oid[%.3s] tid[%.3s]", VEC_TO_STR(label),
             VEC_TO_STR(dualTuplelabel));
         communicator_ = communicatorAggregator->AllocCommunicator(dualTuplelabel, errCode, GetUserId(syncInterface));
     } else {
