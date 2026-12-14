@@ -1595,6 +1595,10 @@ int SQLiteSingleVerRelationalStorageExecutor::FillCloudVersionForUpload(const st
     }
     int ret = E_OK;
     for (size_t i = 0; i < batchData.extend.size(); ++i) {
+        if (DBCommon::IsRecordAssetsSpaceInsufficient(batchData.extend[i])) {
+            // record is skipped by cloud space insufficient, keep local version unchanged
+            continue;
+        }
         errCode = BindUpdateVersionStatement(batchData.extend[i], batchData.hashKey[i], stmt);
         if (errCode != E_OK) {
             LOGE("bind update version stmt failed.");

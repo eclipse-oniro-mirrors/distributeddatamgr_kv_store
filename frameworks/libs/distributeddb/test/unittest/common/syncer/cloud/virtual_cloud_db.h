@@ -111,7 +111,7 @@ public:
 
     void SetCloudAssetSpaceInsufficient(bool isInsufficient);
 
-    void SetUploadRecordStatus(DBStatus status);
+    void SetUploadRecordStatus(DBStatus status, uint32_t times = 0);
 
     void ForkQueryAllGid(const std::function<DBStatus(const std::string &, VBucket &, std::vector<VBucket> &)> &func);
 
@@ -147,6 +147,8 @@ private:
 
     void AddAssetsIdInner(Assets &assets);
 
+    void HandleUploadError();
+
     std::atomic<bool> cloudError_ = false;
     std::atomic<bool> cloudNetworkError_ = false;
     std::atomic<bool> heartbeatError_ = false;
@@ -181,6 +183,7 @@ private:
     std::function<void(VBucket &)> insertCheckFunc_;
     std::function<DBStatus(VBucket &, std::vector<VBucket> &)> forkAfterQueryResult_;
     DBStatus uploadRecordStatus_ = OK;
+    uint32_t uploadErrorTimes_ = OK;
     std::function<DBStatus(const std::string &, VBucket &, std::vector<VBucket> &)> forkQueryAllGid_;
 };
 }
