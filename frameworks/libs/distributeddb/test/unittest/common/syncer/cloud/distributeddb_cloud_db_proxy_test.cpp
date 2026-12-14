@@ -1309,6 +1309,213 @@ HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest022, TestSize.Level0)
 }
 
 /**
+ * @tc.name: CloudDBProxyTest023
+ * @tc.desc: Test CloudSyncUtils helpers added for dup local pk notify and no-primary-key table,
+ *           plus OpType mapping of INTEGRATE and logic-delete rejection of custom sync mode.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest023, TestSize.Level0)
+{
+    /**
+     * @tc.steps: step1. OpType INTEGRATE/ONLY_UPDATE_GID should map to OP_UPDATE.
+     * @tc.expected: step1. Both return ChangeType::OP_UPDATE.
+     */
+    CloudSyncUtils utilsObj;
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::INTEGRATE), ChangeType::OP_UPDATE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::UPDATE), ChangeType::OP_UPDATE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::DELETE), ChangeType::OP_DELETE);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::INSERT), ChangeType::OP_INSERT);
+    EXPECT_EQ(utilsObj.OpTypeToChangeType(OpType::NOT_HANDLE), ChangeType::OP_BUTT);
+
+    /**
+     * @tc.steps: step2. Check IsUseDupLocalPkForNotify boundary and IsCustomSyncMode.
+     * @tc.expected: step2. Return true only when dup local pk count is positive.
+     */
+    EXPECT_FALSE(CloudSyncUtils::IsUseDupLocalPkForNotify(0));
+    EXPECT_TRUE(CloudSyncUtils::IsUseDupLocalPkForNotify(1));
+    EXPECT_TRUE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH));
+    EXPECT_TRUE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL));
+    EXPECT_FALSE(CloudSyncUtils::IsCustomSyncMode(SyncMode::SYNC_MODE_CLOUD_MERGE));
+
+    /**
+     * @tc.steps: step3. Check IsNoPrimaryKeyTable with/without primary field.
+     * @tc.expected: step3. Return true only when no field is primary.
+     */
+    TableSchema noPkSchema;
+    noPkSchema.name = "no_pk_table";
+    noPkSchema.fields = {{"col1", TYPE_INDEX<std::string>}, {"col2", TYPE_INDEX<int64_t>}};
+    EXPECT_TRUE(CloudSyncUtils::IsNoPrimaryKeyTable(noPkSchema));
+
+    TableSchema pkSchema;
+    pkSchema.name = "pk_table";
+    pkSchema.fields = {{"id", TYPE_INDEX<int64_t>, true}, {"col1", TYPE_INDEX<std::string>}};
+    EXPECT_FALSE(CloudSyncUtils::IsNoPrimaryKeyTable(pkSchema));
+
+    /**
+     * @tc.steps: step4. Custom sync mode with logic delete enabled should be rejected.
+     * @tc.expected: step4. Return -E_NOT_SUPPORT.
+     */
+    CloudSyncOption option;
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH;
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, true), -E_NOT_SUPPORT);
+    option.mode = SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, true), -E_NOT_SUPPORT);
+    EXPECT_EQ(CloudSyncUtils::CheckCustomSyncModeCompatibility(option, false), E_OK);
+}
+
+namespace {
+class MockStorageWithLocalPk : public MockICloudSyncStorageInterface {
+public:
+    std::vector<std::string> GetLocalPkNames(const std::string &) override
+    {
+        return {"id"};
+    }
+};
+}
+
+/**
+ * @tc.name: CloudDBProxyTest024
+ * @tc.desc: Test GetDownloadListByGid builds download asset units from log flags (UPDATE/DELETE/INSERT),
+ *           fills dup local pk values for notify, and returns error when schema/query fails.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest024, TestSize.Level0)
+{
+    auto mockStore = std::make_shared<MockStorageWithLocalPk>();
+    auto proxy = StorageProxy::GetCloudDb(mockStore.get());
+    ASSERT_NE(proxy, nullptr);
+
+    TableSchema tableSchema;
+    tableSchema.name = "tb1";
+    tableSchema.fields = {
+        {"id", TYPE_INDEX<int64_t>, false, true, true}, // id is cloud dup check column
+        {"name", TYPE_INDEX<std::string>, true},
+    };
+    ON_CALL(*mockStore, GetCloudTableSchema).WillByDefault(
+        testing::DoAll(testing::SetArgReferee<1>(tableSchema), testing::Return(E_OK)));
+
+    /**
+     * @tc.steps: step1. Query by gid while log flag is FLAG_CLOUD_UPDATE_LOCAL.
+     * @tc.expected: step1. Return E_OK with one UPDATE unit whose dup local pk values are filled.
+     */
+    uint64_t currentFlag = static_cast<uint64_t>(LogInfoFlag::FLAG_CLOUD_UPDATE_LOCAL);
+    ON_CALL(*mockStore, GetInfoByPrimaryKeyOrGid).WillByDefault(
+        testing::Invoke([&currentFlag](const std::string &, const VBucket &, DataInfoWithLog &dataInfo,
+        VBucket &) {
+            dataInfo.logInfo.flag = currentFlag;
+            dataInfo.logInfo.cloudGid = "gid1";
+            dataInfo.logInfo.dataKey = 1;
+            dataInfo.logInfo.timestamp = 100; // 100 is a random timestamp
+            dataInfo.primaryKeys.insert_or_assign("id", 1L);
+            dataInfo.dupLocalPkValues.insert_or_assign("id", 5L);
+            return E_OK;
+        }));
+    auto [errCode, downloadList, changeData] = CloudSyncUtils::GetDownloadListByGid(proxy, {"gid1"}, "tb1", true);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_EQ(downloadList.size(), 1u);
+    EXPECT_EQ(std::get<CloudSyncUtils::GID_INDEX>(downloadList[0]), "gid1");
+    EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(downloadList[0]), OpType::UPDATE);
+    EXPECT_EQ(std::get<CloudSyncUtils::PRIMARY_KEY_INDEX>(downloadList[0]).size(), 1u);
+    ASSERT_EQ(std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(downloadList[0]).size(), 1u);
+    EXPECT_EQ(std::get<int64_t>(std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(downloadList[0])[0]), 5L);
+    EXPECT_EQ(changeData.tableName, "tb1");
+
+    /**
+     * @tc.steps: step2. Query by gid while log flag is FLAG_DELETE.
+     * @tc.expected: step2. Return E_OK with one DELETE unit.
+     */
+    currentFlag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    std::tie(errCode, downloadList, changeData) = CloudSyncUtils::GetDownloadListByGid(proxy, {"gid1"}, "tb1", true);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_EQ(downloadList.size(), 1u);
+    EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(downloadList[0]), OpType::DELETE);
+
+    /**
+     * @tc.steps: step3. Query by gid with a plain flag.
+     * @tc.expected: step3. Return E_OK with one INSERT unit.
+     */
+    currentFlag = 0;
+    std::tie(errCode, downloadList, changeData) = CloudSyncUtils::GetDownloadListByGid(proxy, {"gid1"}, "tb1", true);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_EQ(downloadList.size(), 1u);
+    EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(downloadList[0]), OpType::INSERT);
+
+    /**
+     * @tc.steps: step4. Query by gid while local record is not found.
+     * @tc.expected: step4. Return -E_NOT_FOUND.
+     */
+    ON_CALL(*mockStore, GetInfoByPrimaryKeyOrGid).WillByDefault(testing::Return(-E_NOT_FOUND));
+    std::tie(errCode, downloadList, changeData) = CloudSyncUtils::GetDownloadListByGid(proxy, {"gid1"}, "tb1", true);
+    EXPECT_EQ(errCode, -E_NOT_FOUND);
+
+    /**
+     * @tc.steps: step5. Query while cloud table schema cannot be fetched.
+     * @tc.expected: step5. Return the schema error from GetPkAndAssetsFields.
+     */
+    ON_CALL(*mockStore, GetCloudTableSchema).WillByDefault(testing::Return(-E_NOT_FOUND));
+    std::tie(errCode, downloadList, changeData) = CloudSyncUtils::GetDownloadListByGid(proxy, {"gid1"}, "tb1", true);
+    EXPECT_EQ(errCode, -E_NOT_FOUND);
+}
+
+/**
+ * @tc.name: CloudDBProxyTest025
+ * @tc.desc: Test GetDownloadListIfNeed filters download list by asset status/flag and keeps the
+ *           dup local pk values when rebuilding tuples with delete-only assets.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudDBProxyTest, CloudDBProxyTest025, TestSize.Level0)
+{
+    Asset normalAsset = {.version = 1, .name = "a1"};
+    normalAsset.status = static_cast<uint32_t>(AssetStatus::NORMAL);
+    normalAsset.flag = static_cast<uint32_t>(AssetOpType::NO_CHANGE);
+    Asset downloadingAsset = {.version = 1, .name = "a2"};
+    downloadingAsset.status = static_cast<uint32_t>(AssetStatus::DOWNLOADING);
+    downloadingAsset.flag = static_cast<uint32_t>(AssetOpType::INSERT);
+    Asset deleteAsset = {.version = 1, .name = "a3"};
+    deleteAsset.status = static_cast<uint32_t>(AssetStatus::NORMAL);
+    deleteAsset.flag = static_cast<uint32_t>(AssetOpType::DELETE);
+
+    DownloadAssetUnit plainUnit{"gid1", 1L, OpType::INSERT, {{"col", {normalAsset}}}, {1}, {1L}, 10u, {7L}};
+    DownloadAssetUnit mixedUnit{"gid2", 2L, OpType::UPDATE, {{"col", {downloadingAsset, deleteAsset}}},
+        {2}, {2L}, 20u, {8L}};
+    DownloadAssetUnit onlyDownloadingUnit{"gid3", 3L, OpType::INSERT, {{"col", {downloadingAsset}}},
+        {3}, {3L}, 30u, {9L}};
+    DownloadList downloadList = {plainUnit, mixedUnit, onlyDownloadingUnit};
+
+    /**
+     * @tc.steps: step1. Call with isNeedDownloadAssets=true.
+     * @tc.expected: step1. changeList copies the whole downloadList.
+     */
+    DownloadList changeList;
+    CloudSyncUtils::GetDownloadListIfNeed(changeList, downloadList, true);
+    ASSERT_EQ(changeList.size(), 3u); // 3 is the whole list size
+    EXPECT_EQ(std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(changeList[0]).size(), 1u);
+
+    /**
+     * @tc.steps: step2. Call with isNeedDownloadAssets=false.
+     * @tc.expected: step2. plain unit is kept as-is, mixed unit is rebuilt with delete-only assets and
+     *               kept dup local pk values, downloading-only unit is dropped.
+     */
+    changeList.clear();
+    CloudSyncUtils::GetDownloadListIfNeed(changeList, downloadList, false);
+    ASSERT_EQ(changeList.size(), 2u); // 2 means plainUnit and mixedUnit remain
+    EXPECT_EQ(std::get<CloudSyncUtils::GID_INDEX>(changeList[0]), "gid1");
+    EXPECT_EQ(std::get<CloudSyncUtils::ASSETS_INDEX>(changeList[0]).at("col").size(), 1u);
+    EXPECT_EQ(std::get<CloudSyncUtils::GID_INDEX>(changeList[1]), "gid2");
+    ASSERT_EQ(std::get<CloudSyncUtils::ASSETS_INDEX>(changeList[1]).at("col").size(), 1u);
+    EXPECT_EQ(std::get<CloudSyncUtils::ASSETS_INDEX>(changeList[1]).at("col")[0].flag,
+        static_cast<uint32_t>(AssetOpType::DELETE));
+    EXPECT_EQ(std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(changeList[1]).size(), 1u);
+    EXPECT_EQ(std::get<int64_t>(std::get<CloudSyncUtils::DUP_LOCAL_PK_INDEX>(changeList[1])[0]), 8L);
+}
+
+/**
  * @tc.name: StorageProxy001
  * @tc.desc: Test expired cursor in storage proxy
  * @tc.type: FUNC

@@ -752,4 +752,64 @@ HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest014, TestSize.Level0)
     EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
         OpType::NOT_HANDLE);
 }
+
+/**
+ * @tc.name: TagOpTyeTest015
+ * @tc.desc: Verify custom pull strategy INTEGRATE conflict ret branches and NOT_HANDLE with cloud delete.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBCloudStrategyTest, TagOpTyeTest015, TestSize.Level0)
+{
+    auto strategy = StrategyFactory::BuildSyncStrategy(SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL);
+    ASSERT_NE(strategy, nullptr);
+    auto handler = std::make_shared<TestCloudConflictHandler>();
+    strategy->SetCloudConflictHandler(handler);
+    DataStatusInfo statusInfo;
+    VBucket localData;
+    VBucket cloudData;
+    LogInfo localInfo;
+    LogInfo cloudInfo;
+    statusInfo.isExistInLocal = true;
+
+    /**
+     * @tc.steps: step1. INTEGRATE with local record existing and cloud record alive.
+     * @tc.expected: step1. Return OpType::INTEGRATE.
+     */
+    SetConflictRetCallback(handler, ConflictRet::INTEGRATE);
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::INTEGRATE);
+
+    /**
+     * @tc.steps: step2. INTEGRATE with local record not existing and cloud record alive.
+     * @tc.expected: step2. Return OpType::INSERT.
+     */
+    statusInfo.isExistInLocal = false;
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::INSERT);
+
+    /**
+     * @tc.steps: step3. INTEGRATE with cloud deleted but handler output non-empty upsert.
+     * @tc.expected: step3. Return OpType::INTEGRATE instead of CLEAR_GID.
+     */
+    statusInfo.isExistInLocal = true;
+    cloudInfo.flag = static_cast<uint64_t>(LogInfoFlag::FLAG_DELETE);
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &upsert) {
+        upsert["col"] = std::string("value");
+        return ConflictRet::INTEGRATE;
+    });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::INTEGRATE);
+
+    /**
+     * @tc.steps: step4. NOT_HANDLE with cloud record deleted.
+     * @tc.expected: step4. Return OpType::CLEAR_GID.
+     */
+    handler->SetCallback([](const std::string &, const VBucket &, const VBucket &, VBucket &) {
+        return ConflictRet::NOT_HANDLE;
+    });
+    EXPECT_EQ(strategy->TagSyncDataStatus(statusInfo, localInfo, localData, cloudInfo, cloudData),
+        OpType::CLEAR_GID);
+}
 }
