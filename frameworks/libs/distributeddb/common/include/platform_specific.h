@@ -21,9 +21,11 @@
 #include <string>
 
 namespace DistributedDB {
-inline const uint64_t FDSAN_TAG_DISTRIBUTEDDB = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
-#if (defined(OS_TYPE_WINDOWS)) || (defined(OS_TYPE_MAC))
+#if defined(OS_TYPE_WINDOWS) || defined(OS_TYPE_MAC)
 constexpr int EKEYREVOKED = 128;  // FOR_WIN32
+inline const uint64_t FDSAN_TAG_DISTRIBUTEDDB = 0; // fdsan not supported on this platform
+#else
+inline const uint64_t FDSAN_TAG_DISTRIBUTEDDB = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
 #endif
 
 namespace OS {
@@ -72,6 +74,7 @@ int RenameFilePath(const std::string &oldFilePath, const std::string &newFilePat
 
 int OpenFile(const std::string &fileName, FileHandle *&fileHandle);
 int CloseFile(FileHandle *fileHandle);
+void CloseFileWithTag(int fd);
 
 int FileLock(const FileHandle *fileHandle, bool isBlock); // be careful use block=true, may block process
 int FileUnlock(FileHandle *fileHandle);

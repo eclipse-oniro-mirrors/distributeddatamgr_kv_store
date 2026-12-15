@@ -77,6 +77,8 @@ protected:
 
     int GetCacheDbHandle(sqlite3 *&db, OpenDbProperties &option);
 
+    int PreInitCacheDB(const OpenDbProperties &option);
+
     std::atomic<ExecutorState> executorState_;
 
 private:

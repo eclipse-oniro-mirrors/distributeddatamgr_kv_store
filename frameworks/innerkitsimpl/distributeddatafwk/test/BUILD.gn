@@ -80,6 +80,7 @@ ohos_source_set("distributeddatafwk_src_file") {
     "../../kvdb/src/process_communication_impl.cpp",
     "../../kvdb/src/process_system_api_adapter_impl.cpp",
     "../../kvdb/src/security_manager.cpp",
+    "../../kvdb/src/shrink_manager.cpp",
     "../../kvdb/src/single_store_impl.cpp",
     "../../kvdb/src/store_factory.cpp",
     "../../kvdb/src/store_manager.cpp",
@@ -94,6 +95,7 @@ ohos_source_set("distributeddatafwk_src_file") {
   configs = [ ":module_private_config" ]
 
   deps = [
+    "../../kvdb/test:kvdb_hmfs_tag_util_src",
     "../../../../databaseutils:database_utils",
     "../../../../interfaces/innerkits/distributeddatamgr:distributeddata_mgr",
     "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb:distributeddb",

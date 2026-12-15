@@ -20,7 +20,7 @@
 #include "db_types.h"
 #include "json_object.h"
 
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 namespace DistributedDB {
 
 class DataDonationSchema {
@@ -106,5 +106,5 @@ private:
 };
 
 }  // namespace DistributedDB
-#endif  // RELATIONAL_STORE
+#endif  // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #endif  // DATA_DONATION_SCHEMA_H

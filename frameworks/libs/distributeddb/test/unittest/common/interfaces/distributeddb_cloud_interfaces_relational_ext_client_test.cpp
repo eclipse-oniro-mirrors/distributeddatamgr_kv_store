@@ -270,6 +270,26 @@ static void SetTracerSchema(const std::vector<std::string> &tableNames, Distribu
     EXPECT_EQ(sqlite3_close_v2(db), E_OK);
 }
 
+static void BatchInsertInTransaction(sqlite3 *db, const std::string &tableName, int begin, int count,
+    const std::string &endAction)
+{
+    EXPECT_EQ(RelationalTestUtils::ExecSql(db, "begin;"), E_OK);
+    for (int i = begin; i < begin + count; i++) {
+        std::string sql = "insert into " + tableName + " VALUES(" + std::to_string(i) + ", 'zhangsan" +
+            std::to_string(i) + "');";
+        EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
+    }
+    EXPECT_EQ(RelationalTestUtils::ExecSql(db, endAction), E_OK);
+}
+
+static void CleanUpDb(sqlite3 *db)
+{
+    EXPECT_EQ(UnRegisterClientObserver(db), OK);
+    UnregisterDbHook(db);
+    EXPECT_EQ(RelationalTestUtils::ExecSql(db, "PRAGMA wal_checkpoint(TRUNCATE);"), E_OK);
+    EXPECT_EQ(sqlite3_close_v2(db), E_OK);
+}
+
 /**
  * @tc.name: InsertTriggerTest003
  * @tc.desc: Test insert trigger in sqlite when use "insert or replace"
@@ -732,15 +752,8 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalExtClientTest, TriggerObserverTes
      * @tc.steps:step3. begin transaction and commit.
      * @tc.expected: step3. check observer ok.
      */
-    std::string sql = "begin;";
-    EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
     int dataCounts = 1000; // 1000 is count of insert options.
-    for (int i = 1; i <= dataCounts; i++) {
-        sql = "insert into " + tableName + " VALUES(" + std::to_string(i) + ", 'zhangsan" + std::to_string(i) + "');";
-        EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
-    }
-    sql = "commit;";
-    EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
+    BatchInsertInTransaction(db, tableName, 1, dataCounts, "commit;");
     WaitAndResetNotify();
     ASSERT_EQ(triggerTableData_.size(), 1u);
     EXPECT_EQ(triggerTableData_.begin()->first, tableName);
@@ -749,18 +762,11 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalExtClientTest, TriggerObserverTes
 
     /**
      * @tc.steps:step4. begin transaction and rollback.
-     * @tc.expected: step3. check observer ok.
+     * @tc.expected: step4. check observer ok.
      */
     triggerTableData_.clear();
     triggeredCount_ = 0;
-    sql = "begin;";
-    EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
-    for (int i = dataCounts + 1; i <= 2 * dataCounts; i++) { // 2 is double dataCounts
-        sql = "insert into " + tableName + " VALUES(" + std::to_string(i) + ", 'zhangsan" + std::to_string(i) + "');";
-        EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
-    }
-    sql = "rollback;";
-    EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
+    BatchInsertInTransaction(db, tableName, dataCounts + 1, dataCounts, "rollback;");
     EXPECT_TRUE(triggerTableData_.empty());
     EXPECT_EQ(triggeredCount_, 0);
 
@@ -769,12 +775,11 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalExtClientTest, TriggerObserverTes
      * @tc.expected: step5. check observer ok.
      */
     triggeredCount_ = 0;
-    sql = "insert or replace into " + tableName + " VALUES(1000, 'lisi');";
+    std::string sql = "insert or replace into " + tableName + " VALUES(1000, 'lisi');";
     EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql), E_OK);
     WaitAndResetNotify();
     EXPECT_EQ(triggeredCount_, 1); // 1 is trigger times, first delete then insert
-    EXPECT_EQ(UnRegisterClientObserver(db), OK);
-    EXPECT_EQ(sqlite3_close_v2(db), E_OK);
+    CleanUpDb(db);
 }
 
 /**

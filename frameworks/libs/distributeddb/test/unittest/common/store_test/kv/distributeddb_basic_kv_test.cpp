@@ -15,6 +15,7 @@
 
 #include "kv_general_ut.h"
 #include "distributeddb_tools_unit_test.h"
+#include "runtime_config.h"
 
 namespace DistributedDB {
 using namespace testing::ext;
@@ -26,6 +27,9 @@ public:
 
 void DistributedDBBasicKVTest::SetUp()
 {
+    auto errCode = RuntimeConfig::EnableIOGuard();
+    EXPECT_TRUE(errCode == OK || errCode == DB_ERROR) << std::string("Enable io guard, ret=")
+        .append(std::to_string(errCode));
     KVGeneralUt::SetUp();
     auto storeInfo1 = GetStoreInfo1();
     ASSERT_EQ(BasicUnitTest::InitDelegate(storeInfo1, "dev1"), E_OK);

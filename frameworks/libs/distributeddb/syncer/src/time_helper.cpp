@@ -86,7 +86,9 @@ Timestamp TimeHelper::GetTime()
     Timestamp currentMonotonicTime = GetMonotonicTime();
     Timestamp deltaTime = 1UL;
     if (currentMonotonicTime != INVALID_TIMESTAMP && lastMonotonicTime_ != INVALID_TIMESTAMP) {
-        deltaTime = currentMonotonicTime - lastMonotonicTime_;
+        // Monotonic time is in microseconds, convert to 100ns to match the timestamp unit.
+        deltaTime = std::max(static_cast<uint64_t>(1UL),
+            (currentMonotonicTime - lastMonotonicTime_) * TO_100_NS);
     }
     lastMonotonicTime_ = currentMonotonicTime;
     if (currentLocalTime <= lastLocalTime || currentLocalTime > BUFFER_VALID_TIME) {

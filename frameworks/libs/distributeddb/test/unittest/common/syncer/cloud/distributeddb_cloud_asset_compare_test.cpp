@@ -134,6 +134,13 @@ namespace {
         DATA_SAME_NAME_ASSETS = GenDatum(16, "Nico156", nil, Assets({a1, a1Changed})); // id is 16
     }
 
+    void PrepareDownloadAssetsParam(ICloudSyncer::SyncParam &param, OpType opType, const VBucket &dataRow)
+    {
+        param.downloadData.opType.push_back(opType);
+        param.downloadData.data.push_back(dataRow);
+        param.isForcePullAseets = false;
+    }
+
     void CreateDB()
     {
         sqlite3 *db = nullptr;
@@ -260,6 +267,49 @@ namespace {
     static AssetStatus GetDownloadWithNullStatus()
     {
         return static_cast<AssetStatus>(static_cast<uint32_t>(DOWNLOADING) | static_cast<uint32_t>(DOWNLOAD_WITH_NULL));
+    }
+
+    void PrepareDeleteParam(ICloudSyncer::SyncParam &param, const VBucket &cloudData)
+    {
+        PrepareDownloadAssetsParam(param, OpType::DELETE, cloudData);
+        param.isSinglePrimaryKey = true;
+        param.pkColNames.push_back(FIELD_ID);
+        param.changedData.field.push_back(FIELD_ID);
+    }
+
+    // GetRecordPrefix reads localInfo.primaryKeys (not cloud data) when strategy is DELETE
+    ICloudSyncer::DataInfo MakeDeleteDataInfo()
+    {
+        ICloudSyncer::DataInfo dataInfo;
+        dataInfo.cloudLogInfo.cloudGid = "test_gid";
+        dataInfo.localInfo.primaryKeys[FIELD_ID] = static_cast<int64_t>(1);
+        return dataInfo;
+    }
+
+    VBucket MakeLocalAssetInfo(const Asset &house, const Assets &cars)
+    {
+        VBucket localAssetInfo;
+        localAssetInfo[FIELD_HOUSE] = house;
+        localAssetInfo[FIELD_CARS] = cars;
+        return localAssetInfo;
+    }
+
+    const std::map<std::string, Assets> &GetAssetsMapFromDownloadList(
+        const ICloudSyncer::SyncParam &param, size_t index = 0)
+    {
+        return std::get<CloudSyncUtils::ASSETS_INDEX>(param.assetsDownloadList[index]);
+    }
+
+    void AssertAssetsMarkedDelete(const std::map<std::string, Assets> &assetsMap,
+        const std::string &field, size_t expectedSize)
+    {
+        ASSERT_TRUE(assetsMap.find(field) != assetsMap.end());
+        const auto &assets = assetsMap.at(field);
+        ASSERT_EQ(assets.size(), expectedSize);
+        for (const auto &asset : assets) {
+            EXPECT_EQ(asset.flag, static_cast<uint32_t>(AssetOpType::DELETE));
+            EXPECT_EQ(asset.status, static_cast<uint32_t>(AssetStatus::DOWNLOADING));
+        }
     }
 
     /**
@@ -1086,5 +1136,103 @@ namespace {
         auto& result = std::get<Assets>(record[FIELD_CARS]);
         EXPECT_EQ(result.size(), 1u);
         EXPECT_EQ(result[0].name, "normal_asset");
+    }
+
+    /**
+     * @tc.name: TagDownloadAssetsForcePushFlagZero001
+     * @tc.desc: Test TagDownloadAssets with SET_CLOUD_FORCE_PUSH_FLAG_ZERO branch
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudAssetCompareTest, TagDownloadAssetsForcePushFlagZero001, TestSize.Level0)
+    {
+        ICloudSyncer::SyncParam param;
+        PrepareDownloadAssetsParam(param, OpType::SET_CLOUD_FORCE_PUSH_FLAG_ZERO, DATA_BASELINE);
+        ICloudSyncer::DataInfo dataInfo;
+        VBucket localAssetInfo;
+        Key hashKey;
+        EXPECT_EQ(g_cloudSyncer->CallTagDownloadAssets(hashKey, 0, param, dataInfo, localAssetInfo), E_OK);
+        auto it = param.downloadData.data[0].find(FIELD_CARS);
+        ASSERT_TRUE(it != param.downloadData.data[0].end());
+        const auto &assets = std::get<Assets>(it->second);
+        EXPECT_EQ(assets.size(), 3u); // 3 is the size of assets in DATA_BASELINE
+        for (const auto &asset : assets) {
+            EXPECT_EQ(asset.status, static_cast<uint32_t>(AssetStatus::DELETE | AssetStatus::HIDDEN));
+        }
+    }
+
+    /**
+     * @tc.name: HandleTagAssetsDeleteStrategy001
+     * @tc.desc: DELETE strategy with synced assets should mark local assets DELETE
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudAssetCompareTest, HandleTagAssetsDeleteStrategy001, TestSize.Level0)
+    {
+        ICloudSyncer::SyncParam param;
+        PrepareDeleteParam(param, DATA_BASELINE);
+        VBucket localAssetInfo = MakeLocalAssetInfo(a1, Assets({a2, a3, a4}));
+
+        auto dataInfo = MakeDeleteDataInfo();
+        Key hashKey;
+        ASSERT_EQ(g_cloudSyncer->CallHandleTagAssets(hashKey, dataInfo, 0, param, localAssetInfo), E_OK);
+        ASSERT_EQ(param.assetsDownloadList.size(), 1u);
+        EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(param.assetsDownloadList[0]), OpType::DELETE);
+
+        const auto &assetsMap = GetAssetsMapFromDownloadList(param);
+        AssertAssetsMarkedDelete(assetsMap, FIELD_HOUSE, 1u);  // Asset type
+        AssertAssetsMarkedDelete(assetsMap, FIELD_CARS, 3u);   // Assets type
+    }
+
+    /**
+     * @tc.name: HandleTagAssetsDeleteStrategy002
+     * @tc.desc: DELETE strategy with no local assets should produce empty assetsMap
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudAssetCompareTest, HandleTagAssetsDeleteStrategy002, TestSize.Level0)
+    {
+        ICloudSyncer::SyncParam param;
+        PrepareDeleteParam(param, DATA_BASELINE);
+        VBucket localAssetInfo;
+        auto dataInfo = MakeDeleteDataInfo();
+        Key hashKey;
+
+        ASSERT_EQ(g_cloudSyncer->CallHandleTagAssets(hashKey, dataInfo, 0, param, localAssetInfo), E_OK);
+        ASSERT_EQ(param.assetsDownloadList.size(), 1u);
+        EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(param.assetsDownloadList[0]), OpType::DELETE);
+        EXPECT_TRUE(GetAssetsMapFromDownloadList(param).empty());
+    }
+
+    /**
+     * @tc.name: HandleTagAssetsDeleteStrategy003
+     * @tc.desc: DELETE strategy with different cloud assets should still collect local assets
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudAssetCompareTest, HandleTagAssetsDeleteStrategy003, TestSize.Level0)
+    {
+        ICloudSyncer::SyncParam param;
+        PrepareDeleteParam(param, DATA_ASSET_SAME_NAME_BUT_CHANGE); // cloud has a1Changed
+        VBucket localAssetInfo = MakeLocalAssetInfo(a1, Assets({a2, a3, a4})); // local has a1
+
+        auto dataInfo = MakeDeleteDataInfo();
+        Key hashKey;
+        ASSERT_EQ(g_cloudSyncer->CallHandleTagAssets(hashKey, dataInfo, 0, param, localAssetInfo), E_OK);
+        ASSERT_EQ(param.assetsDownloadList.size(), 1u);
+        EXPECT_EQ(std::get<CloudSyncUtils::STRATEGY_INDEX>(param.assetsDownloadList[0]), OpType::DELETE);
+
+        const auto &assetsMap = GetAssetsMapFromDownloadList(param);
+        ASSERT_FALSE(assetsMap.empty());
+        // should collect local a1, not cloud a1Changed
+        const auto &houseAssets = assetsMap.at(FIELD_HOUSE);
+        ASSERT_EQ(houseAssets.size(), 1u);
+        EXPECT_EQ(houseAssets[0].name, a1.name);
+        AssertAssetsMarkedDelete(assetsMap, FIELD_HOUSE, 1u);
+        AssertAssetsMarkedDelete(assetsMap, FIELD_CARS, 3u);
     }
 }

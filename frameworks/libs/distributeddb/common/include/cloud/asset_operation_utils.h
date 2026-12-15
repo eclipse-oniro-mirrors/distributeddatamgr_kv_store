@@ -47,6 +47,7 @@ public:
     static bool IsAssetsNeedDownload(const Assets &assets);
     static void SetToDownload(bool isSkipDownloadAssets, VBucket &record);
     static bool IsAssetToDownload(const Asset &asset);
+    static Assets GetAssets(const std::string &colName, const VBucket &rowData);
     static void CopyAsset(const Asset &from, Asset &to);
     static uint32_t GetHighBitMask(uint32_t status);
 private:
@@ -58,7 +59,6 @@ private:
         const Assets &dbAssets);
     static AssetOperationUtils::AssetOpType CheckAfterUpload(const Asset &cacheAsset, const Assets &dbAssets);
     static AssetOperationUtils::AssetOpType HandleIfExistAndSameStatus(const Asset &cacheAsset, const Assets &dbAssets);
-    static Assets GetAssets(const std::string &colName, const VBucket &rowData);
     static void MergeAssetFlag(const Assets &from, Asset &target);
     static void MergeAssetsFlag(const Assets &from, Type &target);
     static void FillDownloadAssetIfNeed(const std::string &field, const Asset &asset, bool ignoredToDownload,

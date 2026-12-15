@@ -87,7 +87,9 @@ public:
     static constexpr const char *SCHEMA_KEY = "schemaKey";
     static constexpr const char *RELATIONAL_SCHEMA_KEY = "relational_schema";
     static constexpr const char *RELATIONAL_TRACKER_SCHEMA_KEY = "relational_tracker_schema";
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     static constexpr const char *DATA_DONATION_SCHEMA_KEY = "data_donation_schema";
+#endif
     static constexpr const char *RDB_KNOWLEDGE_SCHEMA_KEY = "rdbKnowledgeSchemaKey";
 
     static constexpr const char *RD_KV_COLLECTION_MODE = "{\"mode\" : \"kv\"}";
@@ -149,7 +151,7 @@ public:
     static constexpr const int MAX_DISTRIBUTED_TABLE_COUNT = 32;
 
     static constexpr const uint64_t MAX_LOG_SIZE_HIGH = 0x400000000ULL; // 16GB
-    static constexpr const uint64_t MAX_LOG_SIZE_LOW = 0x400000ULL; // 4MB
+    static constexpr const uint64_t MAX_LOG_SIZE_LOW = 0x4000ULL; // 16KB
     static constexpr const uint64_t MAX_LOG_SIZE_DEFAULT = 0x40000000ULL; // 1GB
 
     static constexpr const int DEF_LIFE_CYCLE_TIME = 60000; // 60S
@@ -160,13 +162,19 @@ public:
     // Soft limit of a connection observer count.
     static constexpr const int MAX_OBSERVER_COUNT = 8;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+    static constexpr const int MAX_MONITOR_TABLE_COUNT = 50;
+#endif
+
     // For relational
     static constexpr const char *SYSTEM_TABLE_PREFIX = "naturalbase_rdb_";
     static constexpr const char *RELATIONAL_PREFIX = "naturalbase_rdb_aux_";
     static constexpr size_t RELATIONAL_PREFIX_SIZE = 20;
     static constexpr const char *TIMESTAMP_ALIAS = "naturalbase_rdb_aux_timestamp";
     static constexpr const char *LOG_POSTFIX = "_log";
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     static constexpr const char *BINLOG_DIR_POSTFIX = "_binlog/";
+#endif
     static constexpr const char *TMP_POSTFIX = "_tmp";
     static constexpr const char *META_TABLE_POSTFIX = "metadata";
     static constexpr const char *KNOWLEDGE_TABLE_TYPE = "knowledge";
@@ -220,6 +228,8 @@ public:
     static constexpr const char SEPARATOR = '/';
 
     static constexpr const uint64_t TIME_SECOND_TO_NS = 1000000000;
+
+    static constexpr const int SHA256_DIGEST_LENGTH = 32; // size ofSHA256 digest length
 };
 } // namespace DistributedDB
 #endif // DISTRIBUTEDDB_CONSTANT_H

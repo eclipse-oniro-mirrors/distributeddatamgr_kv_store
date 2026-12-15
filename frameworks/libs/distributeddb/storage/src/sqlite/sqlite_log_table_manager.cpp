@@ -41,6 +41,10 @@ int SqliteLogTableManager::AddRelationalLogTableTrigger(sqlite3 *db, const Table
     if (!updatePkTrigger.empty()) {
         sqls.emplace_back(updatePkTrigger);
     }
+    std::string updateNullTrigger = GetUpdateNullTrigger(table, identity);
+    if (!updateNullTrigger.empty()) {
+        sqls.emplace_back(updateNullTrigger);
+    }
     // add insert,update,delete,update pk trigger
     for (const auto &sql : sqls) {
         int errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
@@ -304,5 +308,11 @@ std::string SqliteLogTableManager::CalcPkHash(const std::string &references, con
 std::string SqliteLogTableManager::GetConflictPkSql(const TableInfo &table)
 {
     return "ON CONFLICT(hash_key)";
+}
+
+std::string SqliteLogTableManager::GetUpdateNullTrigger([[gnu::unused]] const TableInfo &table,
+    [[gnu::unused]] const std::string &identity)
+{
+    return "";
 }
 }

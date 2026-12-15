@@ -14,6 +14,8 @@
  */
 
 #include "cloud_custom_pull_strategy.h"
+#include "cloud/cloud_db_constant.h"
+#include "db_common.h"
 
 namespace DistributedDB {
 OpType CloudCustomPullStrategy::TagSyncDataStatus(const DataStatusInfo &statusInfo, const LogInfo &localInfo,
@@ -31,16 +33,20 @@ OpType CloudCustomPullStrategy::TagSyncDataStatus(const DataStatusInfo &statusIn
     }
     VBucket upsert;
     auto ret = conflictHandler->HandleConflict(statusInfo.table, localData, cloudData, upsert);
-    for (const auto &item: upsert) {
-        cloudData.insert_or_assign(item.first, item.second);
-    }
     if (ret != ConflictRet::NOT_HANDLE) {
-        return ConvertToOpType(statusInfo.isExistInLocal && !IsDelete(localInfo) && !IsArchived(localInfo), ret);
+        for (const auto &[key, value] : upsert) {
+            if (DBCommon::IsPrefix(key, CloudDbConstant::EXTEND_PREFIX)) {
+                continue;
+            }
+            cloudData.insert_or_assign(key, value);
+        }
+        return ConvertToOpType(statusInfo, localInfo, cloudInfo, upsert, ret);
     }
     if (IsDelete(cloudInfo)) {
         return OpType::CLEAR_GID;
     }
-    if (localInfo.cloudGid.empty() || IsLogNeedUpdate(cloudInfo, localInfo)) {
+    if (!(IsDelete(localInfo) && localInfo.cloudGid.empty()) &&
+        (localInfo.cloudGid.empty() || IsLogNeedUpdate(cloudInfo, localInfo))) {
         return OpType::ONLY_UPDATE_GID;
     }
     return OpType::NOT_HANDLE;
@@ -72,13 +78,21 @@ void CloudCustomPullStrategy::SetCloudConflictHandler(const std::weak_ptr<ICloud
     conflictHandler_ = handler;
 }
 
-OpType CloudCustomPullStrategy::ConvertToOpType(bool isLocalExist, ConflictRet conflictRet)
+OpType CloudCustomPullStrategy::ConvertToOpType(const DataStatusInfo &statusInfo, const LogInfo &localInfo,
+    const LogInfo &cloudInfo, const VBucket &upsert, ConflictRet conflictRet)
 {
+    bool isLocalExist = statusInfo.isExistInLocal && !IsDelete(localInfo) && !IsArchived(localInfo);
     switch (conflictRet) {
         case ConflictRet::UPSERT:
+            if (IsDelete(cloudInfo) && upsert.empty()) {
+                return OpType::CLEAR_GID;
+            }
             return isLocalExist ? OpType::UPDATE : OpType::INSERT;
         case ConflictRet::INTEGRATE:
-            return isLocalExist ? OpType::INTEGRATE : OpType::INSERT;
+            if (IsDelete(cloudInfo) && upsert.empty()) {
+                return OpType::CLEAR_GID;
+            }
+            return isLocalExist ? OpType::INTEGRATE : (IsDelete(cloudInfo) ? OpType::NOT_HANDLE : OpType::INSERT);
         case ConflictRet::DELETE:
             return isLocalExist ? OpType::DELETE : OpType::CLEAR_GID;
         default:

@@ -65,6 +65,8 @@ public:
 
     static int GetHashString(const std::string &str, std::string &dst);
 
+    static int GetRandomBytes(uint8_t *out, uint32_t len);
+    
     static int CreateStoreDirectory(const std::string &directory, const std::string &identifierName,
         const std::string &subDir, bool isCreate);
 
@@ -198,6 +200,10 @@ public:
 
     static std::string IsSameFlagSQL(LogInfoFlag flag);
     static std::string IsNotSameFlagSQL(LogInfoFlag flag);
+
+    static bool IsPrefix(const std::string &source, const std::string &prefix);
+
+    static bool IsSameWithoutOrder(const std::vector<std::string> &source, const std::vector<std::string> &target);
 private:
     static void InsertNodesByScore(const std::map<std::string, std::map<std::string, bool>> &graph,
         const std::vector<std::string> &generateNodes, const std::map<std::string, int> &scoreGraph,

@@ -55,6 +55,7 @@ void BasicUnitTest::TearDown()
     }
     RuntimeContext::GetInstance()->SetCommunicatorAggregator(nullptr);
     RuntimeContext::GetInstance()->SetCommunicatorAdapter(nullptr);
+    RuntimeContext::GetInstance()->SetProcessSystemApiAdapter(nullptr);
     communicatorAggregator_ = nullptr;
     RuntimeContext::GetInstance()->ClearAllDeviceTimeInfo();
     RuntimeContext::GetInstance()->SetTimeChanged(false);

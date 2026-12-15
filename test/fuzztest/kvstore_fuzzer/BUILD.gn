@@ -1,0 +1,87 @@
+# Copyright (c) 2025 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+#####################hydra-fuzz###################
+import("//build/config/features.gni")
+import("//build/test.gni")
+
+##############################fuzztest##########################################
+ohos_fuzztest("KvStoreFuzzTest") {
+  module_out_path = "kv_store/kv_store"
+
+  include_dirs = [
+    "../../../frameworks/cj/include/",
+    "../../../frameworks/common",
+    "../../../frameworks/innerkitsimpl/distributeddatafwk/include",
+    "../../../frameworks/innerkitsimpl/distributeddatafwk/src",
+    "../../../interfaces/inner_api",
+    "../../../interfaces/innerkits/distributeddata/include",
+    "../../../frameworks/native/include",
+  ]
+
+  fuzz_config_file = "../../../test/fuzztest/kvstore_fuzzer"
+
+  cflags = [
+    "-g",
+    "-O0",
+    "-Wno-unused-variable",
+    "-fno-omit-frame-pointer",
+    "-Wno-c99-designator",
+  ]
+
+  # The fuzzer exercises CJ FFI implementation classes (CJSingleKVStore,
+  # CJDeviceKVStore, CJKVManager, CQuery, CKvStoreResultSet). Their symbols are
+  # hidden by the version script of libcj_distributed_kv_store_ffi.z.so (only
+  # Ffi* is exported), so the implementation sources must be compiled directly
+  # into the fuzzer to satisfy the linker.
+  sources = [
+    "kvstore_fuzzer.cpp",
+    "../../../frameworks/cj/src/distributed_kv_store_impl.cpp",
+    "../../../frameworks/cj/src/distributed_kv_store_utils.cpp",
+  ]
+
+  external_deps = [
+    "ability_base:want",
+    "ability_base:zuri",
+    "ability_runtime:ability_connect_callback_stub",
+    "ability_runtime:ability_context_native",
+    "ability_runtime:ability_manager",
+    "ability_runtime:abilitykit_native",
+    "ability_runtime:data_ability_helper",
+    "ability_runtime:napi_base_context",
+    "access_token:libaccesstoken_sdk",
+    "bounds_checking_function:libsec_shared",
+    "c_utils:utils",
+    "data_share:datashare_common",
+    "data_share:datashare_consumer",
+    "data_share:datashare_provider",
+    "hilog:libhilog",
+    "ipc:ipc_single",
+    "kv_store:distributeddata_inner",
+    "kv_store:distributeddb",
+    "napi:ace_napi",
+    "napi:cj_bind_ffi",
+    "napi:cj_bind_native",
+  ]
+}
+
+###############################################################################
+group("fuzztest") {
+  testonly = true
+  deps = []
+  deps += [
+    # deps file
+    ":KvStoreFuzzTest",
+  ]
+}
+###############################################################################

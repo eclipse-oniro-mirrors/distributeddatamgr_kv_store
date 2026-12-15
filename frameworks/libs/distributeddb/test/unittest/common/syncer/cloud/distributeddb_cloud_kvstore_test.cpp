@@ -877,7 +877,7 @@ void DistributedDBCloudKvStoreTest::InsertRecord(int num)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest001, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest001, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user0),
@@ -934,7 +934,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest001, TestSize.Level0)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest002, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest002, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user0),
@@ -989,7 +989,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest002, TestSize.Level0)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest003, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest003, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user0),
@@ -1047,7 +1047,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest003, TestSize.Level0)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest004, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest004, TestSize.Level4)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user1),
@@ -1107,7 +1107,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest004, TestSize.Level0)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest005, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest005, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user1),
@@ -1174,7 +1174,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest005, TestSize.Level0)
  * @tc.require:
  * @tc.author: mazhao
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest006, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest006, TestSize.Level4)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user1),
@@ -1269,7 +1269,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest007, TestSize.Level0)
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest008, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest008, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user1),
@@ -1322,7 +1322,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest008, TestSize.Level0)
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest009, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest009, TestSize.Level4)
 {
     /**
      * @tc.steps: step1. Insert three record (Key:k0, device:0, userId:user0), (Key:k1, device:1, userId:user1),
@@ -1416,7 +1416,7 @@ HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest011, TestSize.Level0)
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest012, TestSize.Level0)
+HWTEST_F(DistributedDBCloudKvStoreTest, RemoveDeviceTest012, TestSize.Level3)
 {
     /**
      * @tc.steps: step1. Insert three record, k0 from device sync, k1 from local write, k2 from cloud sync.

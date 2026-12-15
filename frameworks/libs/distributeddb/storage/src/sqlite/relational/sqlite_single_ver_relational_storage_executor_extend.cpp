@@ -35,15 +35,15 @@ namespace DistributedDB {
 int SQLiteSingleVerRelationalStorageExecutor::GetInfoByPrimaryKeyOrGid(const TableSchema &tableSchema,
     const VBucket &vBucket, DataInfoWithLog &dataInfoWithLog, VBucket &assetInfo)
 {
-    std::string querySql;
     std::map<std::string, Field> pkMap = CloudStorageUtils::GetCloudPrimaryKeyFieldMap(tableSchema);
     std::vector<Field> assetFields = CloudStorageUtils::GetCloudAsset(tableSchema);
-    int errCode = GetQueryInfoSql(tableSchema.name, vBucket, pkMap, assetFields, querySql);
+    auto [errCode, querySql] =
+        GetQueryInfoSql(tableSchema, vBucket, pkMap, dataInfoWithLog.dupLocalPkNames, assetFields);
     if (errCode != E_OK) {
         LOGE("Get query log sql fail, %d", errCode);
         return errCode;
     }
-    if (!pkMap.empty()) {
+    if (!pkMap.empty() && !DBCommon::IsRecordDelete(vBucket)) {
         errCode = GetPrimaryKeyHashValue(vBucket, tableSchema, dataInfoWithLog.logInfo.hashKey, true);
         if (errCode != E_OK) {
             LOGE("calc hash fail when get query log statement, errCode = %d", errCode);
@@ -56,31 +56,7 @@ int SQLiteSingleVerRelationalStorageExecutor::GetInfoByPrimaryKeyOrGid(const Tab
         LOGE("Get query log statement fail, %d", errCode);
         return errCode;
     }
-
-    bool alreadyFound = false;
-    do {
-        errCode = SQLiteUtils::StepWithRetry(selectStmt);
-        if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_ROW)) {
-            if (alreadyFound) {
-                LOGE("found more than one records in log table for one primary key or gid.");
-                errCode = -E_CLOUD_ERROR;
-                break;
-            }
-            alreadyFound = true;
-            errCode = GetInfoByStatement(selectStmt, assetFields, pkMap, dataInfoWithLog, assetInfo);
-            if (errCode != E_OK) {
-                LOGE("Get info by statement fail, %d", errCode);
-                break;
-            }
-        } else if (errCode == SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
-            errCode = alreadyFound ? E_OK : -E_NOT_FOUND;
-            break;
-        } else {
-            LOGE("SQLite step failed when query log for cloud sync:%d", errCode);
-            break;
-        }
-    } while (errCode == E_OK);
-
+    errCode = ProcessQueryResults(selectStmt, assetFields, pkMap, dataInfoWithLog, assetInfo);
     int ret = E_OK;
     SQLiteUtils::ResetStatement(selectStmt, true, ret);
     return errCode != E_OK ? errCode : ret;
@@ -107,12 +83,13 @@ int SQLiteSingleVerRelationalStorageExecutor::GetLogInfoByStatement(sqlite3_stmt
     return index;
 }
 
-int SQLiteSingleVerRelationalStorageExecutor::GetInfoByStatement(sqlite3_stmt *statement,
+std::pair<int, int> SQLiteSingleVerRelationalStorageExecutor::GetInfoByStatement(sqlite3_stmt *statement,
     const std::vector<Field> &assetFields, const std::map<std::string, Field> &pkMap, DataInfoWithLog &dataInfoWithLog,
     VBucket &assetInfo)
 {
-    int index = GetLogInfoByStatement(statement, dataInfoWithLog.logInfo); // start index of assetInfo or primary key
-    int errCode = E_OK;
+    std::pair<int, int> res = { E_OK, 0 };
+    auto &[errCode, index] = res;
+    index = GetLogInfoByStatement(statement, dataInfoWithLog.logInfo); // start index of assetInfo or primary key
     for (const auto &field: assetFields) {
         Type cloudValue;
         errCode = SQLiteRelationalUtils::GetCloudValueByType(statement, field.type, index++, cloudValue);
@@ -126,7 +103,7 @@ int SQLiteSingleVerRelationalStorageExecutor::GetInfoByStatement(sqlite3_stmt *s
     }
     if (errCode != E_OK) {
         LOGE("set asset field failed, errCode = %d", errCode);
-        return errCode;
+        return res;
     }
 
     // fill primary key
@@ -141,34 +118,7 @@ int SQLiteSingleVerRelationalStorageExecutor::GetInfoByStatement(sqlite3_stmt *s
             break;
         }
     }
-    return errCode;
-}
-
-std::string SQLiteSingleVerRelationalStorageExecutor::GetInsertSqlForCloudSync(const std::vector<Field> &insertFields,
-    const TableSchema &tableSchema)
-{
-    std::string sql = "insert into " + tableSchema.name + "(";
-    for (const auto &field : insertFields) {
-        sql += field.colName + ",";
-    }
-    sql.pop_back();
-    sql += ") values(";
-    for (size_t i = 0; i < insertFields.size(); i++) {
-        sql += "?,";
-    }
-    sql.pop_back();
-    sql += ")";
-    std::vector<std::string> localPkNames =
-        SQLiteRelationalUtils::GetLocalPkNames(localSchema_.GetTable(tableSchema.name));
-    if (!localPkNames.empty()) {
-        sql += " returning ";
-        for (const auto &pk : localPkNames) {
-            sql += pk + ",";
-        }
-        sql.pop_back();
-    }
-    sql += ";";
-    return sql;
+    return res;
 }
 
 int SQLiteSingleVerRelationalStorageExecutor::GetPrimaryKeyHashValue(const VBucket &vBucket,
@@ -232,7 +182,8 @@ int SQLiteSingleVerRelationalStorageExecutor::GetQueryLogStatement(const TableSc
         return errCode;
     }
     std::map<std::string, Field> pkMap = CloudStorageUtils::GetCloudPrimaryKeyFieldMap(tableSchema);
-    if (CloudStorageUtils::IsDownloadDataContainsPrimaryKey(vBucket, pkMap)) {
+    if (CloudStorageUtils::IsDownloadDataContainsPrimaryKey(vBucket, pkMap) &&
+        !DBCommon::IsRecordDelete(vBucket)) {
         for (auto &item : std::as_const(pkMap)) {
             index++;
             errCode = BindOneField(index, vBucket, item.second, selectStmt);
@@ -302,7 +253,7 @@ int SQLiteSingleVerRelationalStorageExecutor::ExecutePutCloudData(const std::str
             case OpType::UPDATE_TIMESTAMP:
             case OpType::CLEAR_GID:
             case OpType::LOCKED_NOT_HANDLE:
-                errCode = OnlyUpdateLogTable(vBucket, tableSchema, op);
+                errCode = UpdateLogTableAndCol(vBucket, tableSchema, op);
                 [[fallthrough]];
             case OpType::NOT_HANDLE:
                 errCode = errCode == E_OK ? OnlyUpdateAssetId(tableName, tableSchema, vBucket,
@@ -313,7 +264,7 @@ int SQLiteSingleVerRelationalStorageExecutor::ExecutePutCloudData(const std::str
                 break;
         }
         if (errCode != E_OK) {
-            LOGE("[RDBExecutePutCloudData] put cloud sync data fail: %d", errCode);
+            LOGE("[RDBExecutePutCloudData] put cloud sync data fail: %d, opType: %d", errCode, op);
             return errCode;
         }
         statisticMap[static_cast<int>(op)]++;
@@ -398,7 +349,7 @@ int SQLiteSingleVerRelationalStorageExecutor::DoCleanLogs(const std::vector<std:
         (void)GetFlagIsLocalCount(logTableName, count);
         LOGI("[DoCleanLogs]flag is local in table:%s, len:%zu, count:%d, before remove device data.",
             DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size(), count);
-        errCode = CleanCloudDataOnLogTable(logTableName, localSchema.GetTrackerTable(tableName), FLAG_ONLY);
+        errCode = CleanCloudDataOnLogTable(logTableName, localSchema.GetTable(tableName).GetTrackerTable(), FLAG_ONLY);
         if (errCode != E_OK) {
             LOGE("[Storage Executor] failed to clean cloud data on log table, %d", errCode);
             return errCode;
@@ -763,7 +714,18 @@ int SQLiteSingleVerRelationalStorageExecutor::InsertCloudData(VBucket &vBucket, 
         }
     }
     auto insertFields = GetInsertFields(vBucket, tableSchema);
-    std::string sql = GetInsertSqlForCloudSync(insertFields, tableSchema);
+    if (insertFields.empty()) {
+        LOGW("[RDBExecutor] Table[%s] insert field empty",
+            DBCommon::StringMiddleMaskingWithLen(tableSchema.name).c_str());
+        return E_OK;
+    }
+    errCode = SQLiteRelationalUtils::CheckFieldsExistInLocalTable(insertFields, localSchema_, tableSchema.name);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    auto updateFields = GetUpdateFields(vBucket, tableSchema);
+    bool isUpdateField = true;
+    std::string sql = GetInsertSqlForCloudSync(insertFields, tableSchema, updateFields, isUpdateField);
     sqlite3_stmt *insertStmt = nullptr;
     errCode = SQLiteUtils::GetStatement(dbHandle_, sql, insertStmt);
     if (errCode != E_OK) {
@@ -774,6 +736,9 @@ int SQLiteSingleVerRelationalStorageExecutor::InsertCloudData(VBucket &vBucket, 
         CloudStorageUtils::PrepareToFillAssetFromVBucket(vBucket, CloudStorageUtils::FillAssetBeforeDownload);
     }
     int ret = E_OK;
+    if (isUpdateField) {
+        insertFields.insert(insertFields.end(), updateFields.begin(), updateFields.end());
+    }
     errCode = BindValueToUpsertStatement(vBucket, insertFields, insertStmt);
     if (errCode != E_OK) {
         SQLiteUtils::ResetStatement(insertStmt, true, ret);
@@ -1311,9 +1276,19 @@ int SQLiteSingleVerRelationalStorageExecutor::DeleteCloudData(const std::string 
     return E_OK;
 }
 
-int SQLiteSingleVerRelationalStorageExecutor::OnlyUpdateLogTable(const VBucket &vBucket,
+int SQLiteSingleVerRelationalStorageExecutor::UpdateLogTableAndCol(const VBucket &vBucket,
     const TableSchema &tableSchema, OpType opType)
 {
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+    if (opType == OpType::ONLY_UPDATE_GID) {
+        int errCode = SQLiteRelationalUtils::UpdateConflictColumn(dbHandle_, vBucket, tableSchema,
+            SQLiteRelationalUtils::BindConflictFields);
+        if (errCode != E_OK) {
+            LOGE("[UpdateLogTableAndCol] update conflict column failed, %d", errCode);
+            return errCode;
+        }
+    }
+#endif
     return UpdateLogRecord(vBucket, tableSchema, opType);
 }
 
@@ -1535,7 +1510,9 @@ int SQLiteSingleVerRelationalStorageExecutor::MarkFlagAsConsistent(const std::st
         return -E_CLOUD_ERROR;
     }
     std::string sql = "UPDATE " + DBCommon::GetLogTableName(tableName) +
-        " SET flag=flag&(~0x20), " + CloudDbConstant::UNLOCKING_TO_UNLOCK + " WHERE cloud_gid=? and timestamp=?;";
+        " SET flag=flag&(~0x20), " + CloudDbConstant::UNLOCKING_TO_UNLOCK + " WHERE cloud_gid=? AND timestamp=? "
+        " AND (" + DBCommon::IsNotSameFlagSQL(LogInfoFlag::FLAG_LOCAL) + " OR " +
+        DBCommon::IsSameFlagSQL(LogInfoFlag::FLAG_UPLOAD_FINISHED) + ");";
     sqlite3_stmt *stmt = nullptr;
     int errCode = SQLiteUtils::GetStatement(dbHandle_, sql, stmt);
     if (errCode != E_OK) {

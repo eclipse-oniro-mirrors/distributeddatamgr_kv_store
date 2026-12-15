@@ -253,8 +253,11 @@ namespace {
         return StorageProxy::GetCloudDb(store);
     }
 
+    static constexpr uint8_t FLAG_COMPOSITE_PK_MATCH = 0x01;
+    static constexpr uint8_t FLAG_IS_DELETED = 0x02;
+
     void GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType pkType, const std::string &gidStr, int64_t id,
-        int expectCode, bool compositePkMatch = false)
+        int expectCode, uint8_t flags = 0)
     {
         /**
          * @tc.steps:step1. create db, create table.
@@ -271,7 +274,7 @@ namespace {
         EXPECT_EQ(storageProxy->StartTransaction(), E_OK);
         VBucket vBucket;
         vBucket["id"] = id ;
-        if (compositePkMatch) {
+        if (flags & FLAG_COMPOSITE_PK_MATCH) {
             std::string name = "zhangsan1";
             vBucket["name"] = name;
             vBucket["age"] = 10.1; // 10.1 is test age
@@ -281,6 +284,9 @@ namespace {
             vBucket["age"] = 10.11; // 10.11 is test age
         }
         vBucket[CloudDbConstant::GID_FIELD] = gidStr;
+        if (flags & FLAG_IS_DELETED) {
+            vBucket[CloudDbConstant::DELETE_FIELD] = true;
+        }
         DataInfoWithLog dataInfoWithLog;
         VBucket assetInfo;
         EXPECT_EQ(storageProxy->GetInfoByPrimaryKeyOrGid(g_tableName, vBucket, true, dataInfoWithLog, assetInfo),
@@ -411,7 +417,7 @@ namespace {
      */
     HWTEST_F(DistributedDBCloudSaveCloudDataTest, GetInfoByPrimaryKeyOrGidTest009, TestSize.Level0)
     {
-        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "", 1L, E_OK, true);
+        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "", 1L, E_OK, FLAG_COMPOSITE_PK_MATCH);
     }
 
     /**
@@ -424,7 +430,7 @@ namespace {
      */
     HWTEST_F(DistributedDBCloudSaveCloudDataTest, GetInfoByPrimaryKeyOrGidTest010, TestSize.Level0)
     {
-        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "", 1L, -E_NOT_FOUND, false);
+        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "", 1L, -E_NOT_FOUND);
     }
 
     /**
@@ -437,7 +443,7 @@ namespace {
      */
     HWTEST_F(DistributedDBCloudSaveCloudDataTest, GetInfoByPrimaryKeyOrGidTest011, TestSize.Level0)
     {
-        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "abcd0", 11L, E_OK, false);
+        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY, "abcd0", 11L, E_OK);
     }
 
     void VbucketWithoutPrimaryDataTest(PrimaryKeyType pkType)
@@ -775,6 +781,33 @@ namespace {
         std::string insertSql = "insert into " + g_tableName + " values('abcd ', 'ab');";
         std::vector<std::string> pkStr = { "abcd ", "ab " };
         PrimaryKeyCollateTest(createSql, insertSql, pkStr, true);
+    }
+
+    /**
+     * @tc.name: GetInfoByPrimaryKeyOrGidTest029
+     * @tc.desc: Test GetInfoByPrimaryKeyOrGid when vbucket is cloud-deleted and contains primary key,
+     *           the pk query branch and hashKey computation should be skipped, record found by gid.
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: test
+     */
+    HWTEST_F(DistributedDBCloudSaveCloudDataTest, GetInfoByPrimaryKeyOrGidTest029, TestSize.Level0)
+    {
+        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::SINGLE_PRIMARY_KEY, g_gid + std::to_string(0), 1L, E_OK,
+            FLAG_IS_DELETED);
+    }
+
+    /**
+     * @tc.name: GetInfoByPrimaryKeyOrGidTest030
+     * @tc.desc: Test GetInfoByPrimaryKeyOrGid when vbucket is cloud-deleted, gid is empty and contains primary key,
+     *           the hashKey computation is skipped, record not found since no gid to match.
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: test
+     */
+    HWTEST_F(DistributedDBCloudSaveCloudDataTest, GetInfoByPrimaryKeyOrGidTest030, TestSize.Level0)
+    {
+        GetInfoByPrimaryKeyOrGidTest(PrimaryKeyType::SINGLE_PRIMARY_KEY, "", 1L, -E_NOT_FOUND, FLAG_IS_DELETED);
     }
 
     void ConstructDownloadData(DownloadData &downloadData, GidType gidType, bool nullable, bool vBucketContains)
@@ -1312,6 +1345,129 @@ namespace {
     HWTEST_F(DistributedDBCloudSaveCloudDataTest, PutCloudSyncDataTest017, TestSize.Level1)
     {
         DeleteWithPkTest(PrimaryKeyType::COMPOSITE_PRIMARY_KEY);
+    }
+
+    void CheckLogFieldByDataKey(const std::string &tableName, int64_t dataKey,
+        const std::string &colName, const std::string &expectVal)
+    {
+        sqlite3 *db = RelationalTestUtils::CreateDataBase(g_dbDir + STORE_ID + DB_SUFFIX);
+        EXPECT_NE(db, nullptr);
+        std::string sql = "select " + colName + " from " + DBCommon::GetLogTableName(tableName) +
+            " where data_key = " + std::to_string(dataKey);
+        int count = 0;
+        int errCode = RelationalTestUtils::ExecSql(db, sql, nullptr, [&] (sqlite3_stmt *stmt) {
+            const unsigned char *val = sqlite3_column_text(stmt, 0);
+            EXPECT_TRUE(val != nullptr);
+            EXPECT_EQ(std::string(reinterpret_cast<const char *>(val)), expectVal);
+            count++;
+            return E_OK;
+        });
+        EXPECT_EQ(errCode, E_OK);
+        EXPECT_EQ(count, 1);
+        EXPECT_EQ(sqlite3_close_v2(db), E_OK);
+    }
+
+    int ExecSqlOnLocalDb(const std::string &sql)
+    {
+        sqlite3 *db = RelationalTestUtils::CreateDataBase(g_dbDir + STORE_ID + DB_SUFFIX);
+        EXPECT_NE(db, nullptr);
+        int errCode = RelationalTestUtils::ExecSql(db, sql);
+        EXPECT_EQ(sqlite3_close_v2(db), E_OK);
+        return errCode;
+    }
+
+    /**
+     * @tc.name: PutCloudSyncDataTest018
+     * @tc.desc: Test ONLY_UPDATE_GID updates conflict column and log metadata only
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudSaveCloudDataTest, PutCloudSyncDataTest018, TestSize.Level0)
+    {
+        PrepareDataBase(g_tableName, PrimaryKeyType::SINGLE_PRIMARY_KEY);
+        std::shared_ptr<StorageProxy> storageProxy = GetStorageProxy(g_cloudStore);
+        ASSERT_NE(storageProxy, nullptr);
+        EXPECT_EQ(storageProxy->StartTransaction(TransactType::IMMEDIATE), E_OK);
+
+        DownloadData downloadData;
+        VBucket vBucket;
+        vBucket["id"] = 1L;
+        vBucket["name"] = std::string("cloud_updated");
+        vBucket[CloudDbConstant::GID_FIELD] = g_gid + "0";
+        vBucket[CloudDbConstant::VERSION_FIELD] = std::string("v2");
+        vBucket[CloudDbConstant::SHARING_RESOURCE_FIELD] = std::string("sr2");
+        vBucket[CloudDbConstant::MODIFY_FIELD] = BASE_MODIFY_TIME;
+        downloadData.data.push_back(vBucket);
+        downloadData.existDataKey.push_back(1);
+        downloadData.existDataHashKey.push_back(Key());
+        downloadData.opType = { OpType::ONLY_UPDATE_GID };
+        EXPECT_EQ(storageProxy->PutCloudSyncData(g_tableName, downloadData), E_OK);
+        EXPECT_EQ(storageProxy->Commit(), E_OK);
+
+        // name should NOT change (non-conflict column untouched)
+        sqlite3 *db = RelationalTestUtils::CreateDataBase(g_dbDir + STORE_ID + DB_SUFFIX);
+        EXPECT_NE(db, nullptr);
+        int count = 0;
+        std::string sql = "select name from " + g_tableName + " where id = 1";
+        EXPECT_EQ(RelationalTestUtils::ExecSql(db, sql, nullptr, [&] (sqlite3_stmt *stmt) {
+            EXPECT_EQ(std::string(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), "zhangsan1");
+            count++;
+            return E_OK;
+        }), E_OK);
+        EXPECT_EQ(count, 1);
+        EXPECT_EQ(sqlite3_close_v2(db), E_OK);
+        CheckLogFieldByDataKey(g_tableName, 1, "version", "v2");
+    }
+
+    /**
+     * @tc.name: PutCloudSyncDataTest019
+     * @tc.desc: Test clear gid marks the log record flag with local
+     * @tc.type: FUNC
+     * @tc.require:
+     * @tc.author: xfz
+     */
+    HWTEST_F(DistributedDBCloudSaveCloudDataTest, PutCloudSyncDataTest019, TestSize.Level0)
+    {
+        /**
+         * @tc.steps:step1. create db, create table.
+         * @tc.expected: step1. return ok.
+         */
+        PrepareDataBase(g_tableName, PrimaryKeyType::SINGLE_PRIMARY_KEY);
+
+        /**
+         * @tc.steps:step2. preset data_key = 1 as cloud data (flag = 0x04, without FLAG_LOCAL).
+         * @tc.expected: step2. return ok.
+         */
+        std::string presetSql = "update " + DBCommon::GetLogTableName(g_tableName) +
+            " set flag = 4 where data_key = 1"; // 4 is FLAG_FORCE_PUSH_IGNORE
+        EXPECT_EQ(ExecSqlOnLocalDb(presetSql), E_OK);
+
+        /**
+         * @tc.steps:step3. construct data type = clear_gid, call PutCloudSyncData.
+         * @tc.expected: step3. return E_OK.
+         */
+        std::shared_ptr<StorageProxy> storageProxy = GetStorageProxy(g_cloudStore);
+        ASSERT_NE(storageProxy, nullptr);
+        EXPECT_EQ(storageProxy->StartTransaction(TransactType::IMMEDIATE), E_OK);
+
+        DownloadData downloadData;
+        VBucket vBucket;
+        vBucket[CloudDbConstant::GID_FIELD] = g_gid + "0";
+        vBucket[CloudDbConstant::MODIFY_FIELD] = BASE_MODIFY_TIME;
+        downloadData.data.push_back(vBucket);
+        downloadData.existDataKey.push_back(1);
+        downloadData.existDataHashKey.push_back(Key());
+        downloadData.opType = { OpType::CLEAR_GID };
+        EXPECT_EQ(storageProxy->PutCloudSyncData(g_tableName, downloadData), E_OK);
+        EXPECT_EQ(storageProxy->Commit(), E_OK);
+
+        /**
+         * @tc.steps:step4. verify gid is cleared and flag is local.
+         * @tc.expected: step4. verify ok.
+         */
+        CheckLogFieldByDataKey(g_tableName, 1, "cloud_gid", "");
+        CheckLogFieldByDataKey(g_tableName, 1, "flag", "2"); // 2 is FLAG_LOCAL
     }
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE

@@ -21,7 +21,7 @@
 namespace DocumentDB {
 constexpr const char *LOG_TAG_DOC = "GAUSSDB_RD";
 
-class LogPrint {
+class RdLogPrint {
 public:
     enum class Level {
         LEVEL_DEBUG,
@@ -36,9 +36,9 @@ public:
 } // namespace DocumentDB
 
 #define NO_LOG(...) // No log in normal and release. Used for the convenience when deep debugging
-#define GLOGD(...) LogPrint::Log(LogPrint::Level::LEVEL_DEBUG, LOG_TAG_DOC, __VA_ARGS__)
-#define GLOGI(...) LogPrint::Log(LogPrint::Level::LEVEL_INFO, LOG_TAG_DOC, __VA_ARGS__)
-#define GLOGW(...) LogPrint::Log(LogPrint::Level::LEVEL_WARN, LOG_TAG_DOC, __VA_ARGS__)
-#define GLOGE(...) LogPrint::Log(LogPrint::Level::LEVEL_ERROR, LOG_TAG_DOC, __VA_ARGS__)
-#define GLOGF(...) LogPrint::Log(LogPrint::Level::LEVEL_FATAL, LOG_TAG_DOC, __VA_ARGS__)
+#define GLOGD(...) RdLogPrint::Log(RdLogPrint::Level::LEVEL_DEBUG, LOG_TAG_DOC, __VA_ARGS__)
+#define GLOGI(...) RdLogPrint::Log(RdLogPrint::Level::LEVEL_INFO, LOG_TAG_DOC, __VA_ARGS__)
+#define GLOGW(...) RdLogPrint::Log(RdLogPrint::Level::LEVEL_WARN, LOG_TAG_DOC, __VA_ARGS__)
+#define GLOGE(...) RdLogPrint::Log(RdLogPrint::Level::LEVEL_ERROR, LOG_TAG_DOC, __VA_ARGS__)
+#define GLOGF(...) RdLogPrint::Log(RdLogPrint::Level::LEVEL_FATAL, LOG_TAG_DOC, __VA_ARGS__)
 #endif // LOG_PRINT_H

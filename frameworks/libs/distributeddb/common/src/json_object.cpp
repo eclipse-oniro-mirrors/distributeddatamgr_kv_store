@@ -126,13 +126,13 @@ int JsonObject::Parse(const std::string &inString)
 {
     // The jsoncpp lib parser in strict mode will still regard root type jsonarray as valid, but we require jsonobject
     if (isValid_) {
-        LOGE("[Json][Parse] Already Valid.");
+        LOGE("[Json] parse string already valid.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
     uint32_t nestDepth = CalculateNestDepth(inString, errCode);
     if (errCode != E_OK || nestDepth > maxNestDepth_) {
-        LOGE("[Json][Parse] Json calculate nest depth failed %d, depth=%" PRIu32 " exceed max allowed:%" PRIu32,
+        LOGE("[Json] Json calculate nest depth failed %d, depth=%" PRIu32 " exceed max allowed:%" PRIu32,
             errCode, nestDepth, maxNestDepth_);
         return -E_JSON_PARSE_FAIL;
     }
@@ -147,13 +147,13 @@ int JsonObject::Parse(const std::string &inString)
     auto end = reinterpret_cast<const std::string::value_type *>(inString.c_str() + inString.length());
     errCode = JsonReaderParseInner(jsonReader, begin, end, errs);
     if (errCode != E_OK) {
-        LOGE("[Json][Parse] Parse string to JsonValue fail");
+        LOGE("[Json] string to JsonValue fail");
         return errCode;
     }
     // The jsoncpp lib parser in strict mode will still regard root type jsonarray as valid, but we require jsonobject
     if (value_.type() != Json::ValueType::objectValue) {
         value_ = Json::Value();
-        LOGE("[Json][Parse] Not an object at root.");
+        LOGE("[Json] parse string not an object at root.");
         return -E_JSON_PARSE_FAIL;
     }
     isValid_ = true;
@@ -171,7 +171,7 @@ int JsonObject::Parse(const std::vector<uint8_t> &inData)
 int JsonObject::Parse(const uint8_t *dataBegin, const uint8_t *dataEnd)
 {
     if (isValid_) {
-        LOGE("[Json][Parse] Already Valid.");
+        LOGE("[Json] parse data already valid.");
         return -E_NOT_PERMIT;
     }
     if (dataBegin == nullptr || dataEnd == nullptr || dataBegin >= dataEnd) {
@@ -180,7 +180,7 @@ int JsonObject::Parse(const uint8_t *dataBegin, const uint8_t *dataEnd)
     int errCode = E_OK;
     uint32_t nestDepth = CalculateNestDepth(dataBegin, dataEnd, errCode);
     if (errCode != E_OK || nestDepth > maxNestDepth_) {
-        LOGE("[Json][Parse] Json calculate nest depth failed %d, depth:%" PRIu32 " exceed max allowed:%" PRIu32,
+        LOGE("[Json] Json calculate nest depth failed %d, depth:%" PRIu32 " exceed max allowed:%" PRIu32,
             errCode, nestDepth, maxNestDepth_);
         return -E_JSON_PARSE_FAIL;
     }
@@ -197,13 +197,13 @@ int JsonObject::Parse(const uint8_t *dataBegin, const uint8_t *dataEnd)
     // The endDoc parameter of reader::parse refer to the byte after the string itself
     errCode = JsonReaderParseInner(jsonReader, begin, end, errs);
     if (errCode != E_OK) {
-        LOGE("[Json][Parse] Parse dataRange to JsonValue fail");
+        LOGE("[Json] dataRange to JsonValue fail");
         return errCode;
     }
     // The jsoncpp lib parser in strict mode will still regard root type jsonarray as valid, but we require jsonobject
     if (value_.type() != Json::ValueType::objectValue) {
         value_ = Json::Value();
-        LOGE("[Json][Parse] Not an object at root.");
+        LOGE("[Json] parse data not an object at root.");
         return -E_JSON_PARSE_FAIL;
     }
     isValid_ = true;
@@ -218,7 +218,7 @@ bool JsonObject::IsValid() const
 std::string JsonObject::ToString() const
 {
     if (!isValid_) {
-        LOGE("[Json][ToString] Not Valid Yet.");
+        LOGE("[Json] to string not valid yet.");
         return std::string();
     }
 #ifdef JSONCPP_USE_BUILDER
@@ -254,7 +254,7 @@ bool JsonObject::IsFieldPathExist(const FieldPath &inPath) const
 int JsonObject::GetFieldTypeByFieldPath(const FieldPath &inPath, FieldType &outType) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetType] Not Valid Yet.");
+        LOGE("[Json] get type not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
@@ -268,7 +268,7 @@ int JsonObject::GetFieldTypeByFieldPath(const FieldPath &inPath, FieldType &outT
 int JsonObject::GetFieldValueByFieldPath(const FieldPath &inPath, FieldValue &outValue) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetValue] Not Valid Yet.");
+        LOGE("[Json] get value not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
@@ -382,7 +382,7 @@ int JsonObject::GetSubFieldPathAndType(const std::set<FieldPath> &inPath,
 int JsonObject::GetArraySize(const FieldPath &inPath, size_t &outSize) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetArraySize] Not Valid Yet.");
+        LOGE("[Json] get array size not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
@@ -401,21 +401,21 @@ int JsonObject::GetArrayContentOfStringOrStringArray(const FieldPath &inPath,
     std::vector<std::vector<std::string>> &outContent) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetArrayContent] Not Valid Yet.");
+        LOGE("[Json] Not Valid Yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
     const Json::Value &valueNode = GetJsonValueByFieldPath(inPath, errCode);
     if (errCode != E_OK) {
-        LOGW("[Json][GetArrayContent] Get JsonValue Fail=%d.", errCode);
+        LOGW("[Json] Get JsonValue Fail=%d.", errCode);
         return errCode;
     }
     if (valueNode.type() != Json::ValueType::arrayValue) {
-        LOGE("[Json][GetArrayContent] Not an array.");
+        LOGE("[Json] Not an array.");
         return -E_NOT_SUPPORT;
     }
     if (valueNode.size() > DBConstant::MAX_SET_VALUE_SIZE) {
-        LOGE("[Json][GetArrayContent] Exceeds max value size.");
+        LOGE("[Json] get array content exceeds max value size.");
         return -E_NOT_SUPPORT;
     }
     for (uint32_t index = 0; index < valueNode.size(); index++) {
@@ -436,7 +436,7 @@ int JsonObject::GetArrayContentOfStringOrStringArray(const FieldPath &inPath,
         }
         // If reach here, then something is not ok
         outContent.clear();
-        LOGE("[Json][GetArrayContent] Not string or array fail=%d at index:%" PRIu32, errCode, index);
+        LOGE("[Json] Not string or array fail=%d at index:%" PRIu32, errCode, index);
         return -E_NOT_SUPPORT;
     }
     return E_OK;
@@ -569,7 +569,7 @@ int JsonObject::InsertField(const FieldPath &inPath, FieldType inType, const Fie
 int JsonObject::DeleteField(const FieldPath &inPath)
 {
     if (!isValid_) {
-        LOGE("[Json][DeleteField] Not Valid Yet.");
+        LOGE("[Json] delete field not valid yet.");
         return -E_NOT_PERMIT;
     }
     if (inPath.empty()) {
@@ -728,23 +728,32 @@ int JsonObject::LocateJsonValueByFieldPath(const FieldPath &inPath, Json::Value 
 
 int JsonObject::GetObjectArrayByFieldPath(const FieldPath &inPath, std::vector<JsonObject> &outArray) const
 {
+    return GetObjectArrayByFieldPath(inPath, false, outArray);
+}
+
+int JsonObject::GetObjectArrayByFieldPath(const DistributedDB::FieldPath &inPath, bool isIgnore,
+    std::vector<JsonObject> &outArray) const
+{
     if (!isValid_) {
-        LOGE("[Json][GetValue] Not Valid Yet.");
+        LOGE("[Json] get object array not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
     const Json::Value &valueNode = GetJsonValueByFieldPath(inPath, errCode);
+    if (errCode == -E_INVALID_PATH && isIgnore) {
+        return E_OK;
+    }
     if (errCode != E_OK) {
-        LOGE("[Json][GetValue] Get json value failed. %d", errCode);
+        LOGE("[Json] get object array value failed. %d", errCode);
         return errCode;
     }
 
     if (!valueNode.isArray()) {
-        LOGE("[Json][GetValue] Not Array type.");
+        LOGE("[Json] Not Array type.");
         return -E_NOT_PERMIT;
     }
     if (valueNode.size() > DBConstant::MAX_SET_VALUE_SIZE) {
-        LOGE("[Json][GetValue] Exceeds max value size.");
+        LOGE("[Json] Exceeds max value size.");
         return -E_NOT_PERMIT;
     }
     for (Json::ArrayIndex i = 0; i < valueNode.size(); ++i) {
@@ -756,18 +765,18 @@ int JsonObject::GetObjectArrayByFieldPath(const FieldPath &inPath, std::vector<J
 int JsonObject::GetObjectByFieldPath(const FieldPath &inPath, JsonObject &outObj) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetValue] Not Valid Yet.");
+        LOGE("[Json] get object not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
     const Json::Value &valueNode = GetJsonValueByFieldPath(inPath, errCode);
     if (errCode != E_OK) {
-        LOGE("[Json][GetValue] Get json value failed. %d", errCode);
+        LOGE("[Json] get object value failed. %d", errCode);
         return errCode;
     }
 
     if (!valueNode.isObject()) {
-        LOGE("[Json][GetValue] Not Object type.");
+        LOGE("[Json] Not Object type.");
         return -E_NOT_PERMIT;
     }
     outObj = JsonObject(valueNode);
@@ -777,13 +786,13 @@ int JsonObject::GetObjectByFieldPath(const FieldPath &inPath, JsonObject &outObj
 int JsonObject::GetStringArrayByFieldPath(const FieldPath &inPath, std::vector<std::string> &outArray) const
 {
     if (!isValid_) {
-        LOGE("[Json][GetValue] Not Valid Yet.");
+        LOGE("[Json] get string array not valid yet.");
         return -E_NOT_PERMIT;
     }
     int errCode = E_OK;
     const Json::Value &valueNode = GetJsonValueByFieldPath(inPath, errCode);
     if (errCode != E_OK) {
-        LOGE("[Json][GetValue] Get json value failed. %d", errCode);
+        LOGE("[Json] get string array value failed. %d", errCode);
         return errCode;
     }
 
@@ -819,14 +828,14 @@ JsonObject& JsonObject::operator=(const JsonObject &other) = default;
 int JsonObject::Parse(const std::string &inString)
 {
     (void)inString;
-    LOGW("[Json][Parse] Json Omit From Compile.");
+    LOGW("[Json] parse string omit from compile.");
     return -E_NOT_PERMIT;
 }
 
 int JsonObject::Parse(const std::vector<uint8_t> &inData)
 {
     (void)inData;
-    LOGW("[Json][Parse] Json Omit From Compile.");
+    LOGW("[Json] parse vector omit from compile.");
     return -E_NOT_PERMIT;
 }
 
@@ -834,7 +843,7 @@ int JsonObject::Parse(const uint8_t *dataBegin, const uint8_t *dataEnd)
 {
     (void)dataBegin;
     (void)dataEnd;
-    LOGW("[Json][Parse] Json Omit From Compile.");
+    LOGW("[Json] parse data omit from compile.");
     return -E_NOT_PERMIT;
 }
 

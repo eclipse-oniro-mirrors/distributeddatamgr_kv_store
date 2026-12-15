@@ -178,7 +178,7 @@ int DataValue::Set(Blob *&blob)
 {
     ResetValue();
     if (blob == nullptr || blob->GetSize() < 0) {
-        LOGE("Transfer Blob to DataValue failed.");
+        LOGE("Blob to DataValue failed.");
         return -E_INVALID_ARGS;
     }
     type_ = StorageType::STORAGE_TYPE_BLOB;

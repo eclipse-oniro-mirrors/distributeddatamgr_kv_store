@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 #include "cloud/cloud_db_constant.h"
-#include "data_donation_utils.h"
 #include "rdb_general_ut.h"
 #include "sqlite_relational_utils.h"
 #include "relational_store_client.h"
@@ -36,6 +35,7 @@ public:
     void CloudInsertAndSync(int count);
     static UtDateBaseSchemaInfo GetDefaultSchema();
     static UtTableSchemaInfo GetTableSchema();
+    void PrepareDupCheckTable(const std::string &tableName);
 protected:
     static constexpr const char *CLOUD_SYNC_TABLE = "CLOUD_SYNC_TABLE";
 };
@@ -96,6 +96,27 @@ void DistributedDBRdbFullCloudSyncTest::CloudInsertAndSync(int count)
     // step2 cloud sync
     Query query = Query::Select().FromTable({CLOUD_SYNC_TABLE});
     ASSERT_NO_FATAL_FAILURE(RDBGeneralUt::CloudBlockSync(info1, query));
+}
+
+void DistributedDBRdbFullCloudSyncTest::PrepareDupCheckTable(const std::string &tableName)
+{
+    auto info1 = GetStoreInfo1();
+    UtTableSchemaInfo tableSchema;
+    tableSchema.name = tableName;
+    UtFieldInfo field;
+    field.field.colName = "id";
+    field.field.type = TYPE_INDEX<std::string>;
+    field.field.primary = true;
+    field.field.nullable = true;
+    field.field.dupCheckCol = true;
+    tableSchema.fieldInfo.push_back(field);
+    auto schemaInfo = GetTableSchemaInfo(info1);
+    schemaInfo.tablesInfo.push_back(tableSchema);
+    RDBGeneralUt::SetSchemaInfo(info1, schemaInfo);
+    RDBGeneralUt::SetCloudDbConfig(info1);
+    // Create the physical table before creating distributed table
+    EXPECT_EQ(ExecuteSQL("CREATE TABLE IF NOT EXISTS " + tableName + "(id TEXT)", info1), E_OK);
+    ASSERT_EQ(CreateDistributedTable(info1, tableName, TableSyncType::CLOUD_COOPERATION), E_OK);
 }
 
 /**
@@ -234,6 +255,10 @@ HWTEST_F(DistributedDBRdbFullCloudSyncTest, ArchiveSyncedData006, TestSize.Level
     int after = 0;
     ASSERT_EQ(SQLiteUtils::GetCountBySql(db, sql, after), E_OK);
     EXPECT_GT(after, before);
+    auto delegate = GetDelegate(info1);
+    EXPECT_EQ(delegate->RemoveDeviceData("", ClearMode::FLAG_ONLY), OK);
+    EXPECT_EQ(CountTableData(info1, DBCommon::GetLogTableName(CLOUD_SYNC_TABLE),
+        DBCommon::IsSameFlagSQL(LogInfoFlag::FLAG_ARCHIVED)), 0);
 }
 
 /**
@@ -615,6 +640,59 @@ HWTEST_F(DistributedDBRdbFullCloudSyncTest, InsertData001, TestSize.Level0)
     int afterWTime = 0;
     EXPECT_EQ(SQLiteUtils::GetCountBySql(db, getWTimeSQL, afterWTime), E_OK);
     EXPECT_NE(afterWTime, wTime);
+}
+
+/**
+ * @tc.name: UpdatePkNullForNonSyncedData001
+ * @tc.desc: When dupCheckCol PK is set to NULL and cloud_gid is empty, the log record should be physically deleted.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRdbFullCloudSyncTest, UpdatePkNullForNonSyncedData001, TestSize.Level1)
+{
+    const std::string tableName = "DUP_CHECK_TABLE";
+    ASSERT_NO_FATAL_FAILURE(PrepareDupCheckTable(tableName));
+    auto info1 = GetStoreInfo1();
+    std::string logTable = DBCommon::GetLogTableName(tableName);
+
+    // Insert data (non-synced, cloud_gid is empty)
+    EXPECT_EQ(ExecuteSQL("INSERT INTO " + tableName + " VALUES('key1')", info1), E_OK);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid=''"), 1);
+
+    // Update PK to NULL triggers _ON_UPDATE_NULL
+    EXPECT_EQ(ExecuteSQL("UPDATE " + tableName + " SET id = NULL WHERE id = 'key1'", info1), E_OK);
+
+    // Log should be physically deleted since cloud_gid is empty
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable), 0);
+}
+
+/**
+ * @tc.name: UpdatePkNullForSyncedData001
+ * @tc.desc: When dupCheckCol PK is set to NULL and cloud_gid is non-empty, the log should be marked as deleted.
+ * @tc.type: FUNC
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBRdbFullCloudSyncTest, UpdatePkNullForSyncedData001, TestSize.Level1)
+{
+    const std::string tableName = "DUP_CHECK_TABLE";
+    ASSERT_NO_FATAL_FAILURE(PrepareDupCheckTable(tableName));
+    auto info1 = GetStoreInfo1();
+    std::string logTable = DBCommon::GetLogTableName(tableName);
+
+    // Insert and cloud sync to fill cloud_gid
+    EXPECT_EQ(ExecuteSQL("INSERT INTO " + tableName + " VALUES('key1')", info1), E_OK);
+    Query query = Query::Select().FromTable({tableName});
+    ASSERT_NO_FATAL_FAILURE(RDBGeneralUt::CloudBlockSync(info1, query));
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), 1);
+
+    // Update PK to NULL triggers _ON_UPDATE_NULL
+    EXPECT_EQ(ExecuteSQL("UPDATE " + tableName + " SET id = NULL WHERE id = 'key1'", info1), E_OK);
+
+    // Log should be marked as deleted with data_key=-1 and flag containing DELETE|DEVICE_CLOUD_INCONSISTENCY
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable), 1);
+    std::string deleteCond = "data_key=-1 AND flag&" + DBCommon::FlagToStr(LogInfoFlag::FLAG_DELETE) + "!=0"
+        " AND flag&" + DBCommon::FlagToStr(LogInfoFlag::FLAG_DEVICE_CLOUD_INCONSISTENCY) + "!=0";
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, deleteCond), 1);
 }
 }
 #endif

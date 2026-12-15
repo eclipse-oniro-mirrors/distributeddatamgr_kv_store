@@ -35,7 +35,7 @@ void QueryExpression::AssemblyQueryInfo(const QueryObjType queryOperType, const 
     }
     if (queryInfo_.size() > MAX_OPR_TIMES) {
         SetErrFlag(false);
-        LOGE("Operate too much times!");
+        LOGE("too much times!");
         return;
     }
 
@@ -237,11 +237,11 @@ void QueryExpression::QueryAssetsOnly(const AssetsMap &assets)
         return;
     }
     if (queryInfo_.empty()) {
-        LOGE("[QueryExpression] the QueryAssetsOnly option must be connected with And.");
+        LOGE("[QueryExpression] empty query for assets only, must connect with And.");
         SetAssetsOnlyValidStatusIfNeed(-E_INVALID_ARGS);
         return;
     } else if (queryInfo_.back().operFlag != QueryObjType::AND) {
-        LOGE("[QueryExpression] the QueryAssetsOnly option must be connected with And.");
+        LOGE("[QueryExpression] assets only must be connected with And.");
         SetAssetsOnlyValidStatusIfNeed(-E_INVALID_ARGS);
         return;
     } else {
@@ -267,7 +267,7 @@ void QueryExpression::QueryAssetsOnly(const AssetsMap &assets)
     assetsGroupMap_[groupNum_] = assets;
     for (uint32_t i = 0; i <= groupNum_; i++) {
         if (assetsGroupMap_.find(i) == assetsGroupMap_.end()) {
-            LOGE("[QueryExpression]asset group " PRIu32 " not found, may be AssetsOnly interface use in wrong way.", i);
+            LOGE("[QueryExpression] asset group %" PRIu32 " not found, may be interface use in wrong way.", i);
             SetAssetsOnlyValidStatusIfNeed(-E_NOT_SUPPORT);
             return;
         }

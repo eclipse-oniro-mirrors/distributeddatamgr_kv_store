@@ -152,7 +152,7 @@ int SchemaObject::FlatBufferSchema::ParseFlatBufferSchema(const std::string &inD
     CHECK_NULL_UNLIKELY_RETURN_ERROR(schema);
     auto rootTable = schema->root_table();
     if (rootTable == nullptr || rootTable->is_struct()) {
-        LOGE("[FBSchema][Parse] Root table nullptr or is struct.");
+        LOGE("[FBSchema] Root table nullptr or is struct.");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
@@ -416,7 +416,7 @@ int ExtractFlatBufferValueFinal(const flatbuffers::Table &rootValue, const refle
     }
     errCode = DoExtractValue(rootValue, fieldInfo, outExtract);
     if (errCode != E_OK) {
-        LOGE("[ExtractFinal] DoExtract fail, errCode=%d.", errCode);
+        LOGE("extract final fail, errCode=%d.", errCode);
         return errCode;
     }
     return E_OK;
@@ -462,7 +462,7 @@ int SchemaObject::FlatBufferSchema::ExtractFlatBufferValue(RawString inPath, con
     // Verity vTable of rootTable before we extract anything from rootValue by reflection
     bool vTableOk = rootValue->VerifyTableStart(verifier);
     if (!vTableOk) {
-        LOGE("[FBSchema][Extract] Verify vTable of rootTable of value fail.");
+        LOGE("[FBSchema] Verify vTable of rootTable of value fail.");
         return -E_FLATBUFFER_VERIFY_FAIL;
     }
     errCode = ExtractFlatBufferValueFinal(*rootValue, *fieldInfo, verifier, outExtract);
@@ -524,7 +524,7 @@ int SchemaObject::FlatBufferSchema::ParseCheckRootTableDefine(const reflection::
     owner_.schemaDefine_.clear();
     auto fields = rootTable.fields();
     if (fields == nullptr || fields->size() == 0) {
-        LOGE("[FBSchema][ParseRootDefine] Empty define.");
+        LOGE("[FBSchema] Empty define.");
         return -E_SCHEMA_PARSE_FAIL;
     }
     for (uint32_t i = 0; i < fields->size(); i++) {
@@ -599,7 +599,7 @@ int SchemaObject::FlatBufferSchema::ParseCheckFieldInfo(const reflection::Schema
     const reflection::Field &field, const FieldPath &path, RawIndexInfos &indexCollect)
 {
     if (path.empty() || path.size() > SchemaConstant::SCHEMA_FEILD_PATH_DEPTH_MAX) {
-        LOGE("[FBSchema][ParseField] FieldPath size=%zu invalid.", path.size());
+        LOGE("[FBSchema] FieldPath size=%zu invalid.", path.size());
         return -E_SCHEMA_PARSE_FAIL;
     }
     uint32_t depth = path.size() - 1; // Depth count from zero
@@ -619,7 +619,7 @@ int SchemaObject::FlatBufferSchema::ParseCheckFieldInfo(const reflection::Schema
 
     if (IsRequiredSupportType(baseType)) {
         if (IsConflict(field.deprecated(), field.required())) {
-            LOGE("[FBSchema][ParseField] Deprecated conflict with required.");
+            LOGE("[FBSchema] Deprecated conflict with required.");
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
@@ -785,23 +785,23 @@ int CompareFieldInfoBesideType(const reflection::Field &selfField, const reflect
 {
     // Compare offset
     if (selfField.offset() != otherField.offset()) {
-        LOGW("[FBSchema][CompareField] Offset diff");
+        LOGW("[FBSchema] Offset diff");
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
     // Compare default value
     if (selfField.default_integer() != otherField.default_integer()) {
-        LOGE("[FBSchema][CompareField] DefaultInteger diff");
+        LOGE("[FBSchema] DefaultInteger diff");
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
     // QUEER: for the same default_real value in fbs, flatbuffer will generate different value in binary ???
     if (!IsDoubleNearlyEqual(selfField.default_real(), otherField.default_real())) {
-        LOGE("[FBSchema][CompareField] DefaultReal diff");
+        LOGE("[FBSchema] DefaultReal diff");
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
     // Ignore deprecated, Compare required
     if (IsRequiredSupportType(theType)) {
         if (selfField.required() != otherField.required()) {
-            LOGE("[FBSchema][CompareField] Require diff");
+            LOGE("[FBSchema] Require diff");
             return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
         }
     }
@@ -818,7 +818,7 @@ int CompareFieldInfo(const reflection::Field &selfField, const reflection::Field
     auto selfBaseType = selfType->base_type();
     auto otherBaseType = otherType->base_type();
     if (selfBaseType != otherBaseType) {
-        LOGE("[FBSchema][CompareField] BaseType diff:%s vs %s.", reflection::EnumNameBaseType(selfBaseType),
+        LOGE("[FBSchema] BaseType diff:%s vs %s.", reflection::EnumNameBaseType(selfBaseType),
             reflection::EnumNameBaseType(otherBaseType));
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
@@ -826,7 +826,7 @@ int CompareFieldInfo(const reflection::Field &selfField, const reflection::Field
         auto selfElementType = selfType->element();
         auto otherElementType = otherType->element();
         if (selfElementType != otherElementType) {
-            LOGE("[FBSchema][CompareField] ElementType diff:%" PRIu32 " vs %" PRIu32, selfElementType,
+            LOGE("[FBSchema] ElementType diff:%" PRIu32 " vs %" PRIu32, selfElementType,
                 otherElementType);
             return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
         }
@@ -856,7 +856,7 @@ int CompareExtraField(const PairConstPointer<reflection::Object> &bothObject)
             continue;
         }
         if (eachOtherField->required()) {
-            LOGE("[FBSchema][CompareDefine] Extra field should not be required.");
+            LOGE("[FBSchema] Extra field should not be required.");
             return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
         }
     }
@@ -939,7 +939,7 @@ int SchemaObject::FlatBufferSchema::CompareStruct(const PairConstPointer<reflect
     std::string selfName = SchemaUtils::StripNameSpace(selfStructName->str());
     std::string otherName = SchemaUtils::StripNameSpace(otherStructName->str());
     if (selfName != otherName) {
-        LOGE("[FBSchema][CompareStruct] The field is not of same struct type");
+        LOGE("[FBSchema] The field is not of same struct type");
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
     if (compared.count(selfName) != 0) { // This struct-type had already been compared, no need to do recurse again
@@ -948,12 +948,12 @@ int SchemaObject::FlatBufferSchema::CompareStruct(const PairConstPointer<reflect
     compared.insert(selfName);
     // Compare struct detail
     if (selfStructObj->minalign() != otherStructObj->minalign()) {
-        LOGE("[FBSchema][CompareStruct] The struct minalign differ, self=%d, other=%d.",
+        LOGE("[FBSchema] The struct minalign differ, self=%d, other=%d.",
             selfStructObj->minalign(), otherStructObj->minalign());
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
     if (selfStructObj->bytesize() != otherStructObj->bytesize()) {
-        LOGE("[FBSchema][CompareStruct] The struct bytesize differ, self=%d, other=%d.",
+        LOGE("[FBSchema] The struct bytesize differ, self=%d, other=%d.",
             selfStructObj->bytesize(), otherStructObj->bytesize());
         return -E_SCHEMA_UNEQUAL_INCOMPATIBLE;
     }
@@ -965,7 +965,7 @@ bool SchemaObject::FlatBufferSchema::IsFlatBufferSchema(const std::string &inOri
 {
     (void)inOriginal;
     (void)outDecoded;
-    LOGW("FlatBuffer Omit From Compile.");
+    LOGW("Omit From Compile.");
     return false;
 }
 

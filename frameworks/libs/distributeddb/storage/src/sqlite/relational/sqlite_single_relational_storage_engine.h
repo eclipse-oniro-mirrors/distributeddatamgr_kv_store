@@ -18,7 +18,9 @@
 
 #include "macro_utils.h"
 #include "relationaldb_properties.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_cache.h"
+#endif
 #include "sqlite_relational_utils.h"
 #include "sqlite_storage_engine.h"
 #include "sqlite_single_ver_relational_storage_executor.h"
@@ -76,26 +78,26 @@ public:
     int SetTrackerTable(const TrackerSchema &schema, const TableInfo &tableInfo, bool isFirstCreate);
     void CacheTrackerSchema(const TrackerSchema &schema);
     int GetOrInitTrackerSchemaFromMeta();
-    int SaveTrackerSchema(const std::string &tableName, bool isFirstCreate);
+    int ReInitTrackerSchemaFromMeta(SQLiteSingleVerRelationalStorageExecutor *handle);
+    int SaveTrackerSchema(const TrackerSchema &schema, bool isFirstCreate);
 
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records);
-    int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
-        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut);
     RelationalSchemaObject GetTrackerSchema() const;
     void SetTrackerSchema(const RelationalSchemaObject &trackerSchema);
     int CleanTrackerData(const std::string &tableName, int64_t cursor);
-
-    int SetSubscribeCursor(const DBSubscribeCursor &cursorIn);
 
     int SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty,
         SQLiteSingleVerRelationalStorageExecutor *handle, std::set<std::string> &clearWaterMarkTables,
         RelationalSchemaObject &schema);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
+    int QuerySubscribeOutput(const DBSubscribeCursor &cursorIn,
+        DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut);
+    int SetSubscribeCursor(const DBSubscribeCursor &cursorIn);
     int SetSubscribeSchema(const SubscribeSchema &schema);
     int SetTrackerMatrixInfo(const MatrixFileInfo &info);
     void SetBinlogDirPath(const std::string &path);
 
-#ifdef USE_DISTRIBUTEDDB_CLOUD
     int UpgradeSharedTable(const DataBaseSchema &cloudSchema, const std::vector<std::string> &deleteTableNames,
         const std::map<std::string, std::vector<Field>> &updateTableNames,
         const std::map<std::string, std::string> &alterTableNames);
@@ -220,8 +222,10 @@ private:
     mutable std::mutex genLogTaskCvMutex_;
     std::condition_variable genLogTaskCv_;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     std::mutex donationCacheMutex_;
     DataDonationCache dataDonationCache_;
+#endif
 };
 } // namespace DistributedDB
 #endif

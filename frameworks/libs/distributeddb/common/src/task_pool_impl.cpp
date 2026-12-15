@@ -38,25 +38,25 @@ TaskPoolImpl::~TaskPoolImpl()
 int TaskPoolImpl::Start()
 {
     if (maxThreads_ < minThreads_) {
-        LOGE("Start task pool failed, maxThreads(%d) < minThreads(%d).",
+        LOGE("task pool failed, maxThreads(%d) < minThreads(%d).",
             maxThreads_, minThreads_);
         return -E_INVALID_ARGS;
     }
     if (maxThreads_ <= 0) {
-        LOGE("Start task pool failed, maxThreads(%d) <= 0.", maxThreads_);
+        LOGE("task pool failed, maxThreads(%d) <= 0.", maxThreads_);
         return -E_INVALID_ARGS;
     }
     if (minThreads_ < 0) {
-        LOGE("Start task pool failed, minThreads(%d) < 0.", minThreads_);
+        LOGE("task pool failed, minThreads(%d) < 0.", minThreads_);
         return -E_INVALID_ARGS;
     }
-    LOGI("Start task pool min:%d, max:%d", minThreads_, maxThreads_);
+    LOGI("task pool min:%d, max:%d", minThreads_, maxThreads_);
     std::lock_guard<std::mutex> guard(tasksMutex_);
     isStarted_ = true; // parameters checked ok.
     isStopping_ = false;
     int errCode = SpawnThreads(true);
     if (errCode != E_OK) {
-        LOGW("Spawn threads failed when starting the task pool.");
+        LOGW("threads failed when starting the task pool.");
         // ignore the error, we will try when schedule().
     }
     return E_OK;
@@ -212,7 +212,7 @@ void TaskPoolImpl::GetTask(Task &task, TaskQueue *&queue)
 int TaskPoolImpl::SpawnThreads(bool isStart)
 {
     if (!isStarted_) {
-        LOGE("Spawn task pool threads failed, pool is not started.");
+        LOGE("task pool threads failed, pool is not started.");
         return -E_NOT_PERMIT;
     }
     if (curThreads_ >= maxThreads_) {
@@ -250,7 +250,7 @@ void TaskPoolImpl::ExitWorker()
     std::lock_guard<std::mutex> guard(tasksMutex_);
     allThreadsExited_.notify_all();
     --exitingThreads_;
-    LOGI("Task pool thread exit, cur:%d idle:%d, genericTaskCount:%d, queuedTaskCount:%d.",
+    LOGI("Task pool exit, cur:%d idle:%d, genericTaskCount:%d, queuedTaskCount:%d.",
         curThreads_, idleThreads_, genericTaskCount_, queuedTaskCount_);
 }
 

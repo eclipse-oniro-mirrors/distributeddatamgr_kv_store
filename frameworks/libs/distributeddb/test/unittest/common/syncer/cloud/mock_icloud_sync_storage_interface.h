@@ -60,6 +60,10 @@ public:
     MOCK_METHOD0(IsExistTableContainAssets, bool(void));
     MOCK_METHOD2(ConvertLogToLocal, int(const std::string &, const std::vector<std::string> &));
     MOCK_METHOD1(WaitAsyncGenLogTaskFinished, int(const std::vector<std::string> &));
+    MOCK_METHOD3(GetLockStatusByGid, int(const std::string &, const std::string &, LockStatus &));
+    MOCK_METHOD3(UpdateRecordFlagForAsyncDownload, int(const std::string &, bool, const LogInfo &));
+    MOCK_METHOD4(GetAssetsByGidOrHashKey, std::pair<int, uint32_t>(const TableSchema &, const std::string &,
+        const Bytes &, VBucket &));
 };
 
 }

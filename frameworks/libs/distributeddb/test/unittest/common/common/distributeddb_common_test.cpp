@@ -15,7 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <clocale>
+#include <cstdio>
+#include <set>
 #include <thread>
+
+#include "securec.h"
 
 #include "db_errno.h"
 #include "db_common.h"
@@ -33,6 +38,7 @@
 #include "task_queue.h"
 #include "time_tick_monitor.h"
 #include "user_change_monitor.h"
+#include "value_hash_calc.h"
 #include "relational_store_instance.h"
 #include "relationaldb_properties.h"
 #include "schema_utils.h"
@@ -1379,5 +1385,142 @@ HWTEST_F(DistributedDBCommonTest, CleanConcurrent001, TestSize.Level0)
         thread.join();
     }
     RuntimeConfig::Clean();
+}
+
+/**
+ * @tc.name: CalHash001
+ * @tc.desc: Test hashvalue calculation correctness
+ * @tc.type: FUNC
+ * @tc.author: ztx
+ */
+HWTEST_F(DistributedDBCommonTest, CalHash001, TestSize.Level0)
+{
+    const std::string input = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const std::string expect = "55096575e898b352eb40de70e586ecfff8837d05f1cedc80dc3d7b48583d4ce6";
+
+    std::vector<uint8_t> inputVec(input.begin(), input.end());
+    std::vector<uint8_t> hashvec;
+    int errCode = DBCommon::CalcValueHash(inputVec, hashvec);
+    EXPECT_EQ(errCode, E_OK);
+
+    // 转 hex与期望值比对
+    std::string hashHex;
+    for (uint8_t byte : hashvec) {
+        char buf[3];
+        (void)snprintf_s(buf, sizeof(buf), sizeof(buf) - 1, "%02x", byte);
+        hashHex += buf;
+    }
+    EXPECT_EQ(hashHex, expect);
+}
+
+/**
+ * @tc.name: CaseTransferWithHighByteUtf8001
+ * @tc.desc: Test ToLowerCase/ToUpperCase with UTF-8 strings containing high-bit bytes (>= 0x80)
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, CaseTransferWithHighByteUtf8001, TestSize.Level1)
+{
+    // Regression test for the signed char UB fix: high-bit bytes used to reach
+    // std::tolower/std::toupper as negative ints (out-of-range ctype table lookup).
+    // Pin the locale so the "high bytes are preserved" expectation is explicit.
+    (void)setlocale(LC_CTYPE, "C");
+
+    // UTF-8 strings containing bytes >= 0x80 ("你好世界" and mixed ASCII + high-bit bytes)
+    const std::string utf8Str = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C";
+    const std::string mixedStr = "AbC\xC3\x89\xE4\xBD\xA0xYz123";
+
+    // Must not crash (also verified under sanitizers); under the "C" locale high-bit
+    // bytes have no case mapping and are preserved as-is
+    EXPECT_EQ(DBCommon::ToLowerCase(utf8Str), utf8Str);
+    EXPECT_EQ(DBCommon::ToUpperCase(utf8Str), utf8Str);
+
+    // ASCII part is converted, high-bit part is preserved
+    EXPECT_EQ(DBCommon::ToLowerCase(mixedStr), "abc\xC3\x89\xE4\xBD\xA0xyz123");
+    EXPECT_EQ(DBCommon::ToUpperCase(mixedStr), "ABC\xC3\x89\xE4\xBD\xA0XYZ123");
+
+    // Repeated conversion is idempotent, results stay stable
+    EXPECT_EQ(DBCommon::ToLowerCase(DBCommon::ToLowerCase(mixedStr)), DBCommon::ToLowerCase(mixedStr));
+    EXPECT_EQ(DBCommon::ToUpperCase(DBCommon::ToUpperCase(mixedStr)), DBCommon::ToUpperCase(mixedStr));
+}
+
+/**
+ * @tc.name: CaseInsensitiveComparatorWithHighByteUtf8001
+ * @tc.desc: Test CaseInsensitiveComparator stability with high-bit UTF-8 bytes
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, CaseInsensitiveComparatorWithHighByteUtf8001, TestSize.Level1)
+{
+    (void)setlocale(LC_CTYPE, "C");
+
+    const std::string utf8Str = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C";
+    CaseInsensitiveComparator comparator;
+
+    // A string never compares "less" than itself and the result is stable across calls
+    EXPECT_FALSE(comparator(utf8Str, utf8Str));
+    EXPECT_EQ(comparator(utf8Str, utf8Str), comparator(utf8Str, utf8Str));
+
+    // Deterministic ordering under the "C" locale: std::string comparison follows unsigned
+    // char semantics, so a leading high-bit byte (0xE4) always sorts after any ASCII letter
+    EXPECT_FALSE(comparator(utf8Str, std::string("abc")));
+    EXPECT_TRUE(comparator(std::string("abc"), utf8Str));
+
+    // Usable as an associative container comparator with high-bit keys without crashing;
+    // ASCII keys differing only in case collapse to one entry
+    std::set<std::string, CaseInsensitiveComparator> caseInsensitiveSet;
+    caseInsensitiveSet.insert(utf8Str);
+    caseInsensitiveSet.insert("ABC");
+    caseInsensitiveSet.insert("abc");
+    ASSERT_EQ(caseInsensitiveSet.size(), static_cast<size_t>(2));
+    EXPECT_NE(caseInsensitiveSet.find(utf8Str), caseInsensitiveSet.end());
+    EXPECT_NE(caseInsensitiveSet.find("aBc"), caseInsensitiveSet.end());
+}
+
+/**
+ * @tc.name: HighByteInputValidation001
+ * @tc.desc: Test alnum and schema field name checks safely reject strings containing high-bit bytes
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, HighByteInputValidation001, TestSize.Level1)
+{
+    (void)setlocale(LC_CTYPE, "C");
+
+    const std::string mixedStr = "AbC\xC3\x89\xE4\xBD\xA0xYz123";
+
+    // High-bit bytes are not alnum/underscore: rejected without crash or misjudgement
+    EXPECT_FALSE(DBCommon::CheckIsAlnumOrUnderscore(mixedStr));
+    EXPECT_TRUE(DBCommon::CheckIsAlnumOrUnderscore("Abc_123"));
+
+    // Schema field names containing high-bit bytes are rejected with a parse error
+    EXPECT_EQ(SchemaUtils::CheckFieldName(mixedStr), -E_SCHEMA_PARSE_FAIL);
+    EXPECT_EQ(SchemaUtils::CheckFieldName("legal_name1"), E_OK);
+}
+
+/**
+ * @tc.name: DbCommonStringHelper001
+ * @tc.desc: Test DBCommon::IsPrefix and DBCommon::IsSameWithoutOrder basic behaviors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedDBCommonTest, DbCommonStringHelper001, TestSize.Level1)
+{
+    /**
+     * @tc.steps: step1. Check IsPrefix with matching/mismatching prefix and boundary sizes.
+     * @tc.expected: step1. Return true only when source starts with the exact prefix.
+     */
+    EXPECT_TRUE(DBCommon::IsPrefix("#_gid_value", "#_"));
+    EXPECT_FALSE(DBCommon::IsPrefix("#_gid_value", "#_GID"));
+    EXPECT_FALSE(DBCommon::IsPrefix("#_", "#_gid_value"));
+    EXPECT_TRUE(DBCommon::IsPrefix("#_", "#_"));
+    EXPECT_TRUE(DBCommon::IsPrefix("same", ""));
+
+    /**
+     * @tc.steps: step2. Check IsSameWithoutOrder for order-insensitive vector comparison.
+     * @tc.expected: step2. Return true when same elements regardless of order, false otherwise.
+     */
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({"a", "b", "c"}, {"c", "a", "b"}));
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({"a"}, {"a"}));
+    EXPECT_TRUE(DBCommon::IsSameWithoutOrder({}, {}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a", "b"}, {"a", "c"}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a", "a", "b"}, {"a", "b", "b"}));
+    EXPECT_FALSE(DBCommon::IsSameWithoutOrder({"a"}, {"a", "a"}));
 }
 }

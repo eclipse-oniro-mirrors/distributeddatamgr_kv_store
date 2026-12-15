@@ -45,19 +45,19 @@ int RelationalSchemaObject::ParseFromSchemaString(const std::string &inSchemaStr
     }
 
     if (inSchemaString.empty() || inSchemaString.size() > SchemaConstant::SCHEMA_STRING_SIZE_LIMIT) {
-        LOGE("[RelationalSchema][Parse] SchemaSize=%zu is invalid.", inSchemaString.size());
+        LOGE("[RelationalSchema] SchemaSize=%zu is invalid.", inSchemaString.size());
         return -E_INVALID_ARGS;
     }
     JsonObject schemaObj;
     int errCode = schemaObj.Parse(inSchemaString);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Schema json string parse failed: %d.", errCode);
+        LOGE("[RelationalSchema] schema json string parse failed: %d.", errCode);
         return errCode;
     }
 
     errCode = ParseRelationalSchema(schemaObj);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Parse to relational schema failed: %d.", errCode);
+        LOGE("[RelationalSchema] to relational schema failed: %d.", errCode);
         return errCode;
     }
 
@@ -167,6 +167,16 @@ void RelationalSchemaObject::RemoveTrackerSchema(const TrackerSchema &schema)
     GenerateTrackerSchemaString();
 }
 
+void RelationalSchemaObject::MergeTrackerSchema(const TrackerSchema &schema)
+{
+    if (!schema.isTrackAction && schema.trackerColNames.empty()) {
+        // if isTrackAction be false and trackerColNames is empty, will remove the tracker schema.
+        RemoveTrackerSchema(schema);
+    } else {
+        InsertTrackerSchema(schema);
+    }
+}
+
 void RelationalSchemaObject::GenerateTrackerSchemaString()
 {
     schemaString_ = {};
@@ -220,7 +230,7 @@ static bool ColumnsCompare(const std::map<std::string, std::string> &left,
     const std::map<std::string, std::string> &right)
 {
     if (left.size() != right.size()) {
-        LOGE("[ColumnsCompare] column size not equal");
+        LOGE("column size not equal");
         return false;
     }
     std::map<std::string, std::string>::const_iterator leftIt = left.begin();
@@ -228,7 +238,7 @@ static bool ColumnsCompare(const std::map<std::string, std::string> &left,
     for (; leftIt != left.end() && rightIt != right.end(); leftIt++, rightIt++) {
         if (strcasecmp(leftIt->first.c_str(), rightIt->first.c_str()) != 0 ||
             strcasecmp(leftIt->second.c_str(), rightIt->second.c_str()) != 0) {
-            LOGE("[ColumnsCompare] column not equal");
+            LOGE("column not equal");
             return false;
         }
     }
@@ -289,7 +299,7 @@ std::set<std::string> RelationalSchemaObject::CompareReferenceProperty(
         std::set<std::string> sharedTables = GetSharedTableForChangeTable(changeTables);
         changeTables.insert(sharedTables.begin(), sharedTables.end());
     }
-    LOGI("[CompareReferenceProperty] size = %zu", changeTables.size());
+    LOGI("size = %zu", changeTables.size());
     return changeTables;
 }
 
@@ -317,13 +327,13 @@ int RelationalSchemaObject::ParseFromTrackerSchemaString(const std::string &inSc
     JsonObject schemaObj;
     int errCode = schemaObj.Parse(inSchemaString);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Schema json string parse failed: %d.", errCode);
+        LOGE("[RelationalSchema] tracker json string parse failed: %d.", errCode);
         return errCode;
     }
 
     errCode = ParseTrackerSchema(schemaObj);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Parse to tracker schema failed: %d.", errCode);
+        LOGE("[RelationalSchema] to tracker schema failed: %d.", errCode);
         return errCode;
     }
 
@@ -367,7 +377,7 @@ int GetMemberFromJsonObject(const JsonObject &inJsonObject, const std::string &f
 {
     if (!inJsonObject.IsFieldPathExist(FieldPath {fieldName})) {
         if (isNecessary) {
-            LOGE("[RelationalSchema][Parse] Get schema not exist. isNecessary: %d", isNecessary);
+            LOGE("[RelationalSchema] Get schema not exist. isNecessary: %d", isNecessary);
             return -E_SCHEMA_PARSE_FAIL;
         }
         return -E_NOT_FOUND;
@@ -376,19 +386,19 @@ int GetMemberFromJsonObject(const JsonObject &inJsonObject, const std::string &f
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {fieldName}, fieldType);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     if (fieldType != expectType) {
-        LOGE("[RelationalSchema][Parse] Expect fieldType %d but: %d.",
+        LOGE("[RelationalSchema] Expect fieldType %d but: %d.",
             static_cast<int>(expectType), static_cast<int>(fieldType));
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     errCode = inJsonObject.GetFieldValueByFieldPath(FieldPath {fieldName}, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     return E_OK;
@@ -400,24 +410,24 @@ int RelationalSchemaObject::ParseTrackerSchema(const JsonObject &inJsonObject)
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {SchemaConstant::KEYWORD_SCHEMA_TABLE}, fieldType);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Get tracker schema TABLES fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get tracker schema TABLES fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Expect tracker TABLES fieldType ARRAY but %s.",
+        LOGE("[RelationalSchema] parse tracker TABLES expect ARRAY but %s.",
              SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> tables;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath {SchemaConstant::KEYWORD_SCHEMA_TABLE}, tables);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Get tracker schema TABLES value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get tracker schema TABLES value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     for (const JsonObject &table : tables) {
         errCode = ParseCheckTrackerTable(table);
         if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-            LOGE("[RelationalSchema][Parse] Parse schema TABLES failed: %d.", errCode);
+            LOGE("[RelationalSchema] parse schema TABLES failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
@@ -454,7 +464,7 @@ int RelationalSchemaObject::ParseCheckTrackerTableName(const JsonObject &inJsonO
         true, fieldValue);
     if (errCode == E_OK) { // LCOV_EXCL_BR_LINE
         if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) { // LCOV_EXCL_BR_LINE
-            LOGE("[RelationalSchema][Parse] Invalid characters in table name, err=%d.", errCode);
+            LOGE("[RelationalSchema] invalid characters in tracker table name, err=%d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         resultTable.SetTableName(fieldValue.stringValue);
@@ -472,7 +482,7 @@ int RelationalSchemaObject::ParseCheckTrackerExtendName(const JsonObject &inJson
             true, fieldValue);
         if (errCode == E_OK) { // LCOV_EXCL_BR_LINE
             if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) { // LCOV_EXCL_BR_LINE
-                LOGE("[RelationalSchema][Parse] Invalid characters in extend name, err=%d.", errCode);
+                LOGE("[RelationalSchema] Invalid characters in extend name, err=%d.", errCode);
                 return -E_SCHEMA_PARSE_FAIL;
             } else if (!fieldValue.stringValue.empty()) {
                 resultTable.SetExtendName(fieldValue.stringValue);
@@ -480,18 +490,18 @@ int RelationalSchemaObject::ParseCheckTrackerExtendName(const JsonObject &inJson
             }
             return E_OK;
         }
-        LOGE("[RelationalSchema][Parse] Get extend col names fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get extend col names fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Expect extend cols fieldType ARRAY but %s.",
+        LOGE("[RelationalSchema] Expect extend cols fieldType ARRAY but %s.",
              SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> fieldValues;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath{"EXTEND_NAMES"}, fieldValues);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Get extend col names value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get extend col names value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::set<std::string> colNames;
@@ -499,7 +509,7 @@ int RelationalSchemaObject::ParseCheckTrackerExtendName(const JsonObject &inJson
         FieldValue fieldValue;
         errCode = value.GetFieldValueByFieldPath(FieldPath {}, fieldValue);
         if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-            LOGE("[RelationalSchema][Parse] Parse extend col name failed: %d.", errCode);
+            LOGE("[RelationalSchema] extend col name failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         colNames.insert(fieldValue.stringValue);
@@ -513,18 +523,18 @@ int RelationalSchemaObject::ParseCheckTrackerName(const JsonObject &inJsonObject
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {"TRACKER_NAMES"}, fieldType);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Get tracker col names fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get tracker col names fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Expect tracker TABLES fieldType ARRAY but %s.",
+        LOGE("[RelationalSchema] check tracker TABLES expect ARRAY but %s.",
             SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> fieldValues;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath{"TRACKER_NAMES"}, fieldValues);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[RelationalSchema][Parse] Get tracker col names value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get tracker col names value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::set<std::string> colNames;
@@ -532,7 +542,7 @@ int RelationalSchemaObject::ParseCheckTrackerName(const JsonObject &inJsonObject
         FieldValue fieldValue;
         errCode = value.GetFieldValueByFieldPath(FieldPath {}, fieldValue);
         if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-            LOGE("[RelationalSchema][Parse] Parse tracker col name failed: %d.", errCode);
+            LOGE("[RelationalSchema] tracker col name failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         colNames.insert(fieldValue.stringValue);
@@ -589,7 +599,7 @@ int RelationalSchemaObject::ParseCheckSchemaVersion(const JsonObject &inJsonObje
         return E_OK;
     }
 
-    LOGE("[RelationalSchema][Parse] Unexpected SCHEMA_VERSION=%s.", fieldValue.stringValue.c_str());
+    LOGE("[RelationalSchema] Unexpected SCHEMA_VERSION=%s.", fieldValue.stringValue.c_str());
     return -E_SCHEMA_PARSE_FAIL;
 }
 
@@ -603,7 +613,7 @@ int RelationalSchemaObject::ParseCheckSchemaType(const JsonObject &inJsonObject)
     }
 
     if (SchemaUtils::Strip(fieldValue.stringValue) != SchemaConstant::KEYWORD_TYPE_RELATIVE) {
-        LOGE("[RelationalSchema][Parse] Unexpected SCHEMA_TYPE=%s.", fieldValue.stringValue.c_str());
+        LOGE("[RelationalSchema] Unexpected SCHEMA_TYPE=%s.", fieldValue.stringValue.c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     schemaType_ = SchemaType::RELATIVE;
@@ -633,7 +643,7 @@ int RelationalSchemaObject::ParseCheckTableMode(const JsonObject &inJsonObject)
     }
 
     if (!IsTableModeValid(fieldValue.stringValue)) {
-        LOGE("[RelationalSchema][Parse] Unexpected TABLE_MODE=%s.", fieldValue.stringValue.c_str());
+        LOGE("[RelationalSchema] Unexpected TABLE_MODE=%s.", fieldValue.stringValue.c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
 
@@ -647,24 +657,24 @@ int RelationalSchemaObject::ParseCheckSchemaTableDefine(const JsonObject &inJson
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {SchemaConstant::KEYWORD_SCHEMA_TABLE}, fieldType);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema TABLES fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema TABLES fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) {
-        LOGE("[RelationalSchema][Parse] Expect TABLES fieldType ARRAY but %s.",
+        LOGE("[RelationalSchema] Expect TABLES fieldType ARRAY but %s.",
             SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> tables;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath {SchemaConstant::KEYWORD_SCHEMA_TABLE}, tables);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema TABLES value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema TABLES value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     for (const JsonObject &table : tables) {
         errCode = ParseCheckTableInfo(table);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Parse schema TABLES failed: %d.", errCode);
+            LOGE("[RelationalSchema] check schema TABLES failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
@@ -722,7 +732,7 @@ int RelationalSchemaObject::ParseCheckTableName(const JsonObject &inJsonObject, 
         true, fieldValue);
     if (errCode == E_OK) {
         if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-            LOGE("[RelationalSchema][Parse] Invalid characters in table name, err=%d.", errCode);
+            LOGE("[RelationalSchema] invalid characters in table name, err=%d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         resultTable.SetTableName(fieldValue.stringValue);
@@ -735,13 +745,13 @@ int RelationalSchemaObject::ParseCheckTableDefine(const JsonObject &inJsonObject
     std::map<FieldPath, FieldType> tableFields;
     int errCode = inJsonObject.GetSubFieldPathAndType(FieldPath {"DEFINE"}, tableFields);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema TABLES DEFINE failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema TABLES DEFINE failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     for (const auto &field : tableFields) {
         if (field.second != FieldType::INTERNAL_FIELD_OBJECT) {
-            LOGE("[RelationalSchema][Parse] Expect schema TABLES DEFINE fieldType INTERNAL OBJECT but : %s.",
+            LOGE("[RelationalSchema] Expect schema TABLES DEFINE fieldType INTERNAL OBJECT but : %s.",
                 SchemaUtils::FieldTypeString(field.second).c_str());
             return -E_SCHEMA_PARSE_FAIL;
         }
@@ -749,12 +759,12 @@ int RelationalSchemaObject::ParseCheckTableDefine(const JsonObject &inJsonObject
         JsonObject fieldObj;
         errCode = inJsonObject.GetObjectByFieldPath(field.first, fieldObj);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Get table field object failed. %d", errCode);
+            LOGE("[RelationalSchema] Get table field failed. %d", errCode);
             return errCode;
         }
 
         if (!DBCommon::CheckIsAlnumOrUnderscore(field.first[1])) {
-            LOGE("[RelationalSchema][Parse] Invalid characters in field name, err=%d.", errCode);
+            LOGE("[RelationalSchema] Invalid characters in field name, err=%d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
 
@@ -762,7 +772,7 @@ int RelationalSchemaObject::ParseCheckTableDefine(const JsonObject &inJsonObject
         fieldInfo.SetFieldName(field.first[1]); // 1 : table name element in path
         errCode = ParseCheckTableFieldInfo(fieldObj, field.first, fieldInfo);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Parse table field info failed. %d", errCode);
+            LOGE("[RelationalSchema] table field info failed. %d", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         resultTable.AddField(fieldInfo);
@@ -809,12 +819,12 @@ int RelationalSchemaObject::ParseCheckOriginTableName(const JsonObject &inJsonOb
         false, fieldValue);
     if (errCode == E_OK) {
         if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-            LOGE("[RelationalSchema][Parse] Invalid characters in origin table name, err=%d.", errCode);
+            LOGE("[RelationalSchema] Invalid characters in origin table name, err=%d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         resultTable.SetOriginTableName(fieldValue.stringValue);
     } else if (errCode != -E_NOT_FOUND) {
-        LOGE("[RelationalSchema][Parse] Get schema orgin table name failed: %d", errCode);
+        LOGE("[RelationalSchema] Get schema orgin table name failed: %d", errCode);
         return errCode;
     }
     return E_OK;
@@ -887,24 +897,24 @@ int RelationalSchemaObject::ParseCheckReferenceProperty(const JsonObject &inJson
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {SchemaConstant::REFERENCE_PROPERTY}, fieldType);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema REFERENCE_PROPERTY fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema REFERENCE_PROPERTY fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) {
-        LOGE("[RelationalSchema][Parse] Expect TABLES REFERENCE_PROPERTY ARRAY but %s.",
+        LOGE("[RelationalSchema] Expect TABLES REFERENCE_PROPERTY ARRAY but %s.",
              SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> references;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath{SchemaConstant::REFERENCE_PROPERTY}, references);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema REFERENCE_PROPERTY value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema REFERENCE_PROPERTY value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     for (const JsonObject &reference : references) {
         errCode = ParseCheckReference(reference);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Parse schema reference failed: %d.", errCode);
+            LOGE("[RelationalSchema] schema reference failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
@@ -917,11 +927,11 @@ int RelationalSchemaObject::ParseCheckReference(const JsonObject &inJsonObject)
     int errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::SOURCE_TABLE_NAME, FieldType::LEAF_FIELD_STRING,
         true, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get source table name failed, errCode = %d", errCode);
+        LOGE("[RelationalSchema] Get source table name failed, errCode = %d", errCode);
         return errCode;
     }
     if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-        LOGE("[RelationalSchema][Parse] Invalid characters in source table name.");
+        LOGE("[RelationalSchema] Invalid characters in source table name.");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
@@ -930,18 +940,18 @@ int RelationalSchemaObject::ParseCheckReference(const JsonObject &inJsonObject)
     errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::TARGET_TABLE_NAME, FieldType::LEAF_FIELD_STRING,
         true, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get target table name failed, errCode = %d", errCode);
+        LOGE("[RelationalSchema] Get target table name failed, errCode = %d", errCode);
         return errCode;
     }
     if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-        LOGE("[RelationalSchema][Parse] Invalid characters in target table name.");
+        LOGE("[RelationalSchema] Invalid characters in target table name.");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     referenceProperty.targetTableName = fieldValue.stringValue;
     errCode = ParseCheckReferenceColumns(inJsonObject, referenceProperty);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Parse reference columns failed, errCode = %d", errCode);
+        LOGE("[RelationalSchema] reference columns failed, errCode = %d", errCode);
         return errCode;
     }
     referenceProperty_.emplace_back(referenceProperty);
@@ -956,25 +966,25 @@ int RelationalSchemaObject::ParseCheckReferenceColumns(const JsonObject &inJsonO
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {SchemaConstant::COLUMNS}, fieldType);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema reference COLUMNS fieldType failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema reference COLUMNS fieldType failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (FieldType::LEAF_FIELD_ARRAY != fieldType) {
-        LOGE("[RelationalSchema][Parse] Expect reference COLUMNS ARRAY but %s.",
+        LOGE("[RelationalSchema] Expect reference COLUMNS ARRAY but %s.",
              SchemaUtils::FieldTypeString(fieldType).c_str());
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::vector<JsonObject> columns;
     errCode = inJsonObject.GetObjectArrayByFieldPath(FieldPath{SchemaConstant::COLUMNS}, columns);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema reference COLUMNS value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema reference COLUMNS value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     for (const JsonObject &column : columns) {
         errCode = ParseCheckReferenceColumn(column, tableReferenceProperty);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Parse reference one COLUMN failed: %d.", errCode);
+            LOGE("[RelationalSchema] reference one COLUMN failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
     }
@@ -988,11 +998,11 @@ int RelationalSchemaObject::ParseCheckReferenceColumn(const JsonObject &inJsonOb
     int errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::SOURCE_COL, FieldType::LEAF_FIELD_STRING,
         true, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get source col failed, errCode = %d", errCode);
+        LOGE("[RelationalSchema] Get source col failed, errCode = %d", errCode);
         return errCode;
     }
     if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-        LOGE("[RelationalSchema][Parse] Invalid characters in source col name.");
+        LOGE("[RelationalSchema] Invalid characters in source col name.");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
@@ -1000,11 +1010,11 @@ int RelationalSchemaObject::ParseCheckReferenceColumn(const JsonObject &inJsonOb
     errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::TARGET_COL, FieldType::LEAF_FIELD_STRING,
         true, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get target col failed, errCode = %d", errCode);
+        LOGE("[RelationalSchema] Get target col failed, errCode = %d", errCode);
         return errCode;
     }
     if (!DBCommon::CheckIsAlnumOrUnderscore(fieldValue.stringValue)) {
-        LOGE("[RelationalSchema][Parse] Invalid characters in target col name.");
+        LOGE("[RelationalSchema] Invalid characters in target col name.");
         return -E_SCHEMA_PARSE_FAIL;
     }
     std::string targetCol = fieldValue.stringValue;
@@ -1033,20 +1043,20 @@ int RelationalSchemaObject::ParseCheckTableIndex(const JsonObject &inJsonObject,
     std::map<FieldPath, FieldType> tableFields;
     int errCode = inJsonObject.GetSubFieldPathAndType(FieldPath {"INDEX"}, tableFields);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema TABLES INDEX failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema TABLES INDEX failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     for (const auto &field : tableFields) {
         if (field.second != FieldType::LEAF_FIELD_ARRAY) {
-            LOGE("[RelationalSchema][Parse] Expect schema TABLES INDEX fieldType ARRAY but : %s.",
+            LOGE("[RelationalSchema] Expect schema TABLES INDEX fieldType ARRAY but : %s.",
                 SchemaUtils::FieldTypeString(field.second).c_str());
             return -E_SCHEMA_PARSE_FAIL;
         }
         CompositeFields indexDefine;
         errCode = inJsonObject.GetStringArrayByFieldPath(field.first, indexDefine);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][Parse] Get schema TABLES INDEX field value failed: %d.", errCode);
+            LOGE("[RelationalSchema] Get schema TABLES INDEX field value failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         resultTable.AddIndexDefine(field.first[1], indexDefine); // 1 : second element in path
@@ -1063,7 +1073,7 @@ int RelationalSchemaObject::ParseCheckTableUnique(const JsonObject &inJsonObject
     std::vector<CompositeFields> uniques;
     int errCode = inJsonObject.GetArrayContentOfStringOrStringArray(FieldPath {"UNIQUE"}, uniques);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][Parse] Get schema TABLES UNIQUE failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get schema TABLES UNIQUE failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     resultTable.SetUniqueDefine(uniques);
@@ -1169,7 +1179,7 @@ int RelationalSchemaObject::ParseCheckTrackerAction(const JsonObject &inJsonObje
         fieldValue.boolValue = false;
         errCode = E_OK;
     } else {
-        LOGE("[RelationalSchema][Parse] get TRACKER_ACTION failed %d", errCode);
+        LOGE("[RelationalSchema] get TRACKER_ACTION failed %d", errCode);
     }
     return errCode;
 }
@@ -1471,32 +1481,32 @@ int RelationalSchemaObject::ParseDistributedVersion(const JsonObject &inJsonObje
 {
     const std::string fieldName = SchemaConstant::KEYWORD_DISTRIBUTED_VERSION;
     if (!inJsonObject.IsFieldPathExist(FieldPath {fieldName})) {
-        LOGE("[RelationalSchema][ParseDistributedVersion] Distributed schema has no version");
+        LOGE("[RelationalSchema] Distributed schema has no version");
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     FieldType fieldType;
     int errCode = inJsonObject.GetFieldTypeByFieldPath(FieldPath {fieldName}, fieldType);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][ParseDistributedVersion] Get fieldType of version failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get fieldType of version failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     if (fieldType != FieldType::LEAF_FIELD_INTEGER && fieldType != FieldType::LEAF_FIELD_LONG) {
-        LOGE("[RelationalSchema][ParseDistributedVersion] Get fieldType of version failed. Found type: %d.", fieldType);
+        LOGE("[RelationalSchema] Get fieldType of version failed. Found type: %d.", fieldType);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     FieldValue fieldValue;
     errCode = inJsonObject.GetFieldValueByFieldPath(FieldPath {fieldName}, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[RelationalSchema][ParseDistributedVersion] Get version value failed: %d.", errCode);
+        LOGE("[RelationalSchema] Get version value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
 
     int64_t versionValue = fieldType == FieldType::LEAF_FIELD_INTEGER ?
         static_cast<int64_t>(fieldValue.integerValue) : fieldValue.longValue;
     if (versionValue < 0 || versionValue > UINT32_MAX) {
-        LOGE("[RelationalSchema][ParseDistributedVersion] Version value out of range, value is: %" PRId64,
+        LOGE("[RelationalSchema] Version value out of range, value is: %" PRId64,
             versionValue);
         return -E_SCHEMA_PARSE_FAIL;
     }
@@ -1605,7 +1615,7 @@ int RelationalSchemaObject::ParseEqualConstraint(const JsonObject &inJsonObject,
     int errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::KEYWORD_EQUAL_NOT_NULL,
         FieldType::LEAF_FIELD_BOOL, true, fieldValue);
     if (errCode != E_OK) {
-        LOGE("[ParseEqualConstraint] Get NOT_NULL value failed: %d.", errCode);
+        LOGE("Get NOT_NULL value failed: %d.", errCode);
         return -E_SCHEMA_PARSE_FAIL;
     }
     constraint.notNull = fieldValue.boolValue;
@@ -1615,7 +1625,7 @@ int RelationalSchemaObject::ParseEqualConstraint(const JsonObject &inJsonObject,
         errCode = GetMemberFromJsonObject(inJsonObject, SchemaConstant::KEYWORD_EQUAL_HAS_DEFAULT,
             FieldType::LEAF_FIELD_BOOL, true, hasDefaultValue);
         if (errCode != E_OK) {
-            LOGE("[ParseEqualConstraint] Get HAS_DEFAULT value failed: %d.", errCode);
+            LOGE("Get HAS_DEFAULT value failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         constraint.hasDefault = hasDefaultValue.boolValue;
@@ -1697,7 +1707,7 @@ int RelationalSchemaObject::ParseFieldSyncPolicyField(const JsonObject &inJsonOb
         errCode = SchemaUtils::ExtractJsonObjArray(inJsonObject,
             SchemaConstant::KEYWORD_EQUAL_CONSTRAINTS, constraintsArray);
         if (errCode != E_OK) {
-            LOGE("[RelationalSchema][ParseFieldSyncPolicyField] Parse EQUAL_CONSTRAINTS array failed: %d.", errCode);
+            LOGE("[RelationalSchema] EQUAL_CONSTRAINTS array failed: %d.", errCode);
             return -E_SCHEMA_PARSE_FAIL;
         }
         for (const auto &constraintObj : constraintsArray) {
@@ -1721,7 +1731,7 @@ bool RelationalSchemaObject::IsNeedSkipSyncField(const FieldInfo &fieldInfo, con
     }
     auto it = tables_.find(tableName);
     if (it == tables_.end()) {
-        LOGW("[RelationalSchemaObject][IsNeedSkipSyncField] Unknown table %s size %zu",
+        LOGW("[RelationalSchemaObject] unknown table %s size %zu",
             DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size());
         return false;
     }
@@ -1761,7 +1771,7 @@ std::vector<FieldInfo> RelationalSchemaObject::GetSyncFieldInfo(const std::strin
     std::vector<FieldInfo> res;
     auto it = tables_.find(tableName);
     if (it == tables_.end()) {
-        LOGW("[RelationalSchemaObject][GetSyncFieldInfo] Unknown table %s size %zu",
+        LOGW("[RelationalSchemaObject] Unknown table %s size %zu",
             DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size());
         return res;
     }

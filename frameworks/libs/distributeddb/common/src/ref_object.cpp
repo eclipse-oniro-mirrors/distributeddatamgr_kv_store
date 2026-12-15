@@ -83,7 +83,7 @@ void RefObject::OnLastRef(const std::function<void(void)> &callback) const
 {
     if (onLast_) {
         std::string tag = GetObjectTag();
-        LOGW("%s object set 'OnLastRef()' callback twice.", tag.c_str());
+        LOGW("%s set last ref callback twice.", tag.c_str());
         return;
     }
     onLast_ = callback;
@@ -93,7 +93,7 @@ void RefObject::OnKill(const std::function<void(void)> &callback)
 {
     if (onKill_) {
         std::string tag = GetObjectTag();
-        LOGW("%s object set 'OnKill()' callback twice.", tag.c_str());
+        LOGW("%s set kill callback twice.", tag.c_str());
         return;
     }
     onKill_ = callback;

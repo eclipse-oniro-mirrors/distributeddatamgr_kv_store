@@ -1232,9 +1232,13 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalRemoveDeviceDataTest, CleanCloudD
      */
     CloudDBSyncUtilsTest::callSync(g_tables, SYNC_MODE_CLOUD_MERGE, DBStatus::OK, g_delegate);
     ASSERT_EQ(g_delegate->RemoveDeviceData(device, DistributedDB::FLAG_AND_DATA), DBStatus::OK);
-    CheckCleanDataNum(db, g_tables, {40, 35});
+    // data was updated by cloud, will be clean in remove device data
+    // 5 delete data update by cloud, local is 40
+    CheckCleanDataNum(db, g_tables, {40, 40});
+    // log has same count with data
     CheckLocalLogCount(db, g_tables, {40, 40});
-    CheckLogoutLogCount(db, g_tables, {15, 10});
+    // cloud data and local upload finished will mark Logout
+    CheckLogoutLogCount(db, g_tables, {40, 40});
 }
 
 /*
@@ -2143,7 +2147,7 @@ HWTEST_F(DistributedDBCloudInterfacesRelationalRemoveDeviceDataTest, CleanCloudD
  * @tc.require:
  * @tc.author: xiefengzhu
  */
-HWTEST_F(DistributedDBCloudInterfacesRelationalRemoveDeviceDataTest, CleanCloudDataTableTest004, TestSize.Level0)
+HWTEST_F(DistributedDBCloudInterfacesRelationalRemoveDeviceDataTest, CleanCloudDataTableTest004, TestSize.Level3)
 {
     // step1. insert cloudtable records and sync
     int64_t paddingSize = 20;

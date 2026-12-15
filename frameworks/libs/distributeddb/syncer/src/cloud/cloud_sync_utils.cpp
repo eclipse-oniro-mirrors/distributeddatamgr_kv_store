@@ -40,7 +40,8 @@ int CloudSyncUtils::GetCloudPkVals(const VBucket &datum, const std::vector<std::
         Type type;
         bool isExisted = CloudStorageUtils::GetTypeCaseInsensitive(pkColName, datum, type);
         if (!isExisted) {
-            LOGE("[GetCloudPkVals] Cloud data do not contain expected primary field value");
+            LOGE("[GetCloudPkVals] Cloud data do not contain expected primary field value: %s",
+                DBCommon::StringMiddleMaskingWithLen(pkColName).c_str());
             return -E_CLOUD_ERROR;
         }
         cloudPkVals.push_back(type);
@@ -56,6 +57,8 @@ ChangeType CloudSyncUtils::OpTypeToChangeType(OpType strategy)
         case OpType::DELETE:
             return OP_DELETE;
         case OpType::UPDATE:
+        case OpType::INTEGRATE:
+        case OpType::ONLY_UPDATE_GID:
             return OP_UPDATE;
         default:
             return OP_BUTT;
@@ -159,7 +162,7 @@ bool CloudSyncUtils::NeedSaveData(const LogInfo &localLogInfo, const LogInfo &cl
 }
 
 int CloudSyncUtils::CheckParamValid(const std::vector<DeviceID> &devices, SyncMode mode,
-    AssetConflictPolicy policy, bool isAsyncDownloadAssets)
+    AssetConflictPolicy policy, bool isAsyncDownloadAssets, bool isExistHandler)
 {
     if (devices.size() != 1) {
         LOGE("[CloudSyncer] invalid devices size %zu", devices.size());
@@ -178,6 +181,11 @@ int CloudSyncUtils::CheckParamValid(const std::vector<DeviceID> &devices, SyncMo
     if (mode < SyncMode::SYNC_MODE_PUSH_ONLY || mode > SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL) {
         LOGE("[CloudSyncer] invalid mode %d", static_cast<int>(mode));
         return -E_INVALID_ARGS;
+    }
+    if ((mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH || mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL) &&
+        !isExistHandler) {
+        LOGE("[CloudSyncer] not support mode %d without handler", static_cast<int>(mode));
+        return -E_NOT_SUPPORT;
     }
     if (isAsyncDownloadAssets && policy == AssetConflictPolicy::CONFLICT_POLICY_TEMP_PATH) {
         LOGE("[CloudSyncer] not support async download assets with policy[%" PRIu32 "]", static_cast<uint32_t>(policy));
@@ -801,6 +809,40 @@ bool CloudSyncUtils::IsNeedUpdateAsset(const VBucket &data)
     return false;
 }
 
+namespace {
+OpType CalcAssetOpType(uint32_t flag)
+{
+    if ((flag & static_cast<uint32_t>(LogInfoFlag::FLAG_CLOUD_UPDATE_LOCAL)) ==
+        static_cast<uint32_t>(LogInfoFlag::FLAG_CLOUD_UPDATE_LOCAL)) {
+        return OpType::UPDATE;
+    }
+    if ((flag & static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) ==
+        static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) {
+        return OpType::DELETE;
+    }
+    return OpType::INSERT;
+}
+
+// Whether the gid value held by a Type variant is empty
+bool IsGidValueEmpty(const Type &gidValue)
+{
+    return gidValue.index() == TYPE_INDEX<std::string> &&
+        std::get<std::string>(gidValue).empty();
+}
+
+template<typename Action>
+void ForEachDelDataEntry(const CloudSyncBatch &delData, Action &&action)
+{
+    const auto &extend = delData.extend;
+    const auto &hashKeys = delData.hashKey;
+    for (size_t i = 0; i < extend.size() && i < hashKeys.size(); ++i) {
+        std::string hashKeyStr;
+        DBCommon::VectorToString(hashKeys[i], hashKeyStr);
+        action(i, hashKeyStr);
+    }
+}
+}
+
 std::tuple<int, DownloadList, ChangedData> CloudSyncUtils::GetDownloadListByGid(
     const std::shared_ptr<StorageProxy> &proxy, const std::vector<std::string> &data, const std::string &table,
     bool ignoredToDownload)
@@ -808,50 +850,61 @@ std::tuple<int, DownloadList, ChangedData> CloudSyncUtils::GetDownloadListByGid(
     std::tuple<int, DownloadList, ChangedData> res;
     std::vector<std::string> pkColNames;
     std::vector<Field> assetFields;
-    auto &[errCode, downloadList, changeData] = res;
     std::vector<std::string> localPkNames;
+    int &errCode = std::get<0>(res);
     errCode = proxy->GetPkAndAssetsFields(table, pkColNames, assetFields, localPkNames);
     if (errCode != E_OK) {
         LOGE("[CloudSyncUtils] Get %s pk names by failed %d", DBCommon::StringMiddleMasking(table).c_str(), errCode);
         return res;
     }
+    ChangedData &changeData = std::get<2>(res);
     changeData.tableName = table;
     changeData.type = ChangedDataType::ASSET;
     changeData.field = pkColNames;
+    DownloadList &downloadList = std::get<1>(res);
+    DownloadListContext ctx{proxy, table, std::move(pkColNames), std::move(localPkNames), ignoredToDownload};
     for (const auto &gid : data) {
-        VBucket assetInfo;
-        VBucket record;
-        record[CloudDbConstant::GID_FIELD] = gid;
-        DataInfoWithLog dataInfo;
-        errCode = proxy->GetInfoByPrimaryKeyOrGid(table, record, false, dataInfo, assetInfo);
+        errCode = AppendDownloadAssetUnit(ctx, gid, downloadList);
         if (errCode != E_OK) {
             LOGE("[CloudSyncUtils] Get download list by gid failed %s %d", gid.c_str(), errCode);
             break;
         }
-        Type prefix;
-        std::vector<Type> pkVal;
-        OpType strategy = OpType::INSERT;
-        if ((dataInfo.logInfo.flag & static_cast<uint32_t>(LogInfoFlag::FLAG_CLOUD_UPDATE_LOCAL)) ==
-            static_cast<uint32_t>(LogInfoFlag::FLAG_CLOUD_UPDATE_LOCAL)) {
-            strategy = OpType::UPDATE;
-        } else if ((dataInfo.logInfo.flag & static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) ==
-                   static_cast<uint32_t>(LogInfoFlag::FLAG_DELETE)) {
-            strategy = OpType::DELETE;
-        }
-        errCode = CloudSyncUtils::GetCloudPkVals(dataInfo.primaryKeys, pkColNames, dataInfo.logInfo.dataKey, pkVal);
-        if (errCode != E_OK) {
-            LOGE("[CloudSyncUtils] HandleTagAssets cannot get primary key value list. %d", errCode);
-            break;
-        }
-        if (IsSinglePrimaryKey(pkColNames) && !pkVal.empty()) {
-            prefix = pkVal[0];
-        }
-        auto assetsMap = AssetOperationUtils::FilterNeedDownloadAsset(ignoredToDownload, assetInfo);
-        downloadList.push_back(
-            std::make_tuple(dataInfo.logInfo.cloudGid, prefix, strategy, assetsMap, dataInfo.logInfo.hashKey,
-                pkVal, dataInfo.logInfo.timestamp));
     }
     return res;
+}
+
+int CloudSyncUtils::AppendDownloadAssetUnit(const DownloadListContext &ctx, const std::string &gid,
+    DownloadList &downloadList)
+{
+    VBucket assetInfo;
+    VBucket record;
+    record[CloudDbConstant::GID_FIELD] = gid;
+    DataInfoWithLog dataInfo;
+    int errCode = ctx.proxy->GetInfoByPrimaryKeyOrGid(ctx.table, record, false, dataInfo, assetInfo);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+    OpType strategy = CalcAssetOpType(dataInfo.logInfo.flag);
+    std::vector<Type> pkVal;
+    errCode = CloudSyncUtils::GetCloudPkVals(dataInfo.primaryKeys, ctx.pkColNames, dataInfo.logInfo.dataKey, pkVal);
+    if (errCode != E_OK) {
+        LOGE("[CloudSyncUtils] HandleTagAssets cannot get primary key value list. %d", errCode);
+        return errCode;
+    }
+    Type prefix;
+    if (IsSinglePrimaryKey(ctx.pkColNames) && !pkVal.empty()) {
+        prefix = pkVal[0];
+    }
+    auto assetsMap = AssetOperationUtils::FilterNeedDownloadAsset(ctx.ignoredToDownload, assetInfo);
+    std::vector<Type> dupLocalPkVals;
+    if (CloudSyncUtils::IsUseDupLocalPkForNotify(ctx.localPkNames.size())) {
+        (void)CloudSyncUtils::GetCloudPkVals(dataInfo.dupLocalPkValues, ctx.localPkNames,
+            dataInfo.logInfo.dataKey, dupLocalPkVals);
+    }
+    downloadList.push_back(
+        std::make_tuple(dataInfo.logInfo.cloudGid, prefix, strategy, assetsMap, dataInfo.logInfo.hashKey,
+            pkVal, dataInfo.logInfo.timestamp, std::move(dupLocalPkVals)));
+    return E_OK;
 }
 
 void CloudSyncUtils::UpdateMaxTimeWithDownloadList(const DownloadList &downloadList, const std::string &table,
@@ -1243,16 +1296,21 @@ bool CloudSyncUtils::NeedCompensated(const CloudSyncer::CloudTaskInfo &taskInfo,
 
 int CloudSyncUtils::CheckSyncOptionParams(const CloudSyncOption &option)
 {
-    if (option.waitTime > DBConstant::MAX_SYNC_TIMEOUT || option.waitTime < DBConstant::INFINITE_WAIT) {
-        return -E_INVALID_ARGS;
-    }
-    if (option.priorityLevel < CloudDbConstant::PRIORITY_TASK_DEFAULT_LEVEL ||
-        option.priorityLevel > CloudDbConstant::PRIORITY_TASK_MAX_LEVEL) {
-        LOGE("[CloudSyncUtils] priority level is invalid value:%d", option.priorityLevel);
-        return -E_INVALID_ARGS;
+    if (!IsCustomSyncMode(option.mode)) {
+        if (option.waitTime > DBConstant::MAX_SYNC_TIMEOUT ||
+            option.waitTime < DBConstant::INFINITE_WAIT) {
+            LOGE("invalid waitTime: %lld, valid range [%d, %d]", option.waitTime,
+                DBConstant::INFINITE_WAIT, DBConstant::MAX_SYNC_TIMEOUT);
+            return -E_INVALID_ARGS;
+        }
+        if (option.priorityLevel < CloudDbConstant::PRIORITY_TASK_DEFAULT_LEVEL ||
+            option.priorityLevel > CloudDbConstant::PRIORITY_TASK_MAX_LEVEL) {
+            LOGE("priority level is invalid value:%d", option.priorityLevel);
+            return -E_INVALID_ARGS;
+        }
     }
     if (option.syncFlowType < SyncFlowType::NORMAL || option.syncFlowType > SyncFlowType::DOWNLOAD_ONLY) {
-        LOGE("[CloudSyncUtils] syncFlowType is invalid value:%d", option.syncFlowType);
+        LOGE("syncFlowType is invalid value:%d", option.syncFlowType);
         return -E_INVALID_ARGS;
     }
     return E_OK;
@@ -1276,9 +1334,24 @@ int CloudSyncUtils::CheckSyncOptionCompatibility(const CloudSyncOption &option, 
         LOGE("[CloudSyncUtils] Do not support sync when compensatedSyncOnly and UPLOAD_ONLY");
         return -E_NOT_SUPPORT;
     }
-    if (isLogicDelete && (option.mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH ||
-        option.mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL)) {
-        LOGE("[CloudSyncUtils] not support custom sync mode %d when logic delete is enabled", option.mode);
+    if (IsCustomSyncMode(option.mode)) {
+        return CheckCustomSyncModeCompatibility(option, isLogicDelete);
+    }
+    return E_OK;
+}
+
+int CloudSyncUtils::CheckCustomSyncModeCompatibility(const CloudSyncOption &option, bool isLogicDelete)
+{
+    if (isLogicDelete) {
+        LOGE("not support custom sync mode %d when logic delete is enabled", option.mode);
+        return -E_NOT_SUPPORT;
+    }
+    if (option.compensatedSyncOnly) {
+        LOGE("custom sync mode %d is not compatible with compensatedSyncOnly", option.mode);
+        return -E_NOT_SUPPORT;
+    }
+    if (option.merge) {
+        LOGE("custom sync mode %d is not compatible with merge", option.mode);
         return -E_NOT_SUPPORT;
     }
     return E_OK;
@@ -1370,7 +1443,8 @@ void CloudSyncUtils::GetDownloadListIfNeed(DownloadList &changeList, const Downl
                 changeList.push_back(std::make_tuple(std::get<GID_INDEX>(tuple),
                     std::get<PREFIX_INDEX>(tuple), std::get<STRATEGY_INDEX>(tuple),
                     std::move(filteredAssets), std::get<HASH_KEY_INDEX>(tuple),
-                    std::get<PRIMARY_KEY_INDEX>(tuple), std::get<TIMESTAMP_INDEX>(tuple)));
+                    std::get<PRIMARY_KEY_INDEX>(tuple), std::get<TIMESTAMP_INDEX>(tuple),
+                    std::get<DUP_LOCAL_PK_INDEX>(tuple)));
             }
         }
     }
@@ -1410,5 +1484,44 @@ void CloudSyncUtils::FillCloudErrorActionFromExtend(const std::vector<VBucket> &
             break;
         }
     }
+}
+
+bool CloudSyncUtils::IsNoPrimaryKeyTable(const TableSchema &tableSchema)
+{
+    return CloudStorageUtils::GetCloudPrimaryKeyFieldMap(tableSchema).empty();
+}
+
+void CloudSyncUtils::BackupDelDataExtendGid(const CloudSyncBatch &delData,
+    std::unordered_map<std::string, Type> &gidBackupByHashKey)
+{
+    ForEachDelDataEntry(delData, [&](size_t i, const std::string &hashKeyStr) {
+        if (hashKeyStr.empty()) {
+            return;
+        }
+        auto gidIt = delData.extend[i].find(CloudDbConstant::GID_FIELD);
+        if (gidIt == delData.extend[i].end() || IsGidValueEmpty(gidIt->second)) {
+            return; // skip missing or empty gid, nothing useful to back up
+        }
+        gidBackupByHashKey.emplace(hashKeyStr, gidIt->second);
+    });
+}
+
+void CloudSyncUtils::RestoreDelDataExtendGid(CloudSyncBatch &delData,
+    const std::unordered_map<std::string, Type> &gidBackupByHashKey)
+{
+    if (gidBackupByHashKey.empty()) {
+        return;
+    }
+    ForEachDelDataEntry(delData, [&](size_t i, const std::string &hashKeyStr) {
+        auto it = gidBackupByHashKey.find(hashKeyStr);
+        if (it != gidBackupByHashKey.end()) {
+            delData.extend[i][CloudDbConstant::GID_FIELD] = it->second;
+        }
+    });
+}
+
+bool CloudSyncUtils::IsUseDupLocalPkForNotify(size_t dupLocalPkNum)
+{
+    return dupLocalPkNum > 0;
 }
 }

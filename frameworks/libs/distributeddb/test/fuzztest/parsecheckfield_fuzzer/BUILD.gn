@@ -70,12 +70,16 @@ ohos_fuzztest("ParseCheckFieldFuzzTest") {
 
   ldflags = [ "--coverage" ]
 
-  cflags_cc = [ "--coverage", "-Werror=vla" ]
+  cflags_cc = [
+    "--coverage",
+    "-Werror=vla",
+  ]
 
   fuzz_config_file = "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/fuzztest/parsecheckfield_fuzzer"
 
   sources = distributeddb_src
   sources += distributeddb_cloud_src
+  sources += distributeddb_device_src
   sources += [
     "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/fuzztest/common/distributeddb_tools_test.cpp",
     "//foundation/distributeddatamgr/kv_store/frameworks/libs/distributeddb/test/unittest/common/common/distributeddb_data_generate_unit_test.cpp",
@@ -102,6 +106,14 @@ ohos_fuzztest("ParseCheckFieldFuzzTest") {
     "USE_DISTRIBUTEDDB_CLOUD",
     "USE_DISTRIBUTEDDB_DEVICE",
   ]
+  if (is_ohos && !is_arkui_x &&
+      defined(global_parts_info) &&
+      defined(global_parts_info.thirdparty_openhitls)) {
+    USE_HITLS_GN = global_parts_info.thirdparty_openhitls
+  }
+  if (USE_HITLS_GN) {
+    defines += [ "USE_HITLS" ]
+  }
 
   deps = [ "../../../../distributeddb:distributeddb" ]
   deps += deps_hilog
@@ -109,18 +121,15 @@ ohos_fuzztest("ParseCheckFieldFuzzTest") {
   external_deps = [
     "c_utils:utils",
     "jsoncpp:jsoncpp",
-    "openssl:libcrypto_shared",
     "sqlite:sqlite",
     "zlib:shared_libz",
   ]
-  if (is_ohos && is_standard_system && !is_arkui_x &&
-      defined(global_parts_info) &&
-      defined(global_parts_info.resourceschedule_qos_manager)) {
-    external_deps += [ "qos_manager:pi_mutex" ]
-  } else {
-    include_dirs += [ "${kv_store_base_path}/kvstoremock/frameworks/native/kv/pi_mutex" ]
-  }
   external_deps += external_deps_hilog
+  if (USE_HITLS_GN) {
+    external_deps += [ "openhitls:openhitls_bsl", "openhitls:openhitls_crypto" ]
+  } else {
+    external_deps += [ "openssl:libcrypto_shared" ]
+  }
 }
 
 ###############################################################################

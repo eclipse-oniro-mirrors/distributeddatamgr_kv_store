@@ -17,12 +17,15 @@
 #ifdef RELATIONAL_STORE
 
 #include <atomic>
+#include <unordered_map>
 #include <unordered_set>
 #include "cloud/asset_operation_utils.h"
 #include "cloud/cloud_db_constant.h"
 #include "cloud/cloud_store_types.h"
 #include "cloud/cloud_upload_recorder.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_utils.h"
+#endif
 #include "data_transformer.h"
 #include "db_types.h"
 #include "icloud_sync_storage_interface.h"
@@ -174,11 +177,13 @@ public:
     int CreateTrackerTable(const TrackerTable &trackerTable, const TableInfo &table, bool checkData);
     int GetOrInitTrackerSchemaFromMeta(RelationalSchemaObject &schema);
     int ExecuteSql(const SqlCondition &condition, std::vector<VBucket> &records);
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int QuerySubscribeOutputWithCursor(const DataDonationSchema::DdRelationsPath &path,
         const std::vector<std::pair<std::string, int64_t>> &inputCursorValues,
         const std::vector<std::pair<std::string, int64_t>> &inputMaxRowids,
         GetAllQueryResult &result);
     int QuerySubscribeOutput(DataDonationSchema &schema, std::vector<DdData> &dataOut);
+#endif
 
     int GetClearWaterMarkTables(const std::vector<TableReferenceProperty> &tableReferenceProperty,
         const RelationalSchemaObject &schema, std::set<std::string> &clearWaterMarkTables);
@@ -330,10 +335,13 @@ public:
 
     int CheckTableExists(const std::string &tableName, bool &isCreated) const;
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int SetTrackerMatrixInfo(const MatrixFileInfo &info) const;
 
     int GetMaxRowid(const std::string &tableName, int64_t &maxRowid);
+#endif
 private:
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     void FillAllKeyOutPks(const BinlogChangedData &changedData,
         std::vector<DataDonationSchema::DdKeyOut> keyOut, VBucket &deletedBucket) const;
     int GetQuerySubscribeSql(const DataDonationSchema::DdRelationsPath &path,
@@ -341,6 +349,7 @@ private:
         const std::vector<std::pair<std::string, int64_t>> &maxRowids, std::string &sql) const;
     void ExtractAndRemoveRowid(const std::vector<std::string> &tableNames, std::vector<VBucket> &dataOut,
         std::vector<std::pair<std::string, int64_t>> &cursorValues) const;
+#endif
 
     int UpdateHashKeyWithOutPk(DistributedTableMode mode, const TableInfo &tableInfo, TableSyncType syncType,
         const std::string &localIdentity);
@@ -419,7 +428,8 @@ private:
     int ExecutePutCloudData(const std::string &tableName, const TableSchema &tableSchema,
         const TrackerTable &trackerTable, DownloadData &downloadData, std::map<int, int> &statisticMap);
 
-    std::string GetInsertSqlForCloudSync(const std::vector<Field> &insertFields, const TableSchema &tableSchema);
+    std::string GetInsertSqlForCloudSync(const std::vector<Field> &insertFields, const TableSchema &tableSchema,
+        const std::vector<Field> &updateFields, bool &isUpdateField);
 
     int GetPrimaryKeyHashValue(const VBucket &vBucket, const TableSchema &tableSchema, std::vector<uint8_t> &hashValue,
         bool allowEmpty = false);
@@ -429,8 +439,12 @@ private:
 
     int GetQueryLogSql(const std::string &tableName, const VBucket &vBucket, std::string &querySql);
 
-    int GetQueryInfoSql(const std::string &tableName, const VBucket &vBucket,
-        const std::map<std::string, Field> &pkMap, std::vector<Field> &assetFields, std::string &querySql);
+    std::pair<int, std::string> GetQueryInfoSql(const TableSchema &tableSchema, const VBucket &vBucket,
+        const std::map<std::string, Field> &pkMap, const std::vector<std::string> &dupLocalPkNames,
+        std::vector<Field> &assetFields);
+
+    void AppendPrimaryKeyQuerySql(std::string &sql, const TableSchema &tableSchema,
+        const VBucket &vBucket, const std::map<std::string, Field> &pkMap) const;
 
     int GetFillDownloadAssetStatement(const std::string &tableName, const VBucket &vBucket,
         const std::vector<Field> &fields, sqlite3_stmt *&statement);
@@ -440,7 +454,10 @@ private:
 
     int GetLogInfoByStatement(sqlite3_stmt *statement, LogInfo &logInfo);
 
-    int GetInfoByStatement(sqlite3_stmt *statement, const std::vector<Field> &assetFields,
+    std::pair<int, int> GetInfoByStatement(sqlite3_stmt *statement, const std::vector<Field> &assetFields,
+        const std::map<std::string, Field> &pkMap, DataInfoWithLog &dataInfoWithLog, VBucket &assetInfo);
+
+    int ProcessQueryResults(sqlite3_stmt *selectStmt, const std::vector<Field> &assetFields,
         const std::map<std::string, Field> &pkMap, DataInfoWithLog &dataInfoWithLog, VBucket &assetInfo);
 
     int InsertCloudData(VBucket &vBucket, const TableSchema &tableSchema, const TrackerTable &trackerTable,
@@ -492,7 +509,7 @@ private:
     int DeleteCloudData(const std::string &tableName, VBucket &vBucket, const TableSchema &tableSchema,
         const TrackerTable &trackerTable);
 
-    int OnlyUpdateLogTable(const VBucket &vBucket, const TableSchema &tableSchema, OpType opType);
+    int UpdateLogTableAndCol(const VBucket &vBucket, const TableSchema &tableSchema, OpType opType);
 
     int BindUpdateVersionStatement(const VBucket &vBucket, const Bytes &hashKey, sqlite3_stmt *&stmt);
     int DoCleanShareTableDataAndLog(const std::vector<std::string> &tableNameList);
@@ -600,6 +617,8 @@ private:
 
     std::vector<Field> GetInsertFields(const VBucket &vBucket, const TableSchema &tableSchema) const;
 
+    std::vector<Field> GetUpdateFields(const VBucket &vBucket, const TableSchema &tableSchema) const;
+
     int CleanTableTmpMsg(const std::vector<std::string> &tableNameList);
 
     int UpdateHashKeyBeforePutCloudData(const DownloadData &downloadData, size_t index,
@@ -610,11 +629,30 @@ private:
     int CalculateAndCompareHashKey(const VBucket &vBucket, const TableSchema &tableSchema,
         const Key &hashKey, Key &hashPrimaryKey, bool &isNeedUpdateHashKey);
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     int ExecuteTableQuery(const std::string &sql, std::vector<VBucket> &queryResult);
     void SupplementUnmatchedDeletedRecords(const BinlogChangedData &changedData,
         const std::unordered_set<std::string> &matchedPks, std::vector<DataDonationSchema::DdKeyOut> keyOut,
         std::vector<DdData> &dataOut) const;
+    void RecoverMainTableRecords(DataDonationSchema &schema, const BinlogChangedData &changedData,
+        const std::vector<DataDonationSchema::DdKeyOut> &keyOut, std::vector<DdData> &dataOut);
+    void CollectDeletedForeignValues(const BinlogChangedData &changedData,
+        std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors) const;
+    std::string BuildParentRecoverSql(const std::vector<DataDonationSchema::DdRelation> &relations,
+        const std::vector<DataDonationSchema::DdKeyOut> &keyOut,
+        const std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors) const;
+    void EmitRecoveredParentRows(const DataDonationSchema::DdField &parentPkField,
+        const std::vector<DataDonationSchema::DdKeyOut> &keyOut,
+        const std::unordered_map<std::string, std::pair<int, uint64_t>> &fkCursors,
+        std::vector<VBucket> &queryResult, std::vector<DdData> &dataOut) const;
     void FilterEmptyData(std::vector<DdData> &dataRows) const;
+#endif
+
+    static std::string GetInsertConflictSQL(const TableInfo &tableInfo, const TableSchema &tableSchema,
+        const std::vector<Field> &updateFields, bool &isUpdateField);
+
+    int DeleteCloudDataLog(const TrackerTable &tracker, const std::string &logTableName,
+        const std::string &condition) const;
 
     static constexpr const char *CONSISTENT_FLAG = "0x20";
     static constexpr const char *UPDATE_FLAG_CLOUD = "flag = 0";

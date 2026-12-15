@@ -35,7 +35,12 @@ namespace DistributedDB {
 class EventFd final {
 public:
     EventFd() : fd_(INVALID_HANDLE) {}
-    explicit EventFd(Handle handle) : fd_(handle) {}
+    explicit EventFd(Handle handle) : fd_(handle)
+    {
+        if (IsValid()) {
+            fdsan_exchange_owner_tag(fd_, 0, FDSAN_TAG_DISTRIBUTEDDB);
+        }
+    }
 
     ~EventFd()
     {
@@ -61,7 +66,7 @@ public:
     void Close()
     {
         if (IsValid()) {
-            (void)fdsan_close_with_tag(fd_, FDSAN_TAG_DISTRIBUTEDDB);
+            OS::CloseFileWithTag(fd_);
             fd_ = INVALID_HANDLE;
         }
     }

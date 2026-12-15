@@ -62,6 +62,7 @@ public:
     int GetFieldTypeByFieldPath(const FieldPath &inPath, FieldType &outType) const;
     int GetFieldValueByFieldPath(const FieldPath &inPath, FieldValue &outValue) const;
 
+    int GetObjectArrayByFieldPath(const FieldPath &inPath, bool isIgnore, std::vector<JsonObject> &outArray) const;
     int GetObjectArrayByFieldPath(const FieldPath &inPath, std::vector<JsonObject> &outArray) const;
     int GetStringArrayByFieldPath(const FieldPath &inPath, std::vector<std::string> &outArray) const;
 

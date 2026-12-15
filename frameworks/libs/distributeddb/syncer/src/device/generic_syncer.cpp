@@ -732,6 +732,11 @@ int GenericSyncer::AddQueuedManualSyncSize(int mode, bool wait)
             LOGI("[GenericSyncer] manualSyncEnable is Disable");
             return -E_BUSY;
         }
+        if (queuedManualSyncSize_ >= queuedManualSyncLimit_) {
+            LOGD("[GenericSyncer] queuedManualSyncSize_:%d >= queuedManualSyncLimit_:%d", queuedManualSyncSize_,
+                queuedManualSyncLimit_);
+            return -E_BUSY;
+        }
         queuedManualSyncSize_++;
     }
     return E_OK;
@@ -1058,6 +1063,16 @@ void GenericSyncer::RecordTimeChangeOffset(void *changedOffset)
         storage = syncInterface_;
         metadata = metadata_;
         storage->IncRefCount();
+    }
+    // The keys of the encrypted store are unloaded while the user screen is locked, accessing the
+    // database here would crash. Skip it, the offset is recorded on the next time change.
+    if (RuntimeContext::GetInstance()->IsAccessControlled(storage->GetProperty())) {
+        DBInfo info;
+        storage->GetDBInfo(info);
+        LOGW("[GenericSyncer] [%s]Access is controlled, skip recording time change offset",
+            DBCommon::StringMiddleMaskingWithLen(info.storeId).c_str());
+        storage->DecRefCount();
+        return;
     }
     TimeOffset changedTimeOffset = *(reinterpret_cast<TimeOffset *>(changedOffset)) *
         static_cast<TimeOffset>(TimeHelper::TO_100_NS);

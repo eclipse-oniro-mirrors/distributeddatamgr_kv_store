@@ -34,7 +34,8 @@ public:
 
     void SetCloudConflictHandler(const std::weak_ptr<ICloudConflictHandler> &handler) override;
 private:
-    static OpType ConvertToOpType(bool isLocalExist, ConflictRet conflictRet);
+    static OpType ConvertToOpType(const DataStatusInfo &statusInfo, const LogInfo &localInfo, const LogInfo &cloudInfo,
+        const VBucket &upsert, ConflictRet conflictRet);
     mutable std::mutex handlerMutex_;
     std::weak_ptr<ICloudConflictHandler> conflictHandler_;
 };

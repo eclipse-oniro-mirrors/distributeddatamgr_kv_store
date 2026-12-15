@@ -140,10 +140,10 @@ void PerformanceAnalysis::StepTimeRecordStart(uint32_t step)
     uint64_t curTime = 0;
     int errCode = OS::GetCurrentSysTimeInMicrosecond(curTime);
     if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-        LOGE("[performance_analysis] GetCurrentSysTimeInMicrosecond fail");
+        LOGE("[performance_analysis] get current sys time fail");
     } else {
         timePair.startTime = curTime;
-        LOGD("[performance_analysis] StepTimeRecordStart step:%" PRIu32 ", curTime:%" PRIu64, step, curTime);
+        LOGD("[performance_analysis] step time record start step:%" PRIu32 ", curTime:%" PRIu64, step, curTime);
         (void)InsertTimeRecord(timePair, step);
     }
 }
@@ -166,7 +166,7 @@ void PerformanceAnalysis::StepTimeRecordEnd(uint32_t step)
     uint64_t curTime = 0;
     (void)OS::GetCurrentSysTimeInMicrosecond(curTime);
     timePair.endTime = curTime;
-    LOGD("[performance_analysis] StepTimeRecordEnd step:%" PRIu32 ", curTime:%" PRIu64, step, curTime);
+    LOGD("[performance_analysis] step time record end step:%" PRIu32 ", curTime:%" PRIu64, step, curTime);
 
     if ((timePair.endTime < timePair.startTime) || (timePair.startTime == 0) ||
         (timePair.endTime == 0)) { // LCOV_EXCL_BR_LINE

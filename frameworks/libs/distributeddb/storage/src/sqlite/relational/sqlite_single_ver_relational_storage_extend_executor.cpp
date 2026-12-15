@@ -32,22 +32,45 @@ static constexpr const char *FLAG_NOT_LOGIC_DELETE = "FLAG & 0x08 = 0"; // see i
 
 using PairStringVector = std::pair<std::vector<std::string>, std::vector<std::string>>;
 
-int SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const std::string &tableName, const VBucket &vBucket,
-    const std::map<std::string, Field> &pkMap, std::vector<Field> &assetFields, std::string &querySql)
+void SQLiteSingleVerRelationalStorageExecutor::AppendPrimaryKeyQuerySql(std::string &sql,
+    const TableSchema &tableSchema, const VBucket &vBucket, const std::map<std::string, Field> &pkMap) const
 {
+    if (pkMap.empty() || !CloudStorageUtils::IsDownloadDataContainsPrimaryKey(vBucket, pkMap) ||
+        DBCommon::IsRecordDelete(vBucket)) {
+        return;
+    }
+    sql += " or a.data_key = (select _rowid_ from '" + tableSchema.name + "' where ";
+    bool first = true;
+    for (const auto &pk : pkMap) {
+        if (!first) {
+            sql += " and ";
+        }
+        sql += pk.first + " = ?";
+        first = false;
+    }
+    sql += ")";
+}
+
+std::pair<int, std::string> SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const TableSchema &tableSchema,
+    const VBucket &vBucket, const std::map<std::string, Field> &pkMap,
+    const std::vector<std::string> &dupLocalPkNames, std::vector<Field> &assetFields)
+{
+    std::pair<int, std::string> res = { E_OK, "" };
+    auto &[errCode, querySql] = res;
     if (assetFields.empty() && pkMap.empty()) {
-        return GetQueryLogSql(tableName, vBucket, querySql);
+        errCode = GetQueryLogSql(tableSchema.name, vBucket, querySql);
+        return res;
     }
     std::string gid;
-    int errCode = CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::GID_FIELD, vBucket, gid);
+    errCode = CloudStorageUtils::GetValueFromVBucket(CloudDbConstant::GID_FIELD, vBucket, gid);
     if (putDataMode_ == PutDataMode::SYNC && errCode != E_OK) {
         LOGE("Get cloud gid fail when query log table.");
-        return errCode;
+        return res;
     }
-
     if (pkMap.empty() && gid.empty()) {
         LOGE("query log table failed because of both primary key and gid are empty.");
-        return -E_CLOUD_ERROR;
+        errCode = -E_CLOUD_ERROR;
+        return res;
     }
     std::string sql = "select a.data_key, a.device, a.ori_device, a.timestamp, a.wtimestamp, a.flag, a.hash_key,"
         " a.cloud_gid, a.sharing_resource, a.status, a.version";
@@ -57,25 +80,18 @@ int SQLiteSingleVerRelationalStorageExecutor::GetQueryInfoSql(const std::string 
     for (const auto &pk : pkMap) {
         sql += ", b." + pk.first;
     }
-    sql += CloudStorageUtils::GetLeftJoinLogSql(tableName) + " WHERE ";
+    for (const auto &pk : dupLocalPkNames) {
+        sql += ", b." + pk;
+    }
+    sql += CloudStorageUtils::GetLeftJoinLogSql(tableSchema.name) + " WHERE ";
     if (!gid.empty()) {
         sql += " a.cloud_gid = ? or ";
     }
     sql += "a.hash_key = ?";
-    if (!pkMap.empty() && CloudStorageUtils::IsDownloadDataContainsPrimaryKey(vBucket, pkMap)) {
-        sql += " or a.data_key = (select _rowid_ from '" + tableName + "' where ";
-        bool first = true;
-        for (const auto &pk : pkMap) {
-            if (!first) {
-                sql += " and ";
-            }
-            sql += pk.first + " = ?";
-            first = false;
-        }
-        sql += ")";
-    }
+    AppendPrimaryKeyQuerySql(sql, tableSchema, vBucket, pkMap);
     querySql = sql;
-    return E_OK;
+    errCode = E_OK;
+    return res;
 }
 
 int SQLiteSingleVerRelationalStorageExecutor::GetFillDownloadAssetStatement(const std::string &tableName,

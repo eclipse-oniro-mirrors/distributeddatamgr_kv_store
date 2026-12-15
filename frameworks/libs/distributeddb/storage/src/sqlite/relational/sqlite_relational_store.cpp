@@ -166,14 +166,15 @@ int SQLiteRelationalStore::CheckTableModeFromMeta(DistributedTableMode mode, boo
 
 int SQLiteRelationalStore::CheckProperties(RelationalDBProperties properties)
 {
-    // If metadata table is not needed, skip all meta table operations
-    if (!properties.IsMetadataTableNeeded()) {
-        LOGD("[SQLiteRelationalStore] Metadata table not needed, skip CheckProperties");
-        return E_OK;
-    }
     RelationalSchemaObject schema;
     int errCode = GetSchemaFromMeta(schema);
     if (errCode != E_OK && errCode != -E_NOT_FOUND) {
+        // The metadata table does not exist (e.g. a fresh db opened with skipMetadataTable=true),
+        // or a real error occurred. Only skip when the metadata table is not needed.
+        if (!properties.IsMetadataTableNeeded()) {
+            LOGD("[SQLiteRelationalStore] Metadata table not needed, skip CheckProperties");
+            return E_OK;
+        }
         LOGE("Get relational schema from meta failed. errcode=%d", errCode);
         return errCode;
     }
@@ -370,6 +371,10 @@ void SQLiteRelationalStore::ReleaseHandle(SQLiteSingleVerRelationalStorageExecut
 #ifdef USE_DISTRIBUTEDDB_DEVICE
 int SQLiteRelationalStore::Sync(const ISyncer::SyncParam &syncParam, uint64_t connectionId)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][Sync] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     return syncAbleEngine_->Sync(syncParam, connectionId);
 }
 #endif
@@ -442,6 +447,11 @@ void SQLiteRelationalStore::ReleaseDBConnection(uint64_t connectionId, Relationa
     }
 }
 
+bool SQLiteRelationalStore::CheckMetadataTableNeeded() const
+{
+    return !GetProperties().IsMetadataTableNeeded();
+}
+
 void SQLiteRelationalStore::WakeUpSyncer()
 {
     syncAbleEngine_->WakeUpSyncer();
@@ -450,6 +460,10 @@ void SQLiteRelationalStore::WakeUpSyncer()
 int SQLiteRelationalStore::CreateDistributedTable(const std::string &tableName, TableSyncType syncType, bool isAsync,
     bool trackerSchemaChanged)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][CreateDistributedTable] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     sqliteStorageEngine_->ResetGenLogTaskStatus();
     RelationalSchemaObject localSchema = sqliteStorageEngine_->GetSchema();
     TableInfo tableInfo = localSchema.GetTable(tableName);
@@ -576,7 +590,8 @@ int SQLiteRelationalStore::CleanCloudData(ClearMode mode, const std::vector<std:
         LOGE("[RelationalStore] cloudSyncer was not initialized when clean cloud data");
         return -E_INVALID_DB;
     }
-    errCode = cloudSyncer_->StopSyncTask(nullptr);
+    errCode = cloudSyncer_->StopSyncTask(nullptr, -E_CLOUD_ERROR,
+        ProcessNotifier::StopSource::REMOVE_DEVICE_DATA);
     if (errCode != E_OK) {
         LOGE("[RelationalStore] failed to stop sync task, %d.", errCode);
         return errCode;
@@ -1169,6 +1184,10 @@ int SQLiteRelationalStore::PrepareAndSetCloudDbSchema(const DataBaseSchema &sche
         LOGE("[RelationalStore][PrepareAndSetCloudDbSchema] storageEngine was not initialized");
         return -E_INVALID_DB;
     }
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][PrepareAndSetCloudDbSchema] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     auto [errCode, filterSchema] = FilterCloudDbSchema(schema);
     if (errCode != E_OK) {
         return errCode;
@@ -1321,13 +1340,13 @@ int SQLiteRelationalStore::CheckQueryValid(const CloudSyncOption &option)
     QuerySyncObject syncObject(option.query);
     int errCode = syncObject.GetValidStatus();
     if (errCode != E_OK) {
-        LOGE("[RelationalStore] query is invalid or not support %d", errCode);
+        LOGE("query is invalid or not support %d", errCode);
         return errCode;
     }
     std::vector<QuerySyncObject> object = QuerySyncObject::GetQuerySyncObject(option.query);
     bool isFromTable = object.empty();
-    if (option.mode != SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH && !option.priorityTask && !isFromTable) {
-        LOGE("[RelationalStore] not support normal sync with query");
+    if (!CloudSyncUtils::IsCustomSyncMode(option.mode) && !option.priorityTask && !isFromTable) {
+        LOGE("not support normal sync with query");
         return -E_NOT_SUPPORT;
     }
     const auto tableNames = syncObject.GetRelationTableNames();
@@ -1341,7 +1360,7 @@ int SQLiteRelationalStore::CheckQueryValid(const CloudSyncOption &option)
         std::string tableName = item.GetRelationTableName();
         syncTableNames.emplace_back(tableName);
         if (item.IsContainQueryNodes() && option.asyncDownloadAssets) {
-            LOGE("[RelationalStore] not support async download assets with query table %s length %zu",
+            LOGE("not support async download assets with query table %s length %zu",
                 DBCommon::StringMiddleMasking(tableName).c_str(), tableName.length());
             return -E_NOT_SUPPORT;
         }
@@ -1419,6 +1438,10 @@ void SQLiteRelationalStore::FillSyncInfo(const CloudSyncOption &option, const Sy
 
 int SQLiteRelationalStore::SetTrackerTable(const TrackerSchema &trackerSchema)
 {
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][SetTrackerTable] metadata table is not created");
+        return -E_NOT_SUPPORT;
+    }
     std::vector<std::pair<int, std::string>> asyncTasks;
     int errCode = sqliteStorageEngine_->GetAsyncGenLogTasksWithTables({trackerSchema.tableName}, asyncTasks);
     if (errCode != E_OK) {
@@ -1460,7 +1483,7 @@ int SQLiteRelationalStore::SetTrackerTable(const TrackerSchema &trackerSchema)
             DBCommon::StringMiddleMasking(trackerSchema.tableName).c_str(), trackerSchema.tableName.size(), errCode);
         return errCode;
     }
-    return sqliteStorageEngine_->SaveTrackerSchema(trackerSchema.tableName, isFirstCreate);
+    return sqliteStorageEngine_->SaveTrackerSchema(trackerSchema, isFirstCreate);
 }
 
 int SQLiteRelationalStore::CheckTrackerTable(const TrackerSchema &trackerSchema, TableInfo &table,
@@ -1619,7 +1642,8 @@ int SQLiteRelationalStore::SetReference(const std::vector<TableReferenceProperty
     if (errCode == -E_TABLE_REFERENCE_CHANGED) {
         int ret = E_OK;
 #ifdef USE_DISTRIBUTEDDB_CLOUD
-        ret = cloudSyncer_->StopSyncTask(clearWaterMarkFunc);
+        ret = cloudSyncer_->StopSyncTask(clearWaterMarkFunc, -E_CLOUD_ERROR,
+            ProcessNotifier::StopSource::TABLE_REFERENCE_CHANGED);
 #endif
         return ret != E_OK ? ret : errCode;
     }
@@ -1858,6 +1882,16 @@ int SQLiteRelationalStore::SetCloudConflictHandler(const std::shared_ptr<ICloudC
     cloudSyncer_->SetCloudConflictHandler(handler);
     return E_OK;
 }
+
+int SQLiteRelationalStore::RegisterAssetDownloadFailCallback(const AssetDownloadFailCallback &callback) const
+{
+    if (cloudSyncer_ == nullptr) {
+        LOGE("[RelationalStore] cloudSyncer was not initialized when register asset download fail callback");
+        return -E_INVALID_DB;
+    }
+    cloudSyncer_->RegisterAssetDownloadFailCallback(callback);
+    return E_OK;
+}
 #endif
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE
@@ -1866,6 +1900,10 @@ int SQLiteRelationalStore::SetDistributedSchema(const DistributedSchema &schema,
     if (sqliteStorageEngine_ == nullptr || storageEngine_ == nullptr) {
         LOGE("[RelationalStore] engine was not initialized");
         return -E_INVALID_DB;
+    }
+    if (CheckMetadataTableNeeded()) {
+        LOGE("[RelationalStore][SetDistributedSchema] metadata table is not created");
+        return -E_NOT_SUPPORT;
     }
     auto mode = sqliteStorageEngine_->GetRelationalProperties().GetDistributedTableMode();
     std::string localIdentity; // collaboration mode need local identify
@@ -2013,51 +2051,6 @@ int SQLiteRelationalStore::OperateDataStatusInner(const std::vector<std::string>
     return errCode;
 }
 
-void SQLiteRelationalStore::CleanDirtyLogIfNeed(const std::string &tableName) const
-{
-    int errCode = E_OK;
-    SQLiteSingleVerRelationalStorageExecutor *handle = GetHandle(true, errCode);
-    if (handle == nullptr) {
-        LOGW("[RDBStore][ClearDirtyLog] Get handle failed %d", errCode);
-        return;
-    }
-    ResFinalizer finalizer([this, handle]() {
-        SQLiteSingleVerRelationalStorageExecutor *releaseHandle = handle;
-        ReleaseHandle(releaseHandle);
-    });
-    sqlite3 *db = nullptr;
-    errCode = handle->GetDbHandle(db);
-    if (errCode != E_OK) {
-        LOGW("[RDBStore][ClearDirtyLog] Get db handle failed %d", errCode);
-        return;
-    }
-    bool isExistDirtyLog = false;
-    std::tie(errCode, isExistDirtyLog) = SQLiteRelationalUtils::CheckExistDirtyLog(db, tableName);
-    if (errCode != E_OK) {
-        LOGW("[RDBStore][ClearDirtyLog] Check dirty log failed %d", errCode);
-        return;
-    }
-    if (!isExistDirtyLog) {
-        return;
-    }
-    auto obj = GetSchemaObj();
-    if (!obj.IsSchemaValid()) {
-        return;
-    }
-    errCode = SQLiteRelationalUtils::CleanDirtyLog(db, tableName, obj);
-    if (errCode != E_OK) {
-        LOGW("[RDBStore][ClearDirtyLog] Clean dirty log failed %d", errCode);
-    }
-}
-
-RelationalSchemaObject SQLiteRelationalStore::GetSchemaObj() const
-{
-    if (storageEngine_ == nullptr) {
-        return {};
-    }
-    return storageEngine_->GetSchemaInfo();
-}
-
 int SQLiteRelationalStore::SetProperty(const Property &property)
 {
     if (storageEngine_ == nullptr) {
@@ -2065,76 +2058,6 @@ int SQLiteRelationalStore::SetProperty(const Property &property)
     }
     storageEngine_->SetProperty(property);
     return E_OK;
-}
-
-void SQLiteRelationalStore::TrackerIntegrityRepair(const TrackerSchema &trackerSchema,
-    const TableInfo &tableInfo, bool isNoTableInSchema)
-{
-    int errCode = E_OK;
-    auto *handle = GetHandle(false, errCode);
-    if (handle == nullptr) {
-        LOGW("[TrackerIntegrityRepair] get read handle failed:%d", errCode);
-        return;
-    }
-    sqlite3 *dbHandle = nullptr;
-    if (handle->GetDbHandle(dbHandle) != E_OK) {
-        ReleaseHandle(handle);
-        return;
-    }
-    TrackerTable trackerTable = tableInfo.GetTrackerTable();
-    trackerTable.CheckMissingTrigger(tableInfo, dbHandle);
-    // Try clear historical mismatched log, which usually do not occur and apply to tracker table only.
-    if (isNoTableInSchema) {
-        trackerTable.CheckMismatchedDataKeys(dbHandle);
-    }
-    if (!trackerSchema.extendColNames.empty()) {
-        trackerTable.CheckNullExtendLog(dbHandle);
-    }
-    auto obj = GetSchemaObj();
-    if (obj.IsSchemaValid()) {
-        trackerTable.CheckExistDirtyLog(dbHandle);
-    }
-    ReleaseHandle(handle);
-    LOGI("[TrackerIntegrityRepair] check finish [%s length[%u]]",
-        DBCommon::StringMiddleMasking(trackerSchema.tableName).c_str(), trackerSchema.tableName.length());
-    TrackerRepairImpl(trackerTable, obj);
-}
-
-void SQLiteRelationalStore::TrackerRepairImpl(TrackerTable &trackerTable, const RelationalSchemaObject &obj)
-{
-    trackerTable.Repair([this, &obj] (const TrackerTable::RepairInfo &repairInfo, const std::string &tableName,
-        const std::set<std::string> &extendColNames) {
-        int errCode = E_OK;
-        auto handle = GetHandle(true, errCode);
-        if (handle == nullptr) {
-            LOGW("[TrackerIntegrityRepair] get write handle failed:%d", errCode);
-            return;
-        }
-        sqlite3 *db = nullptr;
-        if (handle->GetDbHandle(db) != E_OK) {
-            ReleaseHandle(handle);
-            return;
-        }
-        for (const auto &sql : repairInfo.createTriggerSqls) {
-            int errCode = SQLiteUtils::ExecuteRawSQL(db, sql);
-            if (errCode != E_OK) {
-                LOGW("[%s [%zu]] Failed to recreate trigger, errCode=%d",
-                    DBCommon::StringMiddleMasking(tableName).c_str(), tableName.size(), errCode);
-            }
-        }
-        if (!repairInfo.misDataKeys.empty()) {
-            SQLiteRelationalUtils::DeleteMismatchLog(db, tableName, repairInfo.misDataKeys);
-        }
-        if (repairInfo.existNullExtend) {
-            handle->RecoverNullExtendLog(tableName, extendColNames,
-                SQLiteRelationalUtils::GetTempUpdateLogCursorTriggerSql(tableName));
-        }
-        if (repairInfo.existDirtyLog) {
-            (void) SQLiteRelationalUtils::CleanDirtyLog(db, tableName, obj);
-        }
-        ReleaseHandle(handle);
-        LOGI("[TrackerIntegrityRepair] repair finish");
-    });
 }
 
 std::pair<int, CreateDistributedTableParam> SQLiteRelationalStore::GetCreateDisTableParam(const std::string &tableName,

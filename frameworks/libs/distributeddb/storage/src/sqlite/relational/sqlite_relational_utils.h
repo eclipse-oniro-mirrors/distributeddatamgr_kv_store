@@ -57,9 +57,15 @@ public:
     static int CheckDistributedSchemaValid(const RelationalSchemaObject &schemaObj, const DistributedSchema &schema,
         bool isForceUpgrade, SQLiteSingleVerRelationalStorageExecutor *executor);
 
+    static int CheckTableSyncPoliciesValid(const RelationalSchemaObject &schemaObj,
+        const DistributedSchema &schema, sqlite3 *db,
+        const std::map<std::string, TableInfo, CaseInsensitiveComparator> &tableInfoCache);
+
     static DistributedSchema FilterRepeatDefine(const DistributedSchema &schema);
 
     static DistributedTable FilterRepeatDefine(const DistributedTable &table);
+
+    static TableSyncPolicy FilterRepeatDefine(const TableSyncPolicy &policy);
 
     static int GetLogData(sqlite3_stmt *logStatement, LogInfo &logInfo);
 
@@ -99,6 +105,9 @@ public:
         std::unique_ptr<SqliteLogTableManager> &logMgrPtr, GenLogParam &param);
 
     static int UpdateExistCursor(const TableInfo &tableInfo, const GenLogParam &param);
+
+    // Refresh cursor column for log rows whose cursor is NULL and data_key != -1, and bump meta cursor.
+    static int UpdateNullCursor(sqlite3 *db, const std::string &tableName);
 
     static int GetExistedDataTimeOffset(sqlite3 *db, const std::string &tableName, bool isMem, int64_t &timeOffset);
 
@@ -151,6 +160,9 @@ public:
     static std::vector<Field> GetSaveSyncField(const VBucket &vBucket, const TableSchema &tableSchema,
         bool isContainDupCheck);
 
+    static int CheckFieldsExistInLocalTable(const std::vector<Field> &fields,
+        const RelationalSchemaObject &localSchema, const std::string &tableName);
+
     static std::pair<int, TableInfo> AnalyzeTable(sqlite3 *db, const std::string &tableName);
 
     static void FilterTableSchema(const TableInfo &tableInfo, TableSchema &table);
@@ -193,6 +205,12 @@ public:
     static int GetGidRecordCount(sqlite3 *db, const std::string &tableName, uint64_t &count);
 
     static int ResetUploadStatus(sqlite3 *db, const std::string &tableName);
+
+    static int UpdateConflictColumn(sqlite3 *db, const VBucket &vBucket, const TableSchema &tableSchema,
+        const std::function<int(const VBucket &, const std::vector<Field> &, sqlite3_stmt *, int)> &bindFunc);
+
+    static int BindConflictFields(const VBucket &vBucket, const std::vector<Field> &fields,
+        sqlite3_stmt *stmt, int startIdx);
 #endif
 
     static int UpdateHashKey(sqlite3 *db, const std::string &tableName,
@@ -211,6 +229,9 @@ public:
 
     static int SqliteStepReturningValues(const std::vector<std::string> &localPkNames,
         sqlite3_stmt *&stmt, VBucket &vBucket);
+
+    static int GetLocalPkByStatement(sqlite3_stmt *statement, const std::vector<std::string> &localPkNames,
+        int &stmtIndex, DataInfoWithLog &dataInfoWithLog);
 private:
     static int BindMultipleParams(sqlite3_stmt *stmt, const std::vector<BindParamFunc> &bindFuncs);
 
@@ -234,6 +255,13 @@ private:
 
     static int FillCloudNotExistRecord(sqlite3_stmt *stmt, const std::vector<std::string> &dataPk,
         CloudNotExistRecord &record, std::pair<bool, bool> isNeedDeleted);
+
+    static std::string GetConflictUpdateSql(const std::string &tableName,
+        const std::vector<Field> &dupFields);
+
+    static int BindAndStepConflictStmt(sqlite3_stmt *stmt, const VBucket &vBucket,
+        const std::vector<Field> &dupFields, const std::string &gidStr,
+        const std::function<int(const VBucket &, const std::vector<Field> &, sqlite3_stmt *, int)> &bindFunc);
 #endif
 };
 } // namespace DistributedDB

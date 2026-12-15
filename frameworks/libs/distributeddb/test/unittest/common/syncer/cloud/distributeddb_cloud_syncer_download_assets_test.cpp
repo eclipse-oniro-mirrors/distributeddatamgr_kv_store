@@ -676,7 +676,7 @@ void DistributedDBCloudSyncerDownloadAssetsTest::DataStatusTest004()
         if (count == 2) { // 2 is compensated sync
             std::string sql = "select count(*) from " + DBCommon::GetLogTableName(ASSETS_TABLE_NAME) + " WHERE "
                 " (status = 3 and data_key in (2,3,12,13)) or (status = 0)";
-            CloudDBSyncUtilsTest::CheckCount(db, sql, 19); // 19 is match count
+            CloudDBSyncUtilsTest::CheckCount(db, sql, 19); // 19 is match count, contains local delete 1 cloud data
             g_processCondition.notify_one();
         }
     });
@@ -1131,6 +1131,41 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, FillAssetId009, TestSize.Le
     });
     CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
     CheckLocaLAssets(ASSETS_TABLE_NAME, "10", {});
+}
+
+/**
+ * @tc.name: LockedAssetIdNotOverwrittenTempPath001
+ * @tc.desc: Test cloud assetId not persisted on locked data with TEMP_PATH policy.
+ * @tc.type: FUNC
+ * @tc.require:
+ * @tc.author: xfz
+ */
+HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, LockedAssetIdNotOverwrittenTempPath001, TestSize.Level1)
+{
+    /**
+     * @tc.steps:step1. set TEMP_PATH policy, insert local assets and sync.
+     */
+    CloudSyncConfig config;
+    config.assetPolicy = AssetConflictPolicy::CONFLICT_POLICY_TEMP_PATH;
+    g_delegate->SetCloudSyncConfig(config);
+    int localCount = 10;
+    InsertLocalData(db, 0, localCount, ASSETS_TABLE_NAME);
+    CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
+    CheckLocaLAssets(ASSETS_TABLE_NAME, "10", {});
+
+    /**
+     * @tc.steps:step2. lock local data and clear assetId.
+     */
+    std::string logName = DBCommon::GetLogTableName(ASSETS_TABLE_NAME);
+    EXPECT_EQ(RelationalTestUtils::ExecSql(db, "update " + logName + " SET status = 2;"), E_OK);
+    UpdateLocalData(db, ASSETS_TABLE_NAME, ASSETS_COPY1);
+
+    /**
+     * @tc.steps:step3. sync again with TEMP_PATH policy.
+     * @tc.expected: step3. locked data not modified, cloud assetId NOT overwritten.
+     */
+    CallSync({ASSETS_TABLE_NAME}, SYNC_MODE_CLOUD_MERGE, DBStatus::OK);
+    CheckLocaLAssets(ASSETS_TABLE_NAME, "0", {});
 }
 
 /**
@@ -3008,7 +3043,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, FillAssetId026, TestSize.Le
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor001, TestSize.Level0)
+HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor001, TestSize.Level4)
 {
     /**
      * @tc.steps:step1. init cloud data
@@ -3048,7 +3083,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor001, TestSize.L
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor002, TestSize.Level0)
+HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor002, TestSize.Level3)
 {
     /**
      * @tc.steps:step1. init cloud data
@@ -3093,7 +3128,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor002, TestSize.L
  * @tc.require:
  * @tc.author: xfz
  */
-HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor003, TestSize.Level0)
+HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor003, TestSize.Level4)
 {
     /**
      * @tc.steps:step1. init cloud data
@@ -3133,7 +3168,7 @@ HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor003, TestSize.L
  * @tc.require:
  * @tc.author: liaoyonghuang
  */
-HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor004, TestSize.Level0)
+HWTEST_F(DistributedDBCloudSyncerDownloadAssetsTest, ExpireCursor004, TestSize.Level3)
 {
     /**
      * @tc.steps:step1. init cloud data and sync to local, then close db

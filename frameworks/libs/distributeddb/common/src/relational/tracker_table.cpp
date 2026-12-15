@@ -352,11 +352,11 @@ int TrackerTable::ReBuildTempTrigger(sqlite3 *db, TriggerMode::TriggerModeEnum m
     int ret = E_OK;
     SQLiteUtils::ResetStatement(stmt, true, ret);
     if (errCode != SQLiteUtils::MapSQLiteErrno(SQLITE_ROW) && errCode != SQLiteUtils::MapSQLiteErrno(SQLITE_DONE)) {
-        LOGE("Select temp trigger step mode:%d err:%d", mode, errCode);
+        LOGE("temp trigger step mode:%d err:%d", mode, errCode);
         return errCode;
     }
     if (ret != E_OK) {
-        LOGE("Reset stmt failed when select temp trigger mode: %d", ret);
+        LOGE("stmt failed when select temp trigger mode: %d", ret);
         return ret;
     }
     errCode = SQLiteUtils::ExecuteRawSQL(db, GetDropTempTriggerSql(mode));
@@ -441,10 +441,37 @@ void TrackerTable::CheckExistDirtyLog(sqlite3 *db)
     repairInfo_.existDirtyLog = isExistDirtyLog;
 }
 
+void TrackerTable::CheckMissingCursor(sqlite3 *db, bool isMemory)
+{
+    Value key;
+    DBCommon::StringToVector(DBCommon::GetCursorKey(tableName_), key);
+    Value value;
+    int errCode = SQLiteRelationalUtils::GetKvData(db, isMemory, key, value);
+    if (errCode == -E_NOT_FOUND) {
+        repairInfo_.missingCursor = true;
+        return;
+    }
+    if (errCode != E_OK) {
+        LOGW("[TrackerTable] Check missing cursor of table[%s length[%zu]] failed %d",
+            DBCommon::StringMiddleMasking(tableName_).c_str(), tableName_.length(), errCode);
+    }
+}
+
+void TrackerTable::CheckNullCursorLog(sqlite3 *db)
+{
+    std::string sql = "SELECT COUNT(1) FROM " + DBCommon::GetLogTableName(tableName_) +
+        " WHERE cursor IS NULL AND data_key != -1";
+    if (!SQLiteRelationalUtils::ExecuteCheckSql(db, sql).second) {
+        return;
+    }
+    repairInfo_.existNullCursorLog = true;
+}
+
 bool TrackerTable::IsNeedRepair()
 {
     return (!repairInfo_.createTriggerSqls.empty() || !repairInfo_.misDataKeys.empty() ||
-        repairInfo_.existNullExtend || repairInfo_.existDirtyLog);
+        repairInfo_.existNullExtend || repairInfo_.existDirtyLog || repairInfo_.missingCursor ||
+        repairInfo_.existNullCursorLog);
 }
 
 void TrackerTable::Repair(std::function<void(const RepairInfo &, const std::string &,

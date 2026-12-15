@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include "cloud/cloud_store_types.h"
 #include "cloud_syncer.h"
 #include "icloud_sync_storage_interface.h"
@@ -31,6 +32,13 @@ public:
     static constexpr const int HASH_KEY_INDEX = 4;
     static constexpr const int PRIMARY_KEY_INDEX = 5;
     static constexpr const int TIMESTAMP_INDEX = 6;
+    static constexpr const int DUP_LOCAL_PK_INDEX = 7;
+
+    static bool IsCustomSyncMode(SyncMode mode)
+    {
+        return mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PUSH ||
+            mode == SyncMode::SYNC_MODE_CLOUD_CUSTOM_PULL;
+    }
 
     static int GetCloudPkVals(const VBucket &datum, const std::vector<std::string> &pkColNames, int64_t dataKey,
         std::vector<Type> &cloudPkVals);
@@ -56,7 +64,7 @@ public:
     static bool NeedSaveData(const LogInfo &localLogInfo, const LogInfo &cloudLogInfo);
 
     static int CheckParamValid(const std::vector<DeviceID> &devices, SyncMode mode,
-        AssetConflictPolicy policy, bool isAsyncDownloadAssets);
+        AssetConflictPolicy policy, bool isAsyncDownloadAssets, bool isExistHandler);
 
     static LogInfo GetCloudLogInfo(VBucket &datum);
 
@@ -174,6 +182,8 @@ public:
 
     static int CheckSyncOptionCompatibility(const CloudSyncOption &option, bool isLogicDelete);
 
+    static int CheckCustomSyncModeCompatibility(const CloudSyncOption &option, bool isLogicDelete);
+
     static int SaveDupChangedData(ICloudSyncer::SyncParam &param);
 
     static int SaveDupChangedDataByType(const VBucket &datum, ChangedData &changedData, ChangeType type);
@@ -194,13 +204,34 @@ public:
 
     static void FillCloudErrorActionFromExtend(const std::vector<VBucket> &extend,
         ICloudSyncer::InnerProcessInfo &info);
+
+    // Whether the table is a no-primary-key table
+    static bool IsNoPrimaryKeyTable(const TableSchema &tableSchema);
+
+    static void BackupDelDataExtendGid(const CloudSyncBatch &delData,
+        std::unordered_map<std::string, Type> &gidBackupByHashKey);
+    static void RestoreDelDataExtendGid(CloudSyncBatch &delData,
+        const std::unordered_map<std::string, Type> &gidBackupByHashKey);
+
+    static bool IsUseDupLocalPkForNotify(size_t dupLocalPkNum);
 private:
+    struct DownloadListContext {
+        std::shared_ptr<StorageProxy> proxy;
+        std::string table;
+        std::vector<std::string> pkColNames;
+        std::vector<std::string> localPkNames;
+        bool ignoredToDownload = false;
+    };
+
     static void InsertOrReplaceChangedDataByType(ChangeType type, std::vector<Type> &pkVal,
         ChangedData &changedData);
 
     static bool IsIgnoreFailAssetErr(const VBucket &extend);
 
     static bool IsAssetsMissing(const std::vector<VBucket> &extend);
+
+    static int AppendDownloadAssetUnit(const DownloadListContext &ctx, const std::string &gid,
+        DownloadList &downloadList);
 };
 }
 #endif // CLOUD_SYNC_UTILS_H

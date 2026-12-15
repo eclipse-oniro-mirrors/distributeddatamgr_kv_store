@@ -771,4 +771,9 @@ int SQLiteUtils::ExecuteRawSQL(sqlite3 *db, const std::vector<std::pair<std::str
     }
     return E_OK;
 }
+
+int SQLiteUtils::EnableIOGuard()
+{
+    return MapSQLiteErrno(sqlite3_config(SQLITE_CONFIG_IO_GUARD, 1));
+}
 } // namespace DistributedDB

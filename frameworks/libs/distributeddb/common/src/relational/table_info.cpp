@@ -23,6 +23,8 @@
 namespace DistributedDB {
 constexpr const char *ASSET_STR = "asset";
 constexpr const char *ASSETS_STR = "assets";
+constexpr const char *BOOL_STR = "bool";
+constexpr const char *BOOLEAN_STR = "boolean";
 constexpr const char *ROW_ID = "rowid";
 constexpr const char *TYPE_VIEW = "view";
 
@@ -74,7 +76,7 @@ static StorageType AffinityType(const std::string &dataType)
     StorageType type = StorageType::STORAGE_TYPE_NULL;
     uint32_t hex = 0;
     for (uint32_t i = 0; i < dataType.length(); i++) {
-        hex = (hex << 8) + static_cast<uint32_t>((std::tolower(dataType[i]))); // 8: shift length
+        hex = (hex << 8) + static_cast<uint32_t>(ToLowerChar(dataType[i])); // 8: shift length
         if (hex == affinityTable[AFFINITY_CHAR]) {
             type = StorageType::STORAGE_TYPE_TEXT;
         } else if (hex == affinityTable[AFFINITY_CLOB]) {
@@ -100,7 +102,7 @@ static StorageType AffinityType(const std::string &dataType)
 void FieldInfo::SetDataType(const std::string &dataType)
 {
     dataType_ = dataType;
-    std::transform(dataType_.begin(), dataType_.end(), dataType_.begin(), ::tolower);
+    std::transform(dataType_.begin(), dataType_.end(), dataType_.begin(), ToLowerChar);
     if (IsAssetType() || IsAssetsType()) {
         storageType_ = StorageType::STORAGE_TYPE_BLOB; // use for cloud sync
     } else if (dataType_ == DBConstant::STORAGE_TYPE_LONG) {
@@ -266,6 +268,12 @@ bool FieldInfo::IsAssetsType() const
     return strcasecmp(dataType_.c_str(), ASSETS_STR) == 0;
 }
 
+bool FieldInfo::IsBoolType() const
+{
+    return strcasecmp(dataType_.c_str(), BOOL_STR) == 0 ||
+        strcasecmp(dataType_.c_str(), BOOLEAN_STR) == 0;
+}
+
 CollateType FieldInfo::GetCollateType() const
 {
     return collateType_;
@@ -335,7 +343,7 @@ void TableInfo::SetCreateTableSql(const std::string &sql)
 {
     sql_ = sql;
     for (auto &c : sql_) {
-        c = static_cast<char>(std::toupper(c));
+        c = ToUpperChar(c);
     }
     if (DBCommon::HasConstraint(DBCommon::TrimSpace(sql_), "AUTOINCREMENT", " ", " ,)")) {
         autoInc_ = true;
@@ -359,7 +367,7 @@ const std::vector<FieldInfo> &TableInfo::GetFieldInfos() const
     }
     fieldInfos_.resize(fields_.size());
     if (fieldInfos_.size() != fields_.size()) {
-        LOGE("GetField error, alloc memory failed.");
+        LOGE("error, alloc memory failed.");
         return fieldInfos_;
     }
     for (const auto &entry : fields_) {
@@ -415,6 +423,15 @@ void TableInfo::SetUniqueDefine(const std::vector<CompositeFields> &uniqueDefine
 const std::map<int, FieldName> &TableInfo::GetPrimaryKey() const
 {
     return primaryKey_;
+}
+
+const CompositeFields TableInfo::GetPrimaryKeyDefine() const
+{
+    std::vector<FieldName> res;
+    for (const auto &[_, key] : primaryKey_) {
+        res.push_back(key);
+    }
+    return res;
 }
 
 bool TableInfo::IsPrimaryKey(const std::string &colName) const
@@ -936,7 +953,7 @@ bool TableInfo::IsFieldExist(const std::string &fieldName) const
     if (fields_.find(fieldName) != fields_.end()) {
         return true;
     }
-    LOGE("[TableInfo][IsFieldExist] table %s table len %zu not exist field %s",
+    LOGE("[TableInfo] table %s table len %zu not exist field %s",
         DBCommon::StringMiddleMasking(tableName_).c_str(), tableName_.size(),
         DBCommon::StringMiddleMasking(fieldName).c_str());
     return false;

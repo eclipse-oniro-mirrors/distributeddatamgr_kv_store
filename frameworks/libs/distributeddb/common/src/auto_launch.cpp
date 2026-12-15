@@ -40,36 +40,36 @@ namespace {
 
 void AutoLaunch::SetCommunicatorAggregator(ICommunicatorAggregator *aggregator)
 {
-    LOGI("[AutoLaunch] SetCommunicatorAggregator");
+    LOGI("[AutoLaunch] set communicator aggregator");
     std::lock_guard<std::mutex> autoLock(communicatorLock_);
     int errCode;
     if (communicatorAggregator_ != nullptr) {
-        LOGI("[AutoLaunch] SetCommunicatorAggregator communicatorAggregator_ is not nullptr");
+        LOGI("[AutoLaunch] communicatorAggregator_ is not nullptr");
         errCode = communicatorAggregator_->RegOnConnectCallback(nullptr, nullptr);
         if (errCode != E_OK) {
-            LOGW("[AutoLaunch] RegOnConnectCallback set nullptr failed, errCode:%d", errCode);
+            LOGW("[AutoLaunch] set nullptr failed, errCode:%d", errCode);
         }
         errCode = communicatorAggregator_->RegCommunicatorLackCallback(nullptr, nullptr);
         if (errCode != E_OK) {
-            LOGW("[AutoLaunch] RegCommunicatorLackCallback set nullptr failed, errCode:%d", errCode);
+            LOGW("[AutoLaunch] reg communicator lack set nullptr failed, errCode:%d", errCode);
         }
     }
     communicatorAggregator_ = aggregator;
     if (aggregator == nullptr) {
-        LOGI("[AutoLaunch] SetCommunicatorAggregator aggregator is nullptr");
+        LOGI("[AutoLaunch] aggregator is nullptr");
         return;
     }
     errCode = aggregator->RegOnConnectCallback(
         [this](const std::string &device, bool isConnect) { OnlineCallBack(device, isConnect); }, nullptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] RegOnConnectCallback errCode:%d", errCode);
+        LOGE("[AutoLaunch] reg onConnect cb errCode:%d", errCode);
     }
     errCode = aggregator->RegCommunicatorLackCallback(
         [this](const LabelType &label, const std::string &originalUserId) {
             return ReceiveUnknownIdentifierCallBack(label, originalUserId);
         }, nullptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] RegCommunicatorLackCallback errCode:%d", errCode);
+        LOGE("[AutoLaunch] reg comm lack cb errCode:%d", errCode);
     }
 }
 
@@ -127,21 +127,21 @@ int AutoLaunch::EnableKvStoreAutoLaunchParmCheck(AutoLaunchItem &autoLaunchItem,
     std::string userId = autoLaunchItem.propertiesPtr->GetStringProp(DBProperties::USER_ID, "");
     if (isDualTupleMode && autoLaunchItemMap_.count(normalIdentifier) != 0 &&
         autoLaunchItemMap_[normalIdentifier].count(userId) != 0) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck identifier is already enabled in normal tuple mode");
+        LOGE("[AutoLaunch] identifier is already enabled in normal tuple mode");
         return -E_ALREADY_SET;
     }
     if (!isDualTupleMode && autoLaunchItemMap_.count(dualTupleIdentifier) != 0 &&
         autoLaunchItemMap_[dualTupleIdentifier].count(userId) != 0) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck identifier is already enabled in dual tuple mode");
+        LOGE("[AutoLaunch] identifier is already enabled in dual tuple mode");
         return -E_ALREADY_SET;
     }
     std::string identifier = isDualTupleMode ? dualTupleIdentifier : normalIdentifier;
     if (identifier.empty()) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck identifier is invalid");
+        LOGE("[AutoLaunch] identifier is invalid");
         return -E_INVALID_ARGS;
     }
     if (autoLaunchItemMap_.count(identifier) != 0 && autoLaunchItemMap_[identifier].count(userId) != 0) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck identifier is already enabled!");
+        LOGE("[AutoLaunch] identifier is already enabled!");
         return -E_ALREADY_SET;
     }
     uint32_t autoLaunchItemSize = 0;
@@ -149,12 +149,12 @@ int AutoLaunch::EnableKvStoreAutoLaunchParmCheck(AutoLaunchItem &autoLaunchItem,
         autoLaunchItemSize += item.second.size();
     }
     if (autoLaunchItemSize == MAX_AUTO_LAUNCH_ITEM_NUM) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck size is max(8) now");
+        LOGE("[AutoLaunch] size is max(8) now");
         return -E_MAX_LIMITS;
     }
     autoLaunchItem.state = AutoLaunchItemState::IN_ENABLE;
     autoLaunchItemMap_[identifier][userId] = autoLaunchItem;
-    LOGI("[AutoLaunch] EnableKvStoreAutoLaunchParmCheck ok identifier=%.6s, isDual=%d",
+    LOGI("[AutoLaunch] ok identifier=%.6s, isDual=%d",
         STR_TO_HEX(identifier), isDualTupleMode);
     return E_OK;
 }
@@ -163,7 +163,7 @@ int AutoLaunch::EnableKvStoreAutoLaunch(const KvDBProperties &properties, AutoLa
     const AutoLaunchOption &option)
 {
 #ifdef USE_DISTRIBUTEDDB_DEVICE
-    LOGI("[AutoLaunch] EnableKvStoreAutoLaunch");
+    LOGI("[AutoLaunch] enable kv store auto launch");
     bool isDualTupleMode = properties.GetBoolProp(KvDBProperties::SYNC_DUAL_TUPLE_MODE, false);
     std::string dualTupleIdentifier = properties.GetStringProp(KvDBProperties::DUAL_TUPLE_IDENTIFIER_DATA, "");
     std::string identifier = properties.GetStringProp(KvDBProperties::IDENTIFIER_DATA, "");
@@ -174,21 +174,21 @@ int AutoLaunch::EnableKvStoreAutoLaunch(const KvDBProperties &properties, AutoLa
     autoLaunchItem.type = DBTypeInner::DB_KV;
     int errCode = EnableKvStoreAutoLaunchParmCheck(autoLaunchItem, identifier, dualTupleIdentifier, isDualTupleMode);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunch failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] enable kvstore parm check failed errCode:%d", errCode);
         return errCode;
     }
     if (isDualTupleMode && !RuntimeContext::GetInstance()->IsSyncerNeedActive(properties)) {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         std::string tmpIdentifier = isDualTupleMode ? dualTupleIdentifier : identifier;
-        LOGI("[AutoLaunch] GetDoOpenMap identifier=%.6s no need to open", STR_TO_HEX(tmpIdentifier));
+        LOGI("[AutoLaunch] identifier=%.6s no need to open", STR_TO_HEX(tmpIdentifier));
         autoLaunchItemMap_[tmpIdentifier][userId].state = AutoLaunchItemState::IDLE;
         return errCode;
     }
     errCode = GetKVConnectionInEnable(autoLaunchItem, isDualTupleMode ? dualTupleIdentifier : identifier);
     if (errCode == E_OK) {
-        LOGI("[AutoLaunch] EnableKvStoreAutoLaunch ok");
+        LOGI("[AutoLaunch] enable kv store auto launch ok");
     } else {
-        LOGE("[AutoLaunch] EnableKvStoreAutoLaunch failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] enable kv store auto launch failed errCode:%d", errCode);
     }
     return errCode;
 #else
@@ -207,17 +207,17 @@ void AutoLaunch::GetKVConnectionInEnableInner(const AutoLaunchItem &autoLaunchIt
 
 int AutoLaunch::GetKVConnectionInEnable(AutoLaunchItem &autoLaunchItem, const std::string &identifier)
 {
-    LOGI("[AutoLaunch] GetKVConnectionInEnable");
+    LOGI("[AutoLaunch] get kv connection in enable");
     int errCode;
     std::shared_ptr<KvDBProperties> properties = std::static_pointer_cast<KvDBProperties>(autoLaunchItem.propertiesPtr);
     if (properties == nullptr) {
-        LOGE("[AutoLaunch] GetKVConnectionInEnable properties is nullptr");
+        LOGE("[AutoLaunch] properties is nullptr");
         return -E_INTERNAL_ERROR;
     }
     std::string userId = properties->GetStringProp(KvDBProperties::USER_ID, "");
     autoLaunchItem.conn = KvDBManager::GetDatabaseConnection(*properties, errCode, false);
     if (errCode == -E_ALREADY_OPENED) {
-        LOGI("[AutoLaunch] GetKVConnectionInEnable user already getkvstore by self");
+        LOGI("[AutoLaunch] user already getkvstore by self");
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
         return E_OK;
@@ -232,11 +232,11 @@ int AutoLaunch::GetKVConnectionInEnable(AutoLaunchItem &autoLaunchItem, const st
         isEmpty = onlineDevices_.empty();
     }
     if (isEmpty) {
-        LOGI("[AutoLaunch] GetKVConnectionInEnable no online device, ReleaseDatabaseConnection");
+        LOGI("[AutoLaunch] no online device");
         IKvDBConnection *kvConn = static_cast<IKvDBConnection *>(autoLaunchItem.conn);
         errCode = KvDBManager::ReleaseDatabaseConnection(kvConn);
         if (errCode != E_OK) {
-            LOGE("[AutoLaunch] GetKVConnectionInEnable ReleaseDatabaseConnection failed errCode:%d", errCode);
+            LOGE("[AutoLaunch] get conn release db connection failed errCode:%d", errCode);
             EraseAutoLaunchItem(identifier, userId);
             return errCode;
         }
@@ -248,7 +248,7 @@ int AutoLaunch::GetKVConnectionInEnable(AutoLaunchItem &autoLaunchItem, const st
     if (errCode == E_OK) {
         GetKVConnectionInEnableInner(autoLaunchItem, identifier, userId);
     } else {
-        LOGE("[AutoLaunch] GetKVConnectionInEnable RegisterObserverAndLifeCycleCallback err, do CloseConnection");
+        LOGE("[AutoLaunch] register observer and lifeCycle cb err, do close connection");
         TryCloseConnection(autoLaunchItem); // do nothing if failed
         EraseAutoLaunchItem(identifier, userId);
     }
@@ -258,28 +258,28 @@ int AutoLaunch::GetKVConnectionInEnable(AutoLaunchItem &autoLaunchItem, const st
 // we will return errCode, if errCode != E_OK
 int AutoLaunch::CloseConnectionStrict(AutoLaunchItem &autoLaunchItem)
 {
-    LOGI("[AutoLaunch] CloseConnectionStrict");
+    LOGI("[AutoLaunch] close connection strict");
     if (autoLaunchItem.conn == nullptr) {
-        LOGI("[AutoLaunch] CloseConnectionStrict conn is nullptr, do nothing");
+        LOGI("[AutoLaunch] conn is nullptr, do nothing");
         return E_OK;
     }
     IKvDBConnection *kvConn = static_cast<IKvDBConnection *>(autoLaunchItem.conn);
     int errCode = kvConn->RegisterLifeCycleCallback(nullptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] CloseConnectionStrict RegisterLifeCycleCallback failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] close conn register lifeCycle cb failed errCode:%d", errCode);
         return errCode;
     }
     if (autoLaunchItem.observerHandle != nullptr) {
         errCode = kvConn->UnRegisterObserver(autoLaunchItem.observerHandle);
         if (errCode != E_OK) {
-            LOGE("[AutoLaunch] CloseConnectionStrict UnRegisterObserver failed errCode:%d", errCode);
+            LOGE("[AutoLaunch] close conn unregister observer failed errCode:%d", errCode);
             return errCode;
         }
         autoLaunchItem.observerHandle = nullptr;
     }
     errCode = KvDBManager::ReleaseDatabaseConnection(kvConn);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] CloseConnectionStrict ReleaseDatabaseConnection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] close conn release db connection failed errCode:%d", errCode);
     }
     return errCode;
 }
@@ -287,7 +287,7 @@ int AutoLaunch::CloseConnectionStrict(AutoLaunchItem &autoLaunchItem)
 // before ReleaseDatabaseConnection, if errCode != E_OK, we not return, we try close more
 void AutoLaunch::TryCloseConnection(AutoLaunchItem &autoLaunchItem)
 {
-    LOGI("[AutoLaunch] TryCloseConnection");
+    LOGI("[AutoLaunch] try close connection");
     switch (autoLaunchItem.type) {
         case DBTypeInner::DB_KV:
             TryCloseKvConnection(autoLaunchItem);
@@ -308,18 +308,18 @@ int AutoLaunch::RegisterObserverAndLifeCycleCallback(AutoLaunchItem &autoLaunchI
     if (errCode != E_OK) {
         return errCode;
     }
-    LOGI("[AutoLaunch] RegisterObserver ok");
+    LOGI("[AutoLaunch] register observer ok");
 
     errCode = RegisterLifeCycleCallback(autoLaunchItem, identifier, isExt);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch]  RegisterLifeCycleCallback failed, errCode:%d", errCode);
+        LOGE("[AutoLaunch] register lifeCycle cb failed, errCode:%d", errCode);
         return errCode;
     }
-    LOGI("[AutoLaunch] RegisterLifeCycleCallback ok");
+    LOGI("[AutoLaunch] register lifeCycle cb ok");
 
     errCode = SetConflictNotifier(autoLaunchItem);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch]  SetConflictNotifier failed, errCode:%d", errCode);
+        LOGE("[AutoLaunch] set conflict notifier failed, errCode:%d", errCode);
         return errCode;
     }
 
@@ -332,7 +332,7 @@ int AutoLaunch::RegisterObserver(AutoLaunchItem &autoLaunchItem, const std::stri
         LOGE("[AutoLaunch] autoLaunchItem.conn is nullptr");
         return -E_INTERNAL_ERROR;
     }
-    LOGI("[AutoLaunch] RegisterObserver type=%d", static_cast<int>(autoLaunchItem.type));
+    LOGI("[AutoLaunch] type=%d", static_cast<int>(autoLaunchItem.type));
     switch (autoLaunchItem.type) {
         case DBTypeInner::DB_RELATION:
             return RegisterRelationalObserver(autoLaunchItem, identifier, isExt);
@@ -346,18 +346,18 @@ int AutoLaunch::RegisterObserver(AutoLaunchItem &autoLaunchItem, const std::stri
 void AutoLaunch::ObserverFunc(const KvDBCommitNotifyData &notifyData, const std::string &identifier,
     const std::string &userId)
 {
-    LOGD("[AutoLaunch] ObserverFunc identifier=%.6s", STR_TO_HEX(identifier));
+    LOGD("[AutoLaunch] observer identifier=%.6s", STR_TO_HEX(identifier));
     AutoLaunchItem autoLaunchItem;
     std::string appId;
     std::string storeId;
     {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         if (autoLaunchItemMap_.count(identifier) == 0 || autoLaunchItemMap_[identifier].count(userId) == 0) {
-            LOGE("[AutoLaunch] ObserverFunc err no this identifier in map");
+            LOGE("[AutoLaunch] err no this identifier in map");
             return;
         }
         if (autoLaunchItemMap_[identifier][userId].isDisable) {
-            LOGI("[AutoLaunch] ObserverFunc isDisable, do nothing");
+            LOGI("[AutoLaunch] observer isDisable, do nothing");
             return;
         }
         autoLaunchItemMap_[identifier][userId].inObserver = true;
@@ -389,7 +389,7 @@ void AutoLaunch::ObserverFunc(const KvDBCommitNotifyData &notifyData, const std:
             notifier(userId, appId, storeId, AutoLaunchStatus::WRITE_OPENED);
         });
         if (retCode != E_OK) {
-            LOGE("[AutoLaunch] ObserverFunc notifier ScheduleTask retCode:%d", retCode);
+            LOGE("[AutoLaunch] observer schedule task retCode:%d", retCode);
         }
     }
     std::lock_guard<std::mutex> autoLock(dataLock_);
@@ -405,34 +405,34 @@ int AutoLaunch::DisableKvStoreAutoLaunch(const std::string &normalIdentifier, co
     {
         std::unique_lock<std::mutex> autoLock(dataLock_);
         identifier = (autoLaunchItemMap_.count(normalIdentifier) == 0) ? dualTupleIdentifier : normalIdentifier;
-        LOGI("[AutoLaunch] DisableKvStoreAutoLaunch identifier=%.6s", STR_TO_HEX(identifier));
+        LOGI("[AutoLaunch] disable identifier=%.6s", STR_TO_HEX(identifier));
         if (autoLaunchItemMap_.count(identifier) == 0 || autoLaunchItemMap_[identifier].count(userId) == 0) {
-            LOGE("[AutoLaunch] DisableKvStoreAutoLaunch identifier is not exist!");
+            LOGE("[AutoLaunch] disable identifier is not exist!");
             return -E_NOT_FOUND;
         }
         if (autoLaunchItemMap_[identifier][userId].isDisable) {
-            LOGI("[AutoLaunch] DisableKvStoreAutoLaunch already disabling in another thread, do nothing here");
+            LOGI("[AutoLaunch] already disabling in another thread, do nothing here");
             return -E_BUSY;
         }
         if (autoLaunchItemMap_[identifier][userId].state == AutoLaunchItemState::IN_ENABLE) {
-            LOGE("[AutoLaunch] DisableKvStoreAutoLaunch enable not return, do not disable!");
+            LOGE("[AutoLaunch] enable not return, do not disable!");
             return -E_BUSY;
         }
         autoLaunchItemMap_[identifier][userId].isDisable = true;
         if (autoLaunchItemMap_[identifier][userId].state != AutoLaunchItemState::IDLE) {
-            LOGI("[AutoLaunch] DisableKvStoreAutoLaunch wait idle");
+            LOGI("[AutoLaunch] wait idle");
             cv_.wait(autoLock, [identifier, userId, this] {
                 return (autoLaunchItemMap_[identifier][userId].state == AutoLaunchItemState::IDLE) &&
                     (!autoLaunchItemMap_[identifier][userId].inObserver);
             });
-            LOGI("[AutoLaunch] DisableKvStoreAutoLaunch wait idle ok");
+            LOGI("[AutoLaunch] wait idle ok");
         }
         autoLaunchItem = autoLaunchItemMap_[identifier][userId];
     }
 
     int errCode = CloseConnectionStrict(autoLaunchItem);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] DisableKvStoreAutoLaunch CloseConnection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] disable close connection failed errCode:%d", errCode);
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItemMap_[identifier][userId].isDisable = false;
         autoLaunchItemMap_[identifier][userId].observerHandle = autoLaunchItem.observerHandle;
@@ -445,7 +445,7 @@ int AutoLaunch::DisableKvStoreAutoLaunch(const std::string &normalIdentifier, co
     if (autoLaunchItem.isWriteOpenNotified && autoLaunchItem.notifier) {
         RuntimeContext::GetInstance()->ScheduleTask([autoLaunchItem] { CloseNotifier(autoLaunchItem); });
     }
-    LOGI("[AutoLaunch] DisableKvStoreAutoLaunch ok");
+    LOGI("[AutoLaunch] disable kv store auto launch ok");
     return E_OK;
 }
 
@@ -454,7 +454,7 @@ void AutoLaunch::GetAutoLaunchSyncDevices(const std::string &identifier, std::ve
     devices.clear();
     std::lock_guard<std::mutex> autoLock(dataLock_);
     if (autoLaunchItemMap_.count(identifier) == 0) {
-        LOGD("[AutoLaunch] GetSyncDevices identifier is not exist!");
+        LOGD("[AutoLaunch] get sync devices identifier is not exist!");
         return;
     }
     for (const auto &device : onlineDevices_) {
@@ -469,46 +469,46 @@ void AutoLaunch::CloseNotifier(const AutoLaunchItem &autoLaunchItem)
         std::string userId = autoLaunchItem.propertiesPtr->GetStringProp(DBProperties::USER_ID, "");
         std::string appId = autoLaunchItem.propertiesPtr->GetStringProp(DBProperties::APP_ID, "");
         std::string storeId = autoLaunchItem.propertiesPtr->GetStringProp(DBProperties::STORE_ID, "");
-        LOGI("[AutoLaunch] CloseNotifier do autoLaunchItem.notifier");
+        LOGI("[AutoLaunch] close notifier do autoLaunchItem.notifier");
         autoLaunchItem.notifier(userId, appId, storeId, AutoLaunchStatus::WRITE_CLOSED);
-        LOGI("[AutoLaunch] CloseNotifier do autoLaunchItem.notifier finished");
+        LOGI("[AutoLaunch] close notifier do autoLaunchItem.notifier finished");
     } else {
-        LOGI("[AutoLaunch] CloseNotifier autoLaunchItem.notifier is nullptr");
+        LOGI("[AutoLaunch] close notifier autoLaunchItem.notifier is nullptr");
     }
 }
 
 void AutoLaunch::ConnectionLifeCycleCallbackTask(const std::string &identifier, const std::string &userId)
 {
-    LOGI("[AutoLaunch] ConnectionLifeCycleCallbackTask identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] conn task identifier=%.6s", STR_TO_HEX(identifier));
     AutoLaunchItem autoLaunchItem;
     {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         if (autoLaunchItemMap_.count(identifier) == 0 || autoLaunchItemMap_[identifier].count(userId) == 0) {
-            LOGE("[AutoLaunch] ConnectionLifeCycleCallback identifier is not exist!");
+            LOGE("[AutoLaunch] conn lifeCycle cb identifier is not exist!");
             return;
         }
         if (autoLaunchItemMap_[identifier][userId].isDisable) {
-            LOGI("[AutoLaunch] ConnectionLifeCycleCallback isDisable, do nothing");
+            LOGI("[AutoLaunch] conn lifeCycle cb isDisable, do nothing");
             return;
         }
         if (autoLaunchItemMap_[identifier][userId].state != AutoLaunchItemState::IDLE) {
-            LOGI("[AutoLaunch] ConnectionLifeCycleCallback state:%d is not idle, do nothing",
+            LOGI("[AutoLaunch] connection lifecycle state:%d is not idle, do nothing",
                 static_cast<int>(autoLaunchItemMap_[identifier][userId].state));
             return;
         }
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IN_LIFE_CYCLE_CALL_BACK;
         autoLaunchItem = autoLaunchItemMap_[identifier][userId];
     }
-    LOGI("[AutoLaunch] ConnectionLifeCycleCallbackTask do CloseConnection");
+    LOGI("[AutoLaunch] conn task do close connection");
     TryCloseConnection(autoLaunchItem); // do nothing if failed
-    LOGI("[AutoLaunch] ConnectionLifeCycleCallback do CloseConnection finished");
+    LOGI("[AutoLaunch] do close connection finished");
     {
         std::lock_guard<std::mutex> lock(dataLock_);
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
         autoLaunchItemMap_[identifier][userId].conn = nullptr;
         autoLaunchItemMap_[identifier][userId].isWriteOpenNotified = false;
         cv_.notify_all();
-        LOGI("[AutoLaunch] ConnectionLifeCycleCallback notify_all");
+        LOGI("[AutoLaunch] notify_all");
     }
     if (autoLaunchItem.isWriteOpenNotified) {
         CloseNotifier(autoLaunchItem);
@@ -517,17 +517,17 @@ void AutoLaunch::ConnectionLifeCycleCallbackTask(const std::string &identifier, 
 
 void AutoLaunch::ConnectionLifeCycleCallback(const std::string &identifier, const std::string &userId)
 {
-    LOGI("[AutoLaunch] ConnectionLifeCycleCallback identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] conn lifeCycle cb identifier=%.6s", STR_TO_HEX(identifier));
     int errCode = RuntimeContext::GetInstance()->ScheduleTask(
         [this, identifier, userId] { ConnectionLifeCycleCallbackTask(identifier, userId); });
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] ConnectionLifeCycleCallback ScheduleTask failed");
+        LOGE("[AutoLaunch] connection lifecycle schedule task failed");
     }
 }
 
 int AutoLaunch::OpenOneConnection(AutoLaunchItem &autoLaunchItem)
 {
-    LOGI("[AutoLaunch] GetOneConnection");
+    LOGI("[AutoLaunch] get one connection");
     int errCode;
     switch (autoLaunchItem.type) {
         case DBTypeInner::DB_KV:
@@ -544,7 +544,7 @@ int AutoLaunch::OpenOneConnection(AutoLaunchItem &autoLaunchItem)
 
 void AutoLaunch::OnlineCallBack(const std::string &device, bool isConnect)
 {
-    LOGI("[AutoLaunch] OnlineCallBack device:%s{private}, isConnect:%d", device.c_str(), isConnect);
+    LOGI("[AutoLaunch] device:%s{private}, isConnect:%d", device.c_str(), isConnect);
     if (!isConnect) {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         onlineDevices_.erase(device);
@@ -557,13 +557,13 @@ void AutoLaunch::OnlineCallBack(const std::string &device, bool isConnect)
 
     int errCode = RuntimeContext::GetInstance()->ScheduleTask([this] { OnlineCallBackTask(); });
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] OnlineCallBack ScheduleTask failed");
+        LOGE("[AutoLaunch] online schedule task failed");
     }
 }
 
 void AutoLaunch::OnlineCallBackTask()
 {
-    LOGD("[AutoLaunch] OnlineCallBackTask");
+    LOGD("[AutoLaunch] online task");
     // <identifier, <userId, AutoLaunchItem>>
     std::map<std::string, std::map<std::string, AutoLaunchItem>> doOpenMap;
     GetDoOpenMap(doOpenMap);
@@ -574,28 +574,28 @@ void AutoLaunch::OnlineCallBackTask()
 void AutoLaunch::GetDoOpenMap(std::map<std::string, std::map<std::string, AutoLaunchItem>> &doOpenMap)
 {
     std::lock_guard<std::mutex> autoLock(dataLock_);
-    LOGD("[AutoLaunch] GetDoOpenMap");
+    LOGD("[AutoLaunch] get doOpen map");
     for (auto &items : autoLaunchItemMap_) {
         for (auto &iter : items.second) {
             bool isDualTupleMode = iter.second.propertiesPtr->GetBoolProp(DBProperties::SYNC_DUAL_TUPLE_MODE, false);
             if (iter.second.isDisable) {
-                LOGI("[AutoLaunch] GetDoOpenMap this item isDisable do nothing");
+                LOGI("[AutoLaunch] this item isDisable do nothing");
                 continue;
             } else if (iter.second.state != AutoLaunchItemState::IDLE) {
-                LOGI("[AutoLaunch] GetDoOpenMap this item state:%d is not idle do nothing",
+                LOGI("[AutoLaunch] this item state:%d is not idle do nothing",
                     static_cast<int>(iter.second.state));
                 continue;
             } else if (iter.second.conn != nullptr) {
-                LOGI("[AutoLaunch] GetDoOpenMap this item is opened");
+                LOGI("[AutoLaunch] this item is opened");
                 continue;
             } else if (isDualTupleMode &&
                 !RuntimeContext::GetInstance()->IsSyncerNeedActive(*iter.second.propertiesPtr)) {
-                LOGI("[AutoLaunch] GetDoOpenMap this item no need to open");
+                LOGI("[AutoLaunch] this item no need to open");
                 continue;
             } else {
                 doOpenMap[items.first][iter.first] = iter.second;
                 iter.second.state = AutoLaunchItemState::IN_COMMUNICATOR_CALL_BACK;
-                LOGI("[AutoLaunch] GetDoOpenMap this item in IN_COMMUNICATOR_CALL_BACK");
+                LOGI("[AutoLaunch] this item in IN_COMMUNICATOR_CALL_BACK");
             }
         }
     }
@@ -607,23 +607,23 @@ void AutoLaunch::GetConnInDoOpenMapInner(std::pair<const std::string, std::map<s
     for (auto &iter : items.second) {
         int errCode = RuntimeContext::GetInstance()->ScheduleTask([&sema, &iter, &items, this] {
             int ret = OpenOneConnection(iter.second);
-            LOGI("[AutoLaunch] GetConnInDoOpenMap GetOneConnection errCode:%d", ret);
+            LOGI("[AutoLaunch] get one conn in doOpenMap errCode:%d", ret);
             if (ret != E_OK) { // LCOV_EXCL_BR_LINE
                 sema.SendSemaphore();
-                LOGI("[AutoLaunch] GetConnInDoOpenMap in open thread finish SendSemaphore");
+                LOGI("[AutoLaunch] open one conn failed, finish semaphore");
                 return;
             }
             ret = RegisterObserverAndLifeCycleCallback(iter.second, items.first, false);
             if (ret != E_OK) { // LCOV_EXCL_BR_LINE
-                LOGE("[AutoLaunch] GetConnInDoOpenMap failed, we do CloseConnection");
+                LOGE("[AutoLaunch] register observer and lifeCycle cb failed, do close connection");
                 TryCloseConnection(iter.second); // if here failed, do nothing
                 iter.second.conn = nullptr;
             }
             sema.SendSemaphore();
-            LOGI("[AutoLaunch] GetConnInDoOpenMap in open thread finish SendSemaphore");
+            LOGI("[AutoLaunch] open one conn ok, finish semaphore");
         });
         if (errCode != E_OK) { // LCOV_EXCL_BR_LINE
-            LOGE("[AutoLaunch] GetConnInDoOpenMap ScheduleTask failed, SendSemaphore");
+            LOGE("[AutoLaunch] schedule task failed, send");
             sema.SendSemaphore();
         }
     }
@@ -631,7 +631,7 @@ void AutoLaunch::GetConnInDoOpenMapInner(std::pair<const std::string, std::map<s
 
 void AutoLaunch::GetConnInDoOpenMap(std::map<std::string, std::map<std::string, AutoLaunchItem>> &doOpenMap)
 {
-    LOGD("[AutoLaunch] GetConnInDoOpenMap doOpenMap.size():%zu", doOpenMap.size());
+    LOGD("[AutoLaunch] doOpenMap.size():%zu", doOpenMap.size());
     if (doOpenMap.empty()) {
         return;
     }
@@ -643,57 +643,57 @@ void AutoLaunch::GetConnInDoOpenMap(std::map<std::string, std::map<std::string, 
     for (auto &items : doOpenMap) {
         GetConnInDoOpenMapInner(items, sema);
     }
-    LOGI("[AutoLaunch] GetConnInDoOpenMap WaitSemaphore");
+    LOGI("[AutoLaunch] wait semaphore");
     sema.WaitSemaphore();
-    LOGI("[AutoLaunch] GetConnInDoOpenMap WaitSemaphore ok");
+    LOGI("[AutoLaunch] wait semaphore ok");
 }
 
 void AutoLaunch::UpdateGlobalMap(std::map<std::string, std::map<std::string, AutoLaunchItem>> &doOpenMap)
 {
     std::lock_guard<std::mutex> autoLock(dataLock_);
-    LOGD("[AutoLaunch] UpdateGlobalMap");
+    LOGD("[AutoLaunch] update global map");
     for (const auto &items : doOpenMap) {
         for (const auto &iter : items.second) {
             if (iter.second.conn != nullptr) {
                 autoLaunchItemMap_[items.first][iter.first].conn = iter.second.conn;
                 autoLaunchItemMap_[items.first][iter.first].observerHandle = iter.second.observerHandle;
                 autoLaunchItemMap_[items.first][iter.first].isWriteOpenNotified = false;
-                LOGI("[AutoLaunch] UpdateGlobalMap opened conn update map");
+                LOGI("[AutoLaunch] opened conn update map");
             }
             autoLaunchItemMap_[items.first][iter.first].state = AutoLaunchItemState::IDLE;
-            LOGI("[AutoLaunch] UpdateGlobalMap opened conn set state IDLE");
+            LOGI("[AutoLaunch] opened conn set state IDLE");
         }
     }
     cv_.notify_all();
-    LOGD("[AutoLaunch] UpdateGlobalMap finish notify_all");
+    LOGD("[AutoLaunch] finish notify_all");
 }
 
 void AutoLaunch::ReceiveUnknownIdentifierCallBackTask(const std::string &identifier, const std::string &userId)
 {
-    LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] recv unknown task identifier=%.6s", STR_TO_HEX(identifier));
     AutoLaunchItem autoLaunchItem;
     {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItem = autoLaunchItemMap_[identifier][userId];
     }
     int errCode = OpenOneConnection(autoLaunchItem);
-    LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack GetOneConnection errCode:%d", errCode);
+    LOGI("[AutoLaunch] recv unknown get one connection errCode:%d", errCode);
     if (autoLaunchItem.conn == nullptr) {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
         cv_.notify_all();
-        LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask set state IDLE");
+        LOGI("[AutoLaunch] conn is nullptr, set state IDLE");
         return;
     }
     errCode = RegisterObserverAndLifeCycleCallback(autoLaunchItem, identifier, false);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask RegisterObserverAndLifeCycleCallback failed");
-        LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask do CloseConnection");
+        LOGE("[AutoLaunch] failed");
+        LOGI("[AutoLaunch] recv unknown task do close connection");
         TryCloseConnection(autoLaunchItem); // if here failed, do nothing
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
         cv_.notify_all();
-        LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask set state IDLE");
+        LOGI("[AutoLaunch] set state IDLE");
         return;
     }
     std::lock_guard<std::mutex> autoLock(dataLock_);
@@ -702,13 +702,13 @@ void AutoLaunch::ReceiveUnknownIdentifierCallBackTask(const std::string &identif
     autoLaunchItemMap_[identifier][userId].isWriteOpenNotified = false;
     autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
     cv_.notify_all();
-    LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBackTask conn opened set state IDLE");
+    LOGI("[AutoLaunch] conn opened set state IDLE");
 }
 
 int AutoLaunch::ReceiveUnknownIdentifierCallBack(const LabelType &label, const std::string &originalUserId)
 {
     const std::string identifier(label.begin(), label.end());
-    LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] receive unknown identifier=%.6s", STR_TO_HEX(identifier));
     // originalUserId size maybe 0
     bool handleByCallback = false;
     std::string userId = GetAutoLaunchItemUid(identifier, originalUserId, handleByCallback);
@@ -719,27 +719,27 @@ int AutoLaunch::ReceiveUnknownIdentifierCallBack(const LabelType &label, const s
     {
         std::lock_guard<std::mutex> autoLock(dataLock_);
         if (autoLaunchItemMap_.count(identifier) == 0 || autoLaunchItemMap_[identifier].count(userId) == 0) {
-            LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack not find identifier");
+            LOGI("[AutoLaunch] not find identifier");
             goto EXT;
         } else if (autoLaunchItemMap_[identifier][userId].isDisable) {
-            LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack isDisable ,do nothing");
+            LOGI("[AutoLaunch] recv unknown cb isDisable, do nothing");
             return -E_NOT_FOUND; // not E_OK is ok for communicator
         } else if (autoLaunchItemMap_[identifier][userId].conn != nullptr) {
-            LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack conn is not nullptr");
+            LOGI("[AutoLaunch] conn is not nullptr");
             return E_OK;
         } else if (autoLaunchItemMap_[identifier][userId].state != AutoLaunchItemState::IDLE) {
-            LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack state:%d is not idle, do nothing",
+            LOGI("[AutoLaunch] state:%d is not idle, do nothing",
                 static_cast<int>(autoLaunchItemMap_[identifier][userId].state));
             return E_OK;
         }
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IN_COMMUNICATOR_CALL_BACK;
-        LOGI("[AutoLaunch] ReceiveUnknownIdentifierCallBack set state IN_COMMUNICATOR_CALL_BACK");
+        LOGI("[AutoLaunch] set state IN_COMMUNICATOR_CALL_BACK");
     }
 
     errCode = RuntimeContext::GetInstance()->ScheduleTask(
         [this, identifier, userId] { ReceiveUnknownIdentifierCallBackTask(identifier, userId); });
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] ReceiveUnknownIdentifierCallBack ScheduleTask failed");
+        LOGE("[AutoLaunch] recv unknown cb schedule task failed");
         std::lock_guard<std::mutex> autoLock(dataLock_);
         autoLaunchItemMap_[identifier][userId].state = AutoLaunchItemState::IDLE;
     }
@@ -750,7 +750,7 @@ EXT:
 
 void AutoLaunch::SetAutoLaunchRequestCallback(const AutoLaunchRequestCallback &callback, DBTypeInner type)
 {
-    LOGI("[AutoLaunch] SetAutoLaunchRequestCallback type[%d]", static_cast<int>(type));
+    LOGI("[AutoLaunch] type[%d]", static_cast<int>(type));
     std::lock_guard<std::mutex> lock(extLock_);
     if (callback) {
         autoLaunchRequestCallbackMap_[type] = callback;
@@ -773,7 +773,7 @@ int AutoLaunch::AutoLaunchExt(const std::string &identifier, const std::string &
     std::shared_ptr<DBProperties> ptr;
     errCode = AutoLaunch::GetAutoLaunchProperties(param, openType, false, ptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] AutoLaunchExt param check fail errCode:%d", errCode);
+        LOGE("[AutoLaunch] param check fail errCode:%d", errCode);
         if (!param.notifier) {
             return errCode;
         }
@@ -781,7 +781,7 @@ int AutoLaunch::AutoLaunchExt(const std::string &identifier, const std::string &
             param.notifier(param.userId, param.appId, param.storeId, INVALID_PARAM);
         });
         if (retCode != E_OK) {
-            LOGE("[AutoLaunch] AutoLaunchExt notifier ScheduleTask retCode:%d", retCode);
+            LOGE("[AutoLaunch] ext schedule task retCode:%d", retCode);
         }
         return errCode;
     }
@@ -795,7 +795,7 @@ int AutoLaunch::AutoLaunchExt(const std::string &identifier, const std::string &
         AutoLaunchExtTask(identifier, userId, item);
     });
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] AutoLaunchExt ScheduleTask errCode:%d", errCode);
+        LOGE("[AutoLaunch] schedule task errCode:%d", errCode);
     }
     return errCode;
 }
@@ -823,19 +823,19 @@ void AutoLaunch::AutoLaunchExtTask(const std::string &identifier, const std::str
     std::lock_guard<std::mutex> autoLock(extLock_);
     extItemMap_[identifier][userId] = autoLaunchItem; // Reassign item to prevent it from being erased
     extItemMap_[identifier][userId].isWriteOpenNotified = false;
-    LOGI("[AutoLaunch] AutoLaunchExtTask ok");
+    LOGI("[AutoLaunch] ext task ok");
 }
 
 void AutoLaunch::ExtObserverFunc(const KvDBCommitNotifyData &notifyData, const std::string &identifier,
     const std::string &userId)
 {
-    LOGD("[AutoLaunch] ExtObserverFunc identifier=%.6s", STR_TO_HEX(identifier));
+    LOGD("[AutoLaunch] ext observer identifier=%.6s", STR_TO_HEX(identifier));
     AutoLaunchItem autoLaunchItem;
     AutoLaunchNotifier notifier;
     {
         std::lock_guard<std::mutex> autoLock(extLock_);
         if (extItemMap_.count(identifier) == 0 || extItemMap_[identifier].count(userId) == 0) {
-            LOGE("[AutoLaunch] ExtObserverFunc this identifier not in map");
+            LOGE("[AutoLaunch] ext observer identifier not in map");
             return;
         }
         autoLaunchItem = extItemMap_[identifier][userId];
@@ -864,22 +864,22 @@ void AutoLaunch::ExtObserverFunc(const KvDBCommitNotifyData &notifyData, const s
 
 void AutoLaunch::ExtConnectionLifeCycleCallback(const std::string &identifier, const std::string &userId)
 {
-    LOGI("[AutoLaunch] ExtConnectionLifeCycleCallback identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] ext conn lifeCycle cb identifier=%.6s", STR_TO_HEX(identifier));
     int errCode = RuntimeContext::GetInstance()->ScheduleTask(
         [this, identifier, userId] { ExtConnectionLifeCycleCallbackTask(identifier, userId); });
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] ExtConnectionLifeCycleCallback ScheduleTask failed");
+        LOGE("[AutoLaunch] ext schedule task failed");
     }
 }
 
 void AutoLaunch::ExtConnectionLifeCycleCallbackTask(const std::string &identifier, const std::string &userId)
 {
-    LOGI("[AutoLaunch] ExtConnectionLifeCycleCallbackTask identifier=%.6s", STR_TO_HEX(identifier));
+    LOGI("[AutoLaunch] ext conn task identifier=%.6s", STR_TO_HEX(identifier));
     AutoLaunchItem autoLaunchItem;
     {
         std::lock_guard<std::mutex> autoLock(extLock_);
         if (extItemMap_.count(identifier) == 0 || extItemMap_[identifier].count(userId) == 0) {
-            LOGE("[AutoLaunch] ExtConnectionLifeCycleCallbackTask identifier is not exist!");
+            LOGE("[AutoLaunch] ext conn task identifier is not exist!");
             return;
         }
         autoLaunchItem = extItemMap_[identifier][userId];
@@ -888,7 +888,7 @@ void AutoLaunch::ExtConnectionLifeCycleCallbackTask(const std::string &identifie
             extItemMap_.erase(identifier);
         }
     }
-    LOGI("[AutoLaunch] ExtConnectionLifeCycleCallbackTask do CloseConnection");
+    LOGI("[AutoLaunch] ext conn task do close connection");
     TryCloseConnection(autoLaunchItem); // do nothing if failed
     if (autoLaunchItem.isWriteOpenNotified) {
         CloseNotifier(autoLaunchItem);
@@ -937,7 +937,7 @@ int AutoLaunch::SetConflictNotifier(AutoLaunchItem &autoLaunchItem)
 
 END:
     if (errCode != E_OK) {
-        LOGE("[KvStoreNbDelegate] Register conflict failed:%d!", errCode);
+        LOGE("[KvStoreNbDelegate] conflict failed:%d!", errCode);
     }
     return errCode;
 }
@@ -1011,7 +1011,7 @@ int AutoLaunch::GetAutoLaunchRelationProperties(const AutoLaunchParam &param,
 {
     if (!ParamCheckUtils::CheckStoreParameter({param.userId, param.appId, param.storeId},
         false, param.subUser, true)) {
-        LOGE("[AutoLaunch] CheckStoreParameter is invalid.");
+        LOGE("[AutoLaunch] check store parameter is invalid.");
         return -E_INVALID_ARGS;
     }
     propertiesPtr->SetStringProp(RelationalDBProperties::DATA_DIR, param.path);
@@ -1068,9 +1068,9 @@ int AutoLaunch::OpenKvConnection(AutoLaunchItem &autoLaunchItem)
     int errCode = E_OK;
     IKvDBConnection *conn = KvDBManager::GetDatabaseConnection(*properties, errCode, false);
     if (errCode == -E_ALREADY_OPENED) {
-        LOGI("[AutoLaunch] GetOneConnection user already getkvstore by self");
+        LOGI("[AutoLaunch] get one connection, user already getkvstore by self");
     } else if (conn == nullptr) {
-        LOGE("[AutoLaunch] GetOneConnection GetDatabaseConnection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] open kv connection failed errCode:%d", errCode);
     }
     autoLaunchItem.conn = conn;
     return errCode;
@@ -1083,9 +1083,9 @@ int AutoLaunch::OpenRelationalConnection(AutoLaunchItem &autoLaunchItem)
     int errCode = E_OK;
     auto conn = RelationalStoreInstance::GetDatabaseConnection(*properties, errCode, false);
     if (errCode == -E_ALREADY_OPENED) {
-        LOGI("[AutoLaunch] GetOneConnection user already openstore by self");
+        LOGI("[AutoLaunch] user already openstore by self");
     } else if (conn == nullptr) {
-        LOGE("[AutoLaunch] GetOneConnection GetDatabaseConnection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] open relational connection failed errCode:%d", errCode);
     }
     autoLaunchItem.conn = conn;
     return errCode;
@@ -1141,44 +1141,44 @@ int AutoLaunch::PragmaAutoSync(AutoLaunchItem &autoLaunchItem)
 
 void AutoLaunch::TryCloseKvConnection(AutoLaunchItem &autoLaunchItem)
 {
-    LOGI("[AutoLaunch] TryCloseKvConnection");
+    LOGI("[AutoLaunch] try close kv connection");
     if (autoLaunchItem.conn == nullptr) {
-        LOGI("[AutoLaunch] TryCloseKvConnection conn is nullptr, do nothing");
+        LOGI("[AutoLaunch] kv conn is nullptr, do nothing");
         return;
     }
     IKvDBConnection *kvConn = static_cast<IKvDBConnection *>(autoLaunchItem.conn);
     int errCode = kvConn->RegisterLifeCycleCallback(nullptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] TryCloseKvConnection RegisterLifeCycleCallback failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] try close kv register lifeCycle cb failed errCode:%d", errCode);
     }
     if (autoLaunchItem.observerHandle != nullptr) {
         errCode = kvConn->UnRegisterObserver(autoLaunchItem.observerHandle);
         if (errCode != E_OK) {
-            LOGE("[AutoLaunch] TryCloseKvConnection UnRegisterObserver failed errCode:%d", errCode);
+            LOGE("[AutoLaunch] try close kv unregister observer failed errCode:%d", errCode);
         }
         autoLaunchItem.observerHandle = nullptr;
     }
     errCode = KvDBManager::ReleaseDatabaseConnection(kvConn);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] TryCloseKvConnection ReleaseDatabaseConnection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] try close kv release db connection failed errCode:%d", errCode);
     }
 }
 
 void AutoLaunch::TryCloseRelationConnection(AutoLaunchItem &autoLaunchItem)
 {
-    LOGI("[AutoLaunch] TryCloseRelationConnection");
+    LOGI("[AutoLaunch] try close relation connection");
     if (autoLaunchItem.conn == nullptr) {
-        LOGI("[AutoLaunch] TryCloseRelationConnection conn is nullptr, do nothing");
+        LOGI("[AutoLaunch] relation conn is nullptr, do nothing");
         return;
     }
     RelationalStoreConnection *rdbConn = static_cast<RelationalStoreConnection *>(autoLaunchItem.conn);
     int errCode = rdbConn->RegisterLifeCycleCallback(nullptr);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] TryCloseRelationConnection RegisterLifeCycleCallback failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] try close relation register lifeCycle cb failed errCode:%d", errCode);
     }
     errCode = rdbConn->Close();
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] TryCloseRelationConnection close connection failed errCode:%d", errCode);
+        LOGE("[AutoLaunch] close connection failed errCode:%d", errCode);
     }
 }
 
@@ -1203,7 +1203,7 @@ void AutoLaunch::NotifyInvalidParam(const AutoLaunchItem &autoLaunchItem)
         autoLaunchItem.notifier(userId, appId, storeId, INVALID_PARAM);
     });
     if (retCode != E_OK) {
-        LOGE("[AutoLaunch] AutoLaunchExt notifier ScheduleTask retCode:%d", retCode);
+        LOGE("[AutoLaunch] ext notifier schedule task retCode:%d", retCode);
     }
 }
 
@@ -1212,7 +1212,7 @@ int AutoLaunch::CheckAutoLaunchRealPath(const AutoLaunchItem &autoLaunchItem)
     std::string canonicalDir;
     std::string dataDir = autoLaunchItem.propertiesPtr->GetStringProp(DBProperties::DATA_DIR, "");
     if (!ParamCheckUtils::CheckDataDir(dataDir, canonicalDir)) {
-        LOGE("[AutoLaunch] CheckDataDir is invalid Auto Launch failed.");
+        LOGE("[AutoLaunch] is invalid Auto failed.");
         NotifyInvalidParam(autoLaunchItem);
         return -E_INVALID_ARGS;
     }
@@ -1252,7 +1252,7 @@ int AutoLaunch::RegisterKvObserver(AutoLaunchItem &autoLaunchItem, const std::st
             }
         }, errCode);
     if (errCode != E_OK) {
-        LOGE("[AutoLaunch] RegisterObserver failed:%d!", errCode);
+        LOGE("[AutoLaunch] register observer failed:%d!", errCode);
         return errCode;
     }
     autoLaunchItem.observerHandle = observerHandle;
@@ -1282,7 +1282,7 @@ int AutoLaunch::RegisterRelationalObserver(AutoLaunchItem &autoLaunchItem, const
             std::lock_guard<std::mutex> autoLock(extLock_);
             if (extItemMap_.find(identifier) == extItemMap_.end() ||
                 extItemMap_[identifier].find(userId) == extItemMap_[identifier].end()) {
-                LOGE("[AutoLaunch] ExtObserverFunc this identifier not in map");
+                LOGE("[AutoLaunch] ext observer cannot find identifier in map");
                 return;
             }
             notifier = extItemMap_[identifier][userId].notifier;
@@ -1330,12 +1330,12 @@ void AutoLaunch::CloseConnection(DBTypeInner type, const DBProperties &propertie
         LOGE("[AutoLaunch] Not same DB type for close connection");
         return;
     }
-    LOGI("[AutoLaunch] Force close connection");
+    LOGI("[AutoLaunch] close connection");
     TryCloseConnection(itemIter->second);
     if (itemIter->second.isWriteOpenNotified) {
         CloseNotifier(itemIter->second);
     }
-    LOGI("[AutoLaunch] Force close connection finished");
+    LOGI("[AutoLaunch] close connection finished");
     extItemMap_[identifier].erase(userId);
     if (extItemMap_[identifier].size() == 0) {
         extItemMap_.erase(identifier);
@@ -1384,14 +1384,14 @@ bool AutoLaunch::ChkAutoLaunchAbort(const std::string &identifier, AutoLaunchIte
             break;
         }
         errCode = OpenOneConnection(autoLaunchItem);
-        LOGI("[AutoLaunch] AutoLaunchExtTask GetOneConnection errCode:%d", errCode);
+        LOGI("[AutoLaunch] ext task get one connection errCode:%d", errCode);
         if (autoLaunchItem.conn == nullptr) {
             abort = true;
             break;
         }
         errCode = RegisterObserverAndLifeCycleCallback(autoLaunchItem, identifier, true);
         if (errCode != E_OK) {
-            LOGE("[AutoLaunch] AutoLaunchExtTask RegisterObserverAndLifeCycleCallback failed");
+            LOGE("[AutoLaunch] ext task register observer and lifecycle failed");
             TryCloseConnection(autoLaunchItem); // if here failed, do nothing
             abort = true;
         }
@@ -1405,11 +1405,11 @@ void AutoLaunch::NotifyAutoLaunch(const std::string &userId, AutoLaunchItem &aut
     std::string appId = autoLaunchItem.propertiesPtr->GetStringProp(KvDBProperties::APP_ID, "");
     std::string storeId = autoLaunchItem.propertiesPtr->GetStringProp(KvDBProperties::STORE_ID, "");
     int retCode = RuntimeContext::GetInstance()->ScheduleTask([notifier, userId, appId, storeId] {
-        LOGI("[AutoLaunch] ExtObserverFunc do user notifier WRITE_OPENED");
+        LOGI("[AutoLaunch] do user WRITE_OPENED");
         notifier(userId, appId, storeId, AutoLaunchStatus::WRITE_OPENED);
     });
     if (retCode != E_OK) {
-        LOGE("[AutoLaunch] ExtObserverFunc notifier ScheduleTask retCode:%d", retCode);
+        LOGE("[AutoLaunch] ext observer schedule task retCode:%d", retCode);
     }
 }
 

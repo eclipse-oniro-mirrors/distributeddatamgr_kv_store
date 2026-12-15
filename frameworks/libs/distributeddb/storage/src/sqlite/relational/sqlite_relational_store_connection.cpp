@@ -401,6 +401,7 @@ int SQLiteRelationalStoreConnection::ExecuteSql(const SqlCondition &condition, s
     return store->ExecuteSql(condition, records);
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteRelationalStoreConnection::QuerySubscribeOutput(
     const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &dataOut)
 {
@@ -411,6 +412,7 @@ int SQLiteRelationalStoreConnection::QuerySubscribeOutput(
     }
     return store->QuerySubscribeOutput(cursorIn, cursorOut, dataOut);
 }
+#endif
 
 int SQLiteRelationalStoreConnection::SetReference(const std::vector<TableReferenceProperty> &tableReferenceProperty)
 {
@@ -520,6 +522,16 @@ int SQLiteRelationalStoreConnection::SetCloudConflictHandler(const std::shared_p
     }
     return store->SetCloudConflictHandler(handler);
 }
+
+int SQLiteRelationalStoreConnection::RegisterAssetDownloadFailCallback(const AssetDownloadFailCallback &callback)
+{
+    auto *store = GetDB<SQLiteRelationalStore>();
+    if (store == nullptr) {
+        LOGE("[RelationalConnection] store is null when register asset download fail callback");
+        return -E_INVALID_CONNECTION;
+    }
+    return store->RegisterAssetDownloadFailCallback(callback);
+}
 #endif
 
 #ifdef USE_DISTRIBUTEDDB_DEVICE
@@ -597,6 +609,7 @@ int SQLiteRelationalStoreConnection::SetProperty(const Property &property)
     return store->SetProperty(property);
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteRelationalStoreConnection::SetBinlogEnabled(bool enabled, const std::string &binlogDirPath)
 {
     auto *store = GetDB<SQLiteRelationalStore>();
@@ -616,6 +629,7 @@ int SQLiteRelationalStoreConnection::SetSubscribeCursor(const DBSubscribeCursor 
     }
     return store->SetSubscribeCursor(cursorIn);
 }
+#endif
 
 int SQLiteRelationalStoreConnection::StopTask(TaskType type)
 {
@@ -632,6 +646,7 @@ int SQLiteRelationalStoreConnection::StopTask(TaskType type)
     return E_OK;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteRelationalStoreConnection::SetSubscribeSchema(const SubscribeSchema &schema)
 {
     auto *store = GetDB<SQLiteRelationalStore>();
@@ -651,5 +666,6 @@ int SQLiteRelationalStoreConnection::SetTrackerMatrixInfo(const MatrixFileInfo &
     }
     return store->SetTrackerMatrixInfo(info);
 }
+#endif
 }
 #endif

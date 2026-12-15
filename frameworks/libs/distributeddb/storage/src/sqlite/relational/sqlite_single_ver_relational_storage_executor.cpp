@@ -20,7 +20,9 @@
 
 #include "cloud/cloud_db_constant.h"
 #include "cloud/cloud_storage_utils.h"
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 #include "data_donation_utils.h"
+#endif
 #include "data_transformer.h"
 #include "db_common.h"
 #include "log_table_manager_factory.h"
@@ -1181,7 +1183,7 @@ int SQLiteSingleVerRelationalStorageExecutor::CheckDBModeForRelational()
     int errCode = SQLiteUtils::GetJournalMode(dbHandle_, journalMode);
 
     for (auto &c : journalMode) { // convert to lowercase
-        c = static_cast<char>(std::tolower(c));
+        c = ToLowerChar(c);
     }
 
     if (errCode == E_OK && journalMode != "wal") {
@@ -1673,9 +1675,9 @@ int SQLiteSingleVerRelationalStorageExecutor::CleanCloudDataOnLogTable(const std
     // set all flag logout and data upload is not finished.
     cleanLogSql = "UPDATE " + logTableName + " SET " + CloudDbConstant::FLAG;
     if (mode == FLAG_ONLY) {
-        cleanLogSql += " = flag | 0x800 & ~0x400;";
+        cleanLogSql += " = flag | 0x800 & ~0x400 & ~0x20000;";
     } else {
-        cleanLogSql += " = flag & ~0x400;";
+        cleanLogSql += " = flag & ~0x400 & ~0x20000;";
     }
     return SQLiteUtils::ExecuteRawSQL(dbHandle_, cleanLogSql);
 }
@@ -1708,10 +1710,16 @@ int SQLiteSingleVerRelationalStorageExecutor::CleanCloudDataAndLogOnUserTable(co
             return errCode;
         }
     }
+    // clean data which is
+    // 1.data from cloud and cloud consistency
+    // 2.data is local, cloud consistency and has gid
+    // this abnormal data will not be clean
+    // 1.data is local and not upload finish but mark cloud consistency
+    std::string condition = std::string("(CLOUD_GID IS NOT NULL AND CLOUD_GID != '' AND (") + FLAG_IS_CLOUD + " OR " +
+        FLAG_IS_CLOUD_CONSISTENCY + "))";
     std::string sql = "DELETE FROM '" + tableName + "' WHERE " + std::string(DBConstant::SQLITE_INNER_ROWID) +
         " IN (SELECT " + DATAKEY + " FROM '" + logTableName + "' WHERE (" + FLAG_IS_LOGIC_DELETE +
-        ") OR CLOUD_GID IS NOT NULL AND CLOUD_GID != '' AND (" + FLAG_IS_CLOUD + " OR " + FLAG_IS_CLOUD_CONSISTENCY +
-        "));";
+        ") OR " + condition + ")";
     errCode = SQLiteUtils::ExecuteRawSQL(dbHandle_, sql);
     if (errCode != E_OK) {
         LOGE("Failed to delete cloud data on usertable, %d.", errCode);
@@ -1725,14 +1733,8 @@ int SQLiteSingleVerRelationalStorageExecutor::CleanCloudDataAndLogOnUserTable(co
             return errCode;
         }
     }
-    std::string cleanLogSql = "DELETE FROM '" + logTableName + "' WHERE (" + FLAG_IS_CLOUD + " OR " +
-        FLAG_IS_CLOUD_CONSISTENCY + ")";
-    if (!tracker.IsTableNameEmpty()) {
-        cleanLogSql += " AND " + tracker.IsEmptyExtendSQL();
-    }
-    errCode = SQLiteUtils::ExecuteRawSQL(dbHandle_, cleanLogSql);
+    errCode = DeleteCloudDataLog(tracker, logTableName, condition);
     if (errCode != E_OK) {
-        LOGE("Failed to delete cloud data on log table, %d.", errCode);
         return errCode;
     }
     errCode = DoCleanAssetId(tableName, localSchema);
@@ -1900,8 +1902,8 @@ int SQLiteSingleVerRelationalStorageExecutor::GetUpdateLogRecordStatement(const 
             ", timestamp = ?, cloud_gid = '', version = '', sharing_resource = ''";
         updateColName.push_back(CloudDbConstant::MODIFY_FIELD);
     } else if (opType == OpType::CLEAR_GID) {
-        updateLogSql += "cloud_gid = '', version = '', sharing_resource = '', flag = flag & " +
-            std::to_string(SET_FLAG_ZERO_MASK);
+        updateLogSql += "cloud_gid = '', version = '', sharing_resource = '', device = '', flag = (flag & " +
+            std::to_string(SET_FLAG_ZERO_MASK) + ") | " + DBCommon::FlagToStr(LogInfoFlag::FLAG_LOCAL);
     } else if (opType == OpType::LOCKED_NOT_HANDLE) {
         updateLogSql += std::string(CloudDbConstant::TO_LOCAL_CHANGE) + ", cloud_gid = ?";
         updateColName.push_back(CloudDbConstant::GID_FIELD);
@@ -2150,9 +2152,11 @@ bool SQLiteSingleVerRelationalStorageExecutor::CheckUpdateHashKeyCondition(const
     return !isDeleted && !gid.empty();
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteSingleVerRelationalStorageExecutor::SetTrackerMatrixInfo(const MatrixFileInfo &info) const
 {
     return DataDonationUtils::SetTrackerMatrixInfo(dbHandle_, info);
 }
+#endif
 } // namespace DistributedDB
 #endif

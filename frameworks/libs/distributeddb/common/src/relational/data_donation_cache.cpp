@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifdef RELATIONAL_STORE
+#if defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)
 #include "data_donation_cache.h"
 #include "data_donation_sql_generator.h"
 #include "db_common.h"
@@ -38,7 +38,7 @@ int DataDonationCache::SetSchema(const SubscribeSchema &schema)
         Init();
         return ddSchema.Init(schema.searchSchema.value());
     }
-    LOGD("[SetSchema] search schema is empty");
+    LOGD("search schema is empty");
     return E_OK;
 }
 
@@ -62,7 +62,7 @@ int DataDonationCache::QueryStorage(SQLiteSingleVerRelationalStorageExecutor *ha
         errCode = LoadCursorFromCacheOrFile(mainTable, dbPath, cursorValues, maxRowids);
         // If the cursor fails to load, try restart the query
         if (errCode != E_OK) {
-            LOGW("[QueryStorage] load cursor failed and try requery: %d", errCode);
+            LOGW("load cursor failed and try requery: %d", errCode);
             errCode = InitGetAllQuery(dbPath, tableNames, handle, maxRowids, cursorOut.cursor);
         }
     }
@@ -122,7 +122,7 @@ int DataDonationCache::InitGetAllQuery(const std::string &dbPath, const std::vec
 
     sqlite3 *dbHandle = nullptr;
     if (handle->GetDbHandle(dbHandle) != E_OK) {
-        LOGE("[InitGetAllQuery] Get db handle failed");
+        LOGE("Get db handle failed");
         return -E_INVALID_DB;
     }
     errCode = SQLiteUtils::MapSQLiteErrno(sqlite3_reset_hwm_binlog(dbHandle, BinlogReadModeE::BINLOG_SEARCH_MODE));
@@ -132,18 +132,18 @@ int DataDonationCache::InitGetAllQuery(const std::string &dbPath, const std::vec
     // The hwm file must be prepared in advance; it is no longer created here. Missing file is an error.
     std::string hwmFile = DataDonationUtils::GetRowidHwmFilePath(dbPath, binlogDirPath_);
     if (!OS::CheckPathExistence(hwmFile)) {
-        LOGE("[InitGetAllQuery] rowid hwm file not exists");
+        LOGE("rowid hwm file not exists");
         return -E_INVALID_FILE;
     }
     // Reset the hwm file with an empty json to clear stale cursor of previous query
     JsonObject emptyRoot;
     if (emptyRoot.Parse("{}") != E_OK) {
-        LOGE("[InitGetAllQuery] Parse empty json failed");
+        LOGE("empty json failed");
         return -E_JSON_PARSE_FAIL;
     }
     errCode = DataDonationUtils::WriteHwmFile(hwmFile, emptyRoot);
     if (errCode != E_OK) {
-        LOGE("[InitGetAllQuery] Init rowid hwm file failed: %d", errCode);
+        LOGE("Init rowid hwm file failed: %d", errCode);
         return errCode;
     }
     return E_OK;
@@ -158,14 +158,14 @@ int DataDonationCache::LoadCursorFromCacheOrFile(const std::string &mainTable,
     if (getAllCache_.isValid && getAllCache_.mainTable == mainTable) {
         int ret = DataDonationUtils::ValidateSubscribeRowIdHwm(dbPath, binlogDirPath_);
         if (ret != E_OK) {
-            LOGW("[LoadCursorFromCacheOrFile] rowid hwm file no exists, %s",
+            LOGW("rowid hwm file no exists, %s",
                 DBCommon::StringMiddleMasking(mainTable).c_str());
             getAllCache_.isValid = false;
             return ret;
         }
         cursorValues = getAllCache_.cursorValues;
         maxRowids = getAllCache_.maxRowids;
-        LOGI("[LoadCursorFromCacheOrFile] Loaded from cache for %s",
+        LOGI("Loaded from cache for %s",
             DBCommon::StringMiddleMasking(mainTable).c_str());
         return E_OK;
     }
@@ -173,11 +173,11 @@ int DataDonationCache::LoadCursorFromCacheOrFile(const std::string &mainTable,
     // Load from file
     int errCode = DataDonationUtils::LoadRowidHwm(dbPath, mainTable, binlogDirPath_, cursorValues, maxRowids);
     if (errCode != E_OK) {
-        LOGE("[LoadCursorFromCacheOrFile] Load from file failed: %d", errCode);
+        LOGE("Load from file failed: %d", errCode);
         return errCode;
     }
 
-    LOGI("[LoadCursorFromCacheOrFile] Loaded from file for %s",
+    LOGI("Loaded from file for %s",
         DBCommon::StringMiddleMasking(mainTable).c_str());
     return E_OK;
 }
@@ -190,18 +190,18 @@ void DataDonationCache::UpdateGetAllCache(const GetAllCursorCache &newCache)
 int DataDonationCache::FlushGetAllCursorCache()
 {
     if (!getAllCache_.isValid) {
-        LOGI("[FlushGetAllCursorCache] No valid cache to flush");
+        LOGI("No valid cache to flush");
         return E_OK;
     }
 
     int errCode = DataDonationUtils::SaveRowidHwm(getAllCache_.dbPath, getAllCache_.mainTable, binlogDirPath_,
         getAllCache_.cursorValues, getAllCache_.maxRowids);
     if (errCode != E_OK) {
-        LOGE("[FlushGetAllCursorCache] SaveRowidHwm failed: %d", errCode);
+        LOGE("save rowid hwm failed: %d", errCode);
         return errCode;
     }
 
-    LOGI("[FlushGetAllCursorCache] Persisted cursor for table %s",
+    LOGI("Persisted cursor for table %s",
         DBCommon::StringMiddleMasking(getAllCache_.mainTable).c_str());
     return E_OK;
 }
@@ -211,7 +211,7 @@ int DataDonationCache::PushDataToCache(SQLiteSingleVerRelationalStorageExecutor 
     // First, try to push any pending data from previous partial push
     if (!pendingData_.empty()) {
         size_t pushed = PushPartial(pendingData_, pendingData_.size());
-        LOGI("[PushDataToCache] pushed data size: %zu", pushed);
+        LOGI("push data to cache size: %zu", pushed);
         if (pushed < pendingData_.size()) {
             // Some data still couldn't fit, keep it for next time
             std::vector<DdData> remaining(pendingData_.begin() + pushed, pendingData_.end());
@@ -224,11 +224,11 @@ int DataDonationCache::PushDataToCache(SQLiteSingleVerRelationalStorageExecutor 
     std::vector<DdData> queryData;
     int errCode = handle->QuerySubscribeOutput(ddSchema, queryData);
     if (errCode != E_OK && errCode != -E_SUBSCRIBE_QUERY_END) {
-        LOGE("[PushDataToCache] Query err: %d", errCode);
+        LOGE("push data to cache query err: %d", errCode);
         return errCode;
     }
     if (queryData.size() >= GET_ALL_BATCH_NUM) {
-        LOGI("[PushDataToCache] queryData size is: %zu", queryData.size());
+        LOGI("queryData size is: %zu", queryData.size());
     }
 
     // Try PushBatch first, if fails due to capacity, use PushPartial
@@ -236,16 +236,16 @@ int DataDonationCache::PushDataToCache(SQLiteSingleVerRelationalStorageExecutor 
     if (ret == -E_MAX_LIMITS) {
         // Capacity exhausted, push as much as possible and save rest for later
         size_t pushed = PushPartial(queryData, queryData.size());
-        LOGI("[PushDataToCache] pushed data size: %zu", pushed);
+        LOGI("push batch to cache size: %zu", pushed);
         if (pushed < queryData.size()) {
             pendingData_.insert(pendingData_.end(), queryData.begin() + pushed, queryData.end());
         }
         if (pushed == 0 && !queryData.empty()) {
-            LOGE("[PushDataToCache] PushPartial failed, cache is full");
+            LOGE("PushPartial failed, cache is full");
             return -E_MAX_LIMITS;
         }
     } else if (ret != E_OK) {
-        LOGE("[PushDataToCache] PushBatch err: %d", ret);
+        LOGE("PushBatch err: %d", ret);
         return ret;
     }
     return errCode;
@@ -263,7 +263,7 @@ int DataDonationCache::QueryBinlog(SQLiteSingleVerRelationalStorageExecutor *han
         cursor = cursorIn.cursor;
     }
     if (cursorIn.cursor != cursor) {
-        LOGW("[QueryBinlog] Unexpected cursorIn %lu, cursor %lu, perhaps 1.reset, 2.cursorIn invalid.",
+        LOGW("Unexpected cursorIn %lu, cursor %lu, perhaps 1.reset, 2.cursorIn invalid.",
             cursorIn.cursor, cursor);
     }
     size_t readNum = 0;
@@ -278,7 +278,7 @@ int DataDonationCache::QueryBinlog(SQLiteSingleVerRelationalStorageExecutor *han
     if (!hasCache) {
         errCode = PushDataToCache(handle);
         if (errCode != E_OK && errCode != -E_SUBSCRIBE_QUERY_END) {
-            LOGW("[QueryBinlog] PushDataToCache error %d.", errCode);
+            LOGW("query binlog push data to cache error %d.", errCode);
             return errCode;
         }
     }
@@ -310,13 +310,13 @@ int DataDonationCache::Query(SQLiteSingleVerRelationalStorageExecutor *handle,
     const DBSubscribeCursor &cursorIn, DBSubscribeCursor &cursorOut, std::vector<VBucket> &data)
 {
     if (handle == nullptr) {
-        LOGE("[QueryStorage] executor is null");
+        LOGE("executor is null");
         return -E_INVALID_ARGS;
     }
     std::string dbPath;
     sqlite3 *dbHandle = nullptr;
     if (handle->GetDbHandle(dbHandle) != E_OK || !SQLiteRelationalUtils::GetDbFileName(dbHandle, dbPath)) {
-        LOGE("[QueryStorage] Get db path failed");
+        LOGE("Get db path failed");
         return -E_INVALID_DB;
     }
     switch (cursorIn.queryType) {
@@ -362,4 +362,4 @@ int DataDonationCache::UpdateCursor(const DdCursor &cursorIn, DdData &ddData)
 
 }  // namespace DistributedDB
 
-#endif
+#endif // defined(RELATIONAL_STORE) && defined(USE_DISTRIBUTEDDB_CLOUD)

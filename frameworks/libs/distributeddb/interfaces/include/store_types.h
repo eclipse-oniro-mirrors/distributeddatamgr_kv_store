@@ -137,6 +137,18 @@ enum PragmaCmd {
     REMOVE_LOCAL_DATA_BY_KEY_PATTERN,
     SET_HIGH_PERFORMANCE_READ_MODE,
     GET_PAGE_SIZE,
+    // SET is the production path; GET is test/diagnostics only. Pragma parameter type is ShrinkParam*.
+    SHRINK,
+};
+
+enum class ShrinkOperation : uint32_t {
+    SET = 0,
+    GET = 1,
+};
+
+struct ShrinkParam {
+    ShrinkOperation operation = ShrinkOperation::SET;
+    bool enable = false;
 };
 
 enum ResolutionPolicyType {
@@ -211,9 +223,28 @@ enum class CloudErrorAction : uint32_t {
     ACTION_BUTT, // invalid cloud error action
 };
 
+// error detail returned by ICloudDb/IAssetLoader GetErrorDetail
+struct ErrorDetail {
+    uint32_t detailCode = 0; // 0 means not set
+    std::string errorMessage;
+};
+
 struct CloudErrorInfo {
     CloudErrorAction cloudAction = CloudErrorAction::ACTION_DEFAULT;
     std::string errorMessage = "";
+    // Consumer contract on the stage field of detail codes:
+    // an external code (from ICloudDb/IAssetLoader, outside the internal layout range
+    // 0x400000-0x7FFFFF) passes through exactly as the adapter set it — those numbers
+    // belong to the consumer-side error tables, the framework never or-es its stage bits
+    // into them and no masking is needed. Only internal layout codes (bit22 set and no
+    // bits above it) carry the framework maintained sync stage in bits 16-21 next to the
+    // detail number (e.g. an upload-stage CLOUD_ERROR surfaces as 0x421001); consumers
+    // reading the stage extract (detailCode >> 16) & 0x3F.
+    // CLOUD_ERROR (0x1001) has three sources: a real -E_CLOUD_ERROR errno, an in-range
+    // DBStatus the proxy could not translate (its own generic fallback), and an out-of-range
+    // errno the detail layer classifies generically; the three are distinguishable only via
+    // the errCode field; all three forms share the same generic message ("Cloud sync error").
+    uint32_t detailCode = 0; // 0 means not set
 };
 
 struct SyncProcess {

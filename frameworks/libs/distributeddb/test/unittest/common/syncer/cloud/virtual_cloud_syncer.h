@@ -30,9 +30,9 @@ public:
 
     void SetSyncAction(bool doDownload, bool doUpload);
 
-    void SetDownloadFunc(const std::function<int (void)> &);
+    void SetDownloadFunc(const std::function<int (bool)> &);
 
-    void SetDownloadInNeedFunc(const std::function<int ()> &);
+    void SetDownloadInNeedFunc(const std::function<int (bool)> &);
 
     void SetTaskNeedUpload();
 
@@ -54,9 +54,13 @@ public:
     void IfNeedWaitCurTaskFinished(bool needWaitFinish);
 
     int WaitAsyncGenLogTaskFinished(TaskId triggerTaskId);
+
+    int CallSync(TaskId taskId);
+
+    int SetLockAction(LockAction action);
 private:
-    std::function<int (void)> downloadFunc_;
-    std::function<int (void)> downloadInNeedFunc_;
+    std::function<int (bool)> downloadFunc_;
+    std::function<int (bool)> downloadInNeedFunc_;
     std::function<int (void)> uploadFunc_;
     std::atomic<bool> doDownload_;
     std::atomic<bool> doUpload_;

@@ -15,30 +15,34 @@
 
 #include "sqlite_utils.h"
 
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <climits>
 #include <cstring>
-#include <chrono>
-#include <thread>
-#include <mutex>
-#include <map>
-#include <algorithm>
-#include <sys/stat.h>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <regex>
+#include <sstream>
+#include <string_view>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
-#include "sqlite_import.h"
-#include "securec.h"
-#include "db_constant.h"
 #include "db_common.h"
+#include "db_constant.h"
 #include "db_errno.h"
 #include "log_print.h"
-#include "value_object.h"
-#include "schema_utils.h"
+#include "platform_specific.h"
 #include "schema_constant.h"
+#include "schema_utils.h"
+#include "securec.h"
+#include "sqlite_import.h"
+#include "sqlite_relational_utils.h"
 #include "sqlite_single_ver_storage_executor_sql.h"
 #include "time_helper.h"
-#include "platform_specific.h"
-#include "sqlite_relational_utils.h"
+#include "value_object.h"
 
 namespace DistributedDB {
     std::mutex SQLiteUtils::logMutex_;
@@ -47,11 +51,12 @@ namespace {
     const int BIND_KEY_INDEX = 1;
     const int BIND_VAL_INDEX = 2;
     const int USING_STR_LEN = -1;
-    const int HEAD_SIZE = 3;
-    const int END_SIZE = 3;
-    constexpr int MIN_SIZE = HEAD_SIZE + END_SIZE + 3;
-    const std::string REPLACE_CHAIN = "***";
-    const std::string DEFAULT_ANONYMOUS = "******";
+    constexpr int32_t HEAD_SIZE = 3;
+    constexpr int32_t END_SIZE = 3;
+    constexpr int32_t MIN_SIZE = HEAD_SIZE + END_SIZE + 3;
+    constexpr const char *REPLACE_CHAIN = "***";
+    constexpr const unsigned char MAX_PRINTABLE_BYTE = 0x7F;
+    constexpr int32_t CONTINUOUS_DIGITS_MINI_SIZE = 6;
     const std::string WAL_MODE_SQL = "PRAGMA journal_mode=WAL;";
     const std::string SYNC_MODE_FULL_SQL = "PRAGMA synchronous=FULL;";
     const std::string USER_VERSION_SQL = "PRAGMA user_version;";
@@ -70,25 +75,153 @@ namespace {
     const constexpr char *DETACH_BACKUP_SQL = "DETACH 'backup'";
     const constexpr char *UPDATE_META_SQL = "INSERT OR REPLACE INTO meta_data VALUES (?, ?);";
     const constexpr char *SLAVE_FAILURE = "-slaveFailure";
+#ifdef USE_DISTRIBUTEDDB_CLOUD
     constexpr uint32_t BINLOG_FILE_SIZE_LIMIT = 1024 * 1024 * 4;
     constexpr uint16_t BINLOG_FILE_NUMS_LIMIT = 2;
+#endif
 
     bool g_configLog = false;
     std::mutex g_serverChangedDataMutex;
     std::map<std::string, std::map<std::string, DistributedDB::ChangeProperties>> g_serverChangedDataMap;
+
+    constexpr std::string_view SQL_KEYWORD[] = { "ABORT", "ABS", "ACTION", "ADD", "AFTER", "ALIAS", "ALL", "ALTER",
+        "ALWAYS", "AMBIGUOUS", "ANALYZE", "AND", "AS", "ASC", "ATTACH", "AUTOINCREMENT", "AVG", "BEFORE", "BEGIN",
+        "BETWEEN", "BIG", "BIGINT", "BLOB", "BOOLEAN", "BY", "CASCADE", "CASE", "CAST", "CEIL", "CEILING", "CHARACTER",
+        "CHECK", "CLOB", "COALESCE", "COLLATE", "COLUMN", "COMMIT", "CONCAT", "CONFLICT", "CONSTRAINT", "COUNT",
+        "CREATE", "CROSS", "CURRENT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "DATABASE", "DATE",
+        "DATETIME", "DECIMAL", "DEFAULT", "DEFERRABLE", "DEFERRED", "DELETE", "DESC", "DETACH", "DIGIT", "DISTINCT",
+        "DO", "DOUBLE", "DROP", "E", "EACH", "ELSE", "END", "ESCAPE", "EXCEPT", "EXCLUDE", "EXCLUSIVE", "EXISTS",
+        "EXP", "EXPLAIN", "EXPR", "FAIL", "FALSE", "FILENAME", "FILTER", "FIRST", "FLOAT", "FLOOR", "FOLLOWING", "FOR",
+        "FOREIGN", "FROM", "FULL", "GENERATED", "GLOB", "GROUP", "GROUPS", "GROUP_CONCAT", "HAVING", "HEXDIGIT", "IF",
+        "IFNULL", "IGNORE", "IMMEDIATE", "IN", "INDEX", "INDEXED", "INITIALLY", "INNER", "INSERT", "INSTEAD", "INSTR",
+        "INT", "INT2", "INT8", "INTEGER", "INTERSECT", "INTO", "IS", "ISNULL", "JOIN", "JULIANDAY", "KEY", "LAST",
+        "LEFT", "LENGTH", "LIKE", "LIMIT", "LN", "LOG", "LOWER", "LTRIM", "MATCH", "MATERIALIZED", "MAX", "MEDIUMINT",
+        "MIN", "NAME", "NATIVE", "NATURAL", "NCHAR", "NEWLINE", "NO", "NOT", "NOTHING", "NOTNULL", "NULL", "NULLIF",
+        "NULLS", "NUMERIC", "NVARCHAR", "OF", "OFFSET", "ON", "OR", "ORDER", "OTHERS", "OUTER", "OVER", "PARTITION",
+        "PLAN", "POWER", "PRAGMA", "PRECEDING", "PRECISION", "PRIMARY", "QUERY", "RAISE", "RANDOM", "RANGE", "REAL",
+        "RECURSIVE", "REFERENCES", "REGEXP", "REINDEX", "RELEASE", "RENAME", "REPLACE", "RESTRICT", "RETURNING",
+        "RIGHT", "ROLLBACK", "ROUND", "ROW", "ROWID", "ROWS", "RTRIM", "SAVEPOINT", "SELECT", "SET", "SMALLINT", "SQRT",
+        "STORED", "STRFTIME", "STRICT", "SUBSTR", "SUM", "TABLE", "TEMP", "TEMPORARY", "TEXT", "THEN", "TIES", "TIME",
+        "TINYINT", "TO", "TOTAL", "TRANSACTION", "TRIGGER", "TRIM", "TRUE", "TYPEOF", "UNBOUNDED", "UNION", "UNIQUE",
+        "UNSIGNED", "UPDATE", "UPPER", "USING", "VACUUM", "VALUES", "VARCHAR", "VARYING", "VIEW", "VIRTUAL", "WHEN",
+        "WHERE", "WINDOW", "WITH", "WITHOUT" };
+
+    constexpr std::string_view WHILE_KEYWORDS[] = { "ABORTS", "ACQLOCK", "ALREADY", "AT", "BUSYLINE", "CHANGED",
+        "CURLOCK", "DBREF", "DEL", "DUPLICATE", "ENABLE", "ERRNO", "ERROR", "FAILED", "FD", "FILE", "FILELOCK",
+        "FRAMES", "F_RDLCK", "F_WRLCK", "GO", "HANDLELOCKS", "HAS", "IDX", "INCOMPLETE", "INPUT", "LEN", "LINE",
+        "LITERAL", "LOCKCNT", "LOCKS", "MISUSE", "MONITOR", "NEAR", "NONE", "PID", "PROCESSLOCK", "QUOTED", "READ",
+        "RECOVERED", "SCHEMA", "SHARED_FIRST", "SQLITE", "STATEMENT", "STRING", "SUCH", "SYNTAX", "TID", "TRX", "TYPE",
+        "WAL", "WAL_DMS", "WARNING", "WRITE", "WRONG" };
+
+    template <size_t N>
+    constexpr bool IsLexSorted(const std::string_view (&arr)[N])
+    {
+        for (size_t i = 1; i < N; ++i) {
+            if (!(arr[i - 1] < arr[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ensure lexicographical order
+    static_assert(IsLexSorted(SQL_KEYWORD));
+    static_assert(IsLexSorted(WHILE_KEYWORDS));
+
+    std::string ByteAnonymous(std::string_view input)
+    {
+        std::string output;
+        output.reserve(input.size() + 8); // Add 8 bytes avoid reserve too much times
+        bool masking = false;
+        for (unsigned char byte : input) {
+            bool printable = byte <= MAX_PRINTABLE_BYTE;
+            if (printable) {
+                output.push_back(static_cast<char>(byte));
+            } else if (!masking) {
+                output += "***";
+            }
+            masking = !printable;
+        }
+        return output;
+    }
 }
 
-std::string SQLiteUtils::Anonymous(const std::string &name)
+std::string SQLiteUtils::StrToUpper(std::string_view s)
 {
-    if (name.length() <= HEAD_SIZE) {
-        return DEFAULT_ANONYMOUS;
+    std::string str;
+    str.reserve(s.size());
+    std::transform(s.begin(), s.end(), std::back_inserter(str),
+        [](unsigned char c) { return std::toupper(c); });
+    return str;
+}
+
+bool SQLiteUtils::IsKeyword(std::string_view word)
+{
+    std::string upper = StrToUpper(word);
+    return std::binary_search(std::begin(SQL_KEYWORD), std::end(SQL_KEYWORD), upper) ||
+        std::binary_search(std::begin(WHILE_KEYWORDS), std::end(WHILE_KEYWORDS), upper);
+}
+
+std::string SQLiteUtils::GetAnonymousName(std::string_view fileName)
+{
+    if (fileName.empty()) {
+        return "";
+    }
+    if (fileName.length() <= HEAD_SIZE) {
+        return std::string(fileName.substr(0, 1)) + "**";
+    }
+    if (fileName.length() < MIN_SIZE) {
+        return std::string(fileName.substr(0, HEAD_SIZE)) + REPLACE_CHAIN;
+    }
+    return std::string(fileName.substr(0, HEAD_SIZE)) + REPLACE_CHAIN +
+        std::string(fileName.substr(fileName.length() - END_SIZE, END_SIZE));
+}
+
+std::string SQLiteUtils::AnonymousDigits(std::string_view digits, bool fullyAnonymize)
+{
+    std::string::size_type digitsNum = digits.size();
+    if (digitsNum < CONTINUOUS_DIGITS_MINI_SIZE) {
+        return fullyAnonymize ? REPLACE_CHAIN : std::string(digits);
+    }
+    constexpr std::string::size_type endDigitsNum = 4;
+    constexpr std::string::size_type shortEndDigitsNum = 3;
+    std::string::size_type tailLen = (digitsNum == CONTINUOUS_DIGITS_MINI_SIZE) ? shortEndDigitsNum : endDigitsNum;
+    return REPLACE_CHAIN + std::string(digits.substr(digits.size() - tailLen));
+}
+
+std::string SQLiteUtils::SqlAnonymous(const std::string &sql)
+{
+    static const std::regex ID_REGEX(R"(\b[a-zA-Z0-9_]+\b)");
+    static const std::regex HEX_REGEX(R"(\b[0-9a-fA-F]+\b)");
+
+    std::ostringstream result;
+    auto begin = std::sregex_iterator(sql.begin(), sql.end(), ID_REGEX);
+    auto end = std::sregex_iterator();
+    bool fullyAnonymizeFollowingDigits = false;
+
+    size_t lastPos = 0;
+    for (auto it = begin; it != end; ++it) {
+        const std::smatch &match = *it;
+        std::string word = match.str();
+        auto pos = static_cast<size_t>(match.position());
+
+        result << ByteAnonymous(std::string_view(sql).substr(lastPos, pos - lastPos));
+
+        lastPos = pos + word.length();
+        if (IsKeyword(word)) {
+            result << word;
+            fullyAnonymizeFollowingDigits = false;
+        } else if (std::regex_match(word, HEX_REGEX)) {
+            result << AnonymousDigits(word, fullyAnonymizeFollowingDigits);
+            fullyAnonymizeFollowingDigits = true;
+        } else {
+            result << GetAnonymousName(word);
+            fullyAnonymizeFollowingDigits = false;
+        }
     }
 
-    if (name.length() < MIN_SIZE) {
-        return (name.substr(0, HEAD_SIZE) + REPLACE_CHAIN);
-    }
-
-    return (name.substr(0, HEAD_SIZE) + REPLACE_CHAIN + name.substr(name.length() - END_SIZE, END_SIZE));
+    result << ByteAnonymous(std::string_view(sql).substr(lastPos));
+    return result.str();
 }
 
 bool IsNeedSkipLog(const unsigned int errType, const char *msg)
@@ -114,9 +247,9 @@ void SQLiteUtils::SqliteLogCallback(void *data, int err, const char *msg)
     } else if ((errType == SQLITE_WARNING && !isWarningDump) ||
         errType == SQLITE_IOERR || errType == SQLITE_CANTOPEN) {
         LOGI("[SQLite] Error[%d], sys[%d], %s, msg: %s ", err, errno,
-            sqlite3_errstr(err), SQLiteUtils::Anonymous(logMsg).c_str());
+            sqlite3_errstr(err), SQLiteUtils::SqlAnonymous(logMsg).c_str());
     } else {
-        LOGE("[SQLite] Error[%d], sys[%d], msg: %s ", err, errno, logMsg.c_str());
+        LOGE("[SQLite] Error[%d], sys[%d], msg: %s ", err, errno, SQLiteUtils::SqlAnonymous(logMsg).c_str());
         return;
     }
 
@@ -1333,6 +1466,7 @@ bool SQLiteUtils::IsSlaveInvalid(const std::string &dbPath)
     return access((dbPath + SLAVE_FAILURE).c_str(), F_OK) == 0;
 }
 
+#ifdef USE_DISTRIBUTEDDB_CLOUD
 int SQLiteUtils::SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &binlogDirPath)
 {
     int errCode = E_OK;
@@ -1348,7 +1482,7 @@ int SQLiteUtils::SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &
                 }
                 std::string dbPathStr(dbPath);
                 LOGW("[SQLiteUtils]binlog failed, mark invalid %s, errNo:%d, errMsg:%s",
-                    DBCommon::StringMiddleMaskingWithLen(dbPathStr).c_str(), errNo, errMsg == nullptr ? "" : errMsg);
+                    DBCommon::StringMiddleMaskingWithLen(dbPathStr).c_str(), errNo, errMsg);
             },
             .xLogFullCallback = nullptr,
             .callbackCtx = nullptr,
@@ -1374,4 +1508,5 @@ int SQLiteUtils::SetBinlogEnabled(sqlite3 *db, bool enabled, const std::string &
     }
     return E_OK;
 }
+#endif
 } // namespace DistributedDB

@@ -117,6 +117,7 @@ void DistributedDBCloudKvSyncerTest::SetUp()
     communicatorAggregator_ = new (std::nothrow) VirtualCommunicatorAggregator();
     ASSERT_TRUE(communicatorAggregator_ != nullptr);
     RuntimeContext::GetInstance()->SetCommunicatorAggregator(communicatorAggregator_);
+    RuntimeContext::GetInstance()->SetProcessSystemApiAdapter(nullptr);
     KvStoreNbDelegate::Option option2;
     ASSERT_EQ(GetKvStore(kvDelegatePtrS2_, STORE_ID_2, option2), OK);
 

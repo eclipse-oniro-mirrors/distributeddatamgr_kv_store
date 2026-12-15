@@ -53,7 +53,7 @@ struct FileHandle {
 bool CheckPathExistence(const std::string &filePath)
 {
     int ret = _access(filePath.c_str(), ACCESS_MODE_EXISTENCE);
-    LOGI("CheckPathExistence error:%d", ret);
+    LOGI("check path existence error:%d", ret);
     return (ret == 0);
 }
 
@@ -75,7 +75,7 @@ int RemoveFile(const std::string &filePath)
 #endif
     int errCode = remove(filePath.c_str());
     if (errCode < 0) {
-        LOGE("[RemoveFile] Remove file fail, %d err = %d", errCode, errno);
+        LOGE("Remove file fail, %d err = %d", errCode, errno);
         return -E_SYSTEM_API_FAIL;
     }
     LOGD("Remove file successfully!");
@@ -130,7 +130,7 @@ int RemoveDBDirectory(const std::string &directory)
     LOGD("---> remove db directory");
 #endif
     int ret = rmdir(directory.c_str());
-    LOGI("CheckPathExistence ret:%d error %d", ret, errno);
+    LOGI("check path existence ret:%d error %d", ret, errno);
     return ret;
 }
 
@@ -138,7 +138,7 @@ int CreateFileByFileName(const std::string &fileName)
 {
     int fp = _open(fileName.c_str(), (O_WRONLY | O_CREAT), _S_IREAD | _S_IWRITE);
     if (fp < 0) {
-        LOGE("[CreateFile] Create file fail:%d.", errno);
+        LOGE("create file fail(win):%d.", errno);
         return -E_SYSTEM_API_FAIL;
     }
     close(fp);
@@ -257,7 +257,7 @@ static int GetFilePathAttr(const std::string &topPath, const std::string &relati
         fileAbsName = topPath + "/" + file.name;
         errCode = _stat64(fileAbsName.c_str(), &fileStat);
         if (errCode != 0) {
-            LOGE("[GetFileAttr]Get file stat failed, error = %d.", errCode);
+            LOGE("get file stat failed(win), error = %d.", errCode);
             errCode = -E_INVALID_PATH;
             break;
         }
@@ -269,7 +269,7 @@ static int GetFilePathAttr(const std::string &topPath, const std::string &relati
         if (fileAttr.fileType == PATH) {
             errCode = GetFilePathAttr(fileAbsName, relativePath + file.name + "/", files, isNeedAllPath);
             if (errCode != E_OK) {
-                LOGE("[GetFileAttr]GetFilePathAttr failed, error = %d.", errCode);
+                LOGE("get file path attr failed, error = %d.", errCode);
                 break;
             }
         }
@@ -317,7 +317,7 @@ int OpenFile(const std::string &fileName, FileHandle *&fileHandle)
     }
     fileHandle->handle = _open(fileName.c_str(), (O_WRONLY | O_CREAT), _S_IREAD | _S_IWRITE);
     if (fileHandle->handle < 0) {
-        LOGE("[FileLock] can not open file when lock it:[%d]", errno);
+        LOGE("open file when lock fail(win):[%d]", errno);
         delete fileHandle;
         fileHandle = nullptr;
         return -E_SYSTEM_API_FAIL;
@@ -328,7 +328,7 @@ int OpenFile(const std::string &fileName, FileHandle *&fileHandle)
 int CloseFile(FileHandle *fileHandle)
 {
     if (fileHandle == nullptr || fileHandle->handle == -1) {
-        LOGI("[CloseFile] file handle is invalid!");
+        LOGI("close file handle is invalid(win)!");
         return -E_INVALID_ARGS;
     }
 
@@ -340,13 +340,21 @@ int CloseFile(FileHandle *fileHandle)
     return E_OK;
 }
 
+void CloseFileWithTag(int fd)
+{
+    int errCode = close(fd);
+    if (errCode != 0) {
+        LOGE("close fd(win) %d failed, errno:%d", fd, errno);
+    }
+}
+
 int FileLock(const FileHandle *fileHandle, bool isBlock)
 {
     if (fileHandle == nullptr) {
         return -E_INVALID_ARGS;
     }
     if (fileHandle->handle < 0) {
-        LOGE("[FileLock] can not open file when lock it:[%d]", errno);
+        LOGE("lock file fail(win):[%d]", errno);
         return -E_SYSTEM_API_FAIL;
     }
     // windows下的LockFile与Linux差异较大，先不替换
@@ -387,7 +395,7 @@ int RemoveFile(const std::string &filePath)
 {
     int errCode = remove(filePath.c_str());
     if (errCode < 0) {
-        LOGE("[RemoveFile] Remove file fail. err = %d", errno);
+        LOGE("Remove file fail. err = %d", errno);
         return -E_SYSTEM_API_FAIL;
     }
     LOGD("Remove file successfully!");
@@ -445,12 +453,13 @@ int CreateFileByFileName(const std::string &fileName)
 {
     int fp = open(fileName.c_str(), (O_WRONLY | O_CREAT), (S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP));
     if (fp < 0) {
-        LOGE("[CreateFile] Create file fail:%d.", errno);
+        LOGE("create file fail(posix):%d.", errno);
         return -E_SYSTEM_API_FAIL;
     }
-    fdsan_exchange_owner_tag(fp, 0, FDSAN_TAG_DISTRIBUTEDDB);
+    uint64_t ownerTag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
+    fdsan_exchange_owner_tag(fp, 0, ownerTag);
 
-    fdsan_close_with_tag(fp, FDSAN_TAG_DISTRIBUTEDDB);
+    CloseFileWithTag(fp);
     return E_OK;
 }
 
@@ -487,7 +496,7 @@ int GetCurrentSysTimeInMicrosecond(uint64_t &outTime)
     struct timeval rawTime;
     int errCode = gettimeofday(&rawTime, nullptr);
     if (errCode < 0) {
-        LOGE("[GetSysTime] Fail:%d.", errCode);
+        LOGE("get sys time fail:%d.", errCode);
         return -E_SYSTEM_API_FAIL;
     }
     outTime = static_cast<uint64_t>(rawTime.tv_sec) * MULTIPLES_BETWEEN_SECONDS_AND_MICROSECONDS +
@@ -551,7 +560,7 @@ static int GetFilePathAttr(const std::string &topPath, const std::string &relati
         fileAbsName = topPath + "/" + fileDirInfo->d_name;
         errCode = stat(fileAbsName.c_str(), &fileStat);
         if (errCode != 0) {
-            LOGE("[GetFileAttr]Get file stat failed, error = %d.", errno);
+            LOGE("get file stat failed(posix), error = %d.", errno);
             errCode = -E_INVALID_PATH;
             break;
         }
@@ -611,28 +620,37 @@ int OpenFile(const std::string &fileName, FileHandle *&fileHandle)
     }
     fileHandle->handle = open(fileName.c_str(), (O_WRONLY | O_CREAT), (S_IRUSR | S_IWUSR | S_IRGRP));
     if (fileHandle->handle < 0) {
-        LOGE("[FileLock] can not open file when lock it:[%d]", errno);
+        LOGE("open file when lock fail(posix):[%d]", errno);
         delete fileHandle;
         fileHandle = nullptr;
         return -E_SYSTEM_API_FAIL;
     }
-    fdsan_exchange_owner_tag(fileHandle->handle, 0, FDSAN_TAG_DISTRIBUTEDDB);
+    uint64_t ownerTag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
+    fdsan_exchange_owner_tag(fileHandle->handle, 0, ownerTag);
     return E_OK;
 }
 
 int CloseFile(FileHandle *fileHandle)
 {
     if (fileHandle == nullptr || fileHandle->handle == -1) {
-        LOGI("[CloseFile] file handle is invalid!");
+        LOGI("close file handle is invalid(posix)!");
         return -E_INVALID_ARGS;
     }
-
-    if (fdsan_close_with_tag(fileHandle->handle, FDSAN_TAG_DISTRIBUTEDDB) != 0) {
+    uint64_t ownerTag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001630);
+    if (fdsan_close_with_tag(fileHandle->handle, ownerTag) != 0) {
         LOGE("close file failed, errno:%d", errno);
         return -E_SYSTEM_API_FAIL;
     }
     delete fileHandle;
     return E_OK;
+}
+
+void CloseFileWithTag(int fd)
+{
+    int errCode = fdsan_close_with_tag(fd, FDSAN_TAG_DISTRIBUTEDDB);
+    if (errCode != 0) {
+        LOGE("close fd(posix) %d failed, errno:%d", fd, errno);
+    }
 }
 
 int FileLock(const FileHandle *fileHandle, bool isBlock)
@@ -641,7 +659,7 @@ int FileLock(const FileHandle *fileHandle, bool isBlock)
         return -E_INVALID_ARGS;
     }
     if (fileHandle->handle < 0) {
-        LOGE("[FileLock] can not open file when lock it:[%d]", errno);
+        LOGE("lock file fail(posix):[%d]", errno);
         return -E_SYSTEM_API_FAIL;
     }
 
@@ -663,7 +681,7 @@ int FileLock(const FileHandle *fileHandle, bool isBlock)
 int FileUnlock(FileHandle *fileHandle)
 {
     if (fileHandle == nullptr || fileHandle->handle == -1) {
-        LOGI("[FileUnlock] file handle is invalid!");
+        LOGI("unlock file handle is invalid!");
         return E_OK;
     }
 

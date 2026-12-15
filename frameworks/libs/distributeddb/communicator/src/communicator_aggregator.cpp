@@ -476,14 +476,23 @@ void CommunicatorAggregator::TaskFinalizer(const SendTask &inTask, int result)
 
 void CommunicatorAggregator::NotifySendableToAllCommunicator()
 {
-    std::lock_guard<std::mutex> commMapLockGuard(commMapMutex_);
-    for (auto &userCommMap : commMap_) {
-        for (auto &entry : userCommMap.second) {
-            // Ignore nonactivated communicator
-            if (entry.second.second) {
-                entry.second.first->OnSendAvailable();
+    std::vector<Communicator *> activatedComms;
+    {
+        std::lock_guard<std::mutex> commMapLockGuard(commMapMutex_);
+        for (auto &userCommMap : commMap_) {
+            for (auto &entry : userCommMap.second) {
+                // Ignore nonactivated communicator
+                if (entry.second.second) {
+                    RefObject::IncObjRef(entry.second.first);
+                    activatedComms.push_back(entry.second.first);
+                }
             }
         }
+    }
+    // Notify outside commMapMutex_ to avoid dead lock if callback re-enters aggregator
+    for (auto *comm : activatedComms) {
+        comm->OnSendAvailable();
+        RefObject::DecObjRef(comm);
     }
 }
 
@@ -1080,7 +1089,7 @@ void CommunicatorAggregator::TriggerSendData()
     }
     RefObject::IncObjRef(this);
     int errCode = RuntimeContext::GetInstance()->ScheduleTask([this]() {
-        LOGI("[CommAggr] Send thread start.");
+        LOGI("Send start.");
         while (!shutdown_ && scheduler_.GetNoDelayTaskCount() != 0) {
             SendOnceData();
         }
@@ -1093,7 +1102,7 @@ void CommunicatorAggregator::TriggerSendData()
         }
         finalizeCv_.notify_one();
         RefObject::DecObjRef(this);
-        LOGI("[CommAggr] Send thread end.");
+        LOGI("Send end.");
     });
     if (errCode != E_OK) {
         LOGW("[CommAggr] Trigger send data failed %d", errCode);

@@ -317,7 +317,7 @@ int SchemaNegotiate::DeserializeData(Parcel &parcel, RelationalSyncOpinion &opin
     std::string magicStr;
     (void)parcel.ReadString(magicStr);
     if (magicStr != MAGIC) {
-        LOGE("Deserialize sync opinion failed while read MAGIC string");
+        LOGE("sync opinion failed while read MAGIC string");
         return -E_INVALID_ARGS;
     }
     uint32_t version;
