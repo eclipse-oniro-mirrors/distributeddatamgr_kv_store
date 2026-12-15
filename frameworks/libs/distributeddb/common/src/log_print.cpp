@@ -176,4 +176,11 @@ void Logger::SetInstanceDestroyed(bool isDestroyed)
 {
     instanceDestroyed.store(isDestroyed, std::memory_order_release);
 }
+
+void Logger::ResetLogOnceEvents()
+{
+    for (size_t i = 0; i < static_cast<size_t>(LogEvent::BUTT); ++i) {
+        g_onceEventLogged[i].store(false, std::memory_order_release);
+    }
+}
 } // namespace DistributedDB

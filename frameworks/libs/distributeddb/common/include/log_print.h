@@ -57,6 +57,7 @@ public:
     static bool IsFirstLogEvent(LogEvent event);
     // for test
     static void SetInstanceDestroyed(bool isDestroyed);
+    static void ResetLogOnceEvents();
 
 private:
     virtual void Print(Level level, const std::string &tag, const std::string &msg) = 0;
