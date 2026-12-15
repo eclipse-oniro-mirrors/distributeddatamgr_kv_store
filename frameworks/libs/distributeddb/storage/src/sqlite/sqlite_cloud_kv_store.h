@@ -125,6 +125,7 @@ public:
 
     int WaitAsyncGenLogTaskFinished(const std::vector<std::string> &tables) override;
 private:
+    // Caller MUST hold transactionMutex_ before invoking.
     std::pair<sqlite3 *, SQLiteSingleVerStorageExecutor *> GetTransactionDbHandleAndMemoryStatus(bool isWrite);
 
     static void FillTimestamp(Timestamp rawSystemTime, Timestamp virtualTime, CloudSyncBatch &syncBatch);

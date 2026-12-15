@@ -93,13 +93,13 @@ int RdSingleVerResultSet::Close()
     errCode = handle_->CloseResultSet(resultSet_);
     if (errCode != E_OK) {
         LOGE("[RdSinResSet] close rd result set failed, errCode=%d.", errCode);
-        kvDB_->ReleaseHandle(handle_);
-        return errCode;
     }
     kvDB_->ReleaseHandle(handle_);
+    handle_ = nullptr;
+    resultSet_ = nullptr;
     isOpen_ = false;
     position_ = INIT_POSITION;
-    return E_OK;
+    return errCode;
 }
 
 int RdSingleVerResultSet::PreCheckResultSet() const
@@ -122,6 +122,7 @@ int RdSingleVerResultSet::PreCheckResultSet() const
 
 int RdSingleVerResultSet::GetCount() const
 {
+    std::lock_guard<std::mutex> lockGuard(mutex_);
     int errCode = PreCheckResultSet();
     if (errCode != E_OK) {
         return errCode;
@@ -154,6 +155,11 @@ int RdSingleVerResultSet::GetPosition() const
 int RdSingleVerResultSet::Move(int offset) const
 {
     std::lock_guard<std::mutex> lockGuard(mutex_);
+    return MoveLocked(offset);
+}
+
+int RdSingleVerResultSet::MoveLocked(int offset) const
+{
     int errCode = E_OK;
     if (offset == 0) {
         return errCode;
@@ -260,6 +266,7 @@ int RdSingleVerResultSet::MoveToPrev() const
 
 int RdSingleVerResultSet::MoveTo(int position) const
 {
+    std::lock_guard<std::mutex> lockGuard(mutex_);
     int errCode = PreCheckResultSet();
     if (errCode != E_OK) {
         return errCode;
@@ -269,7 +276,7 @@ int RdSingleVerResultSet::MoveTo(int position) const
         LOGW("[RdSinResSet][MoveTo] Target Position=%d invalid.", position);
     }
 
-    return Move(position - position_);
+    return MoveLocked(position - position_);
 }
 
 int RdSingleVerResultSet::MoveToFirst()

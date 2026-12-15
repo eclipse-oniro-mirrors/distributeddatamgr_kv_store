@@ -50,6 +50,7 @@ void SubscribeRecorder::RemoveRemoteSubscribe(const DistributedDB::DeviceID &dev
 
 void SubscribeRecorder::RemoveRemoteSubscribe(const DBInfo &dbInfo)
 {
+    std::lock_guard<std::mutex> autoLock(subscribeMutex_);
     const auto &findSubscribe = std::find_if(subscribeCache_.begin(), subscribeCache_.end(),
         [&dbInfo](const SubscribeEntry &entry) {
             return CheckSameDBInfo(dbInfo, entry.dbInfo);

@@ -68,6 +68,10 @@ private:
 
     int MoveToPrev() const;
 
+    // Unlocked implementation shared by Move() and MoveTo().
+    // Caller MUST hold mutex_ before invoking.
+    int MoveLocked(int offset) const;
+
     mutable std::mutex mutex_;
 
     mutable bool isOpen_ = false;
