@@ -191,8 +191,8 @@ std::string SQLiteUtils::AnonymousDigits(std::string_view digits, bool fullyAnon
 
 std::string SQLiteUtils::SqlAnonymous(const std::string &sql)
 {
-    static const std::regex ID_REGEX(R"(\b[a-zA-Z0-9_]+\b)");
-    static const std::regex HEX_REGEX(R"(\b[0-9a-fA-F]+\b)");
+    const std::regex ID_REGEX(R"(\b[a-zA-Z0-9_]+\b)");
+    const std::regex HEX_REGEX(R"(\b[0-9a-fA-F]+\b)");
 
     std::ostringstream result;
     auto begin = std::sregex_iterator(sql.begin(), sql.end(), ID_REGEX);
