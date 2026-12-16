@@ -1,0 +1,22 @@
+{
+    "stores": {
+        "mystore": {
+            "open": { "count": 1 },
+            "operations": {
+                "put": { "count": 3 },
+                "delete": { "probability": 30 },
+                "get": { "count": 2 },
+                "getEntries": { "count": 1 },
+                "getResultSet": { "count": 2, "probability": 50 },
+                "transaction": { "count": 1 },
+                "resultSetRead": { "count": 2, "probability": 50 }
+            },
+            "methods": {
+                "Backup": { "count": 1 }
+            }
+        },
+        "mystore2": {
+            "open": { "count": -1 }
+        }
+    }
+}

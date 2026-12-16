@@ -112,6 +112,7 @@ ohos_source_set("kvdb_src_file") {
     "../src/system_api.cpp",
     "../src/task_executor.cpp",
     "../src/task_executor_adapter.cpp",
+    "../src/single_store_decorator.cpp",
   ]
 
   sources = old_sources + kvdb_sources
@@ -137,6 +138,12 @@ ohos_source_set("kvdb_src_file") {
     "bounds_checking_function:libsec_shared",
     "c_utils:utils",
   ]
+
+  if (kv_store_fault_injection_enable) {
+    sources += [ "../src/kv_fault_injector.cpp" ]
+    defines = [ "KV_FAULT_INJECTION_ENABLE" ]
+    external_deps += [ "json:nlohmann_json_static" ]
+  }
 
   if (data_share_enabled) {
     external_deps += [
@@ -194,6 +201,14 @@ ohos_unittest("SingleStoreImplTest") {
     "single_store_impl_shrink_test.cpp",
     "single_store_impl_test.cpp",
   ]
+
+  if (kv_store_fault_injection_enable) {
+    sources += [
+      "kvdb_fault_inject_catalog_test.cpp",
+      "kvdb_fault_inject_test.cpp",
+    ]
+    defines = [ "KV_FAULT_INJECTION_ENABLE" ]
+  }
 
   configs = [ ":module_private_config" ]
 
@@ -614,6 +629,7 @@ ohos_unittest("StoreFactoryMockTest") {
     "../src/kvdb_service_client.cpp",
     "../src/observer_bridge.cpp",
     "../src/shrink_manager.cpp",
+    "../src/single_store_decorator.cpp",
     "../src/single_store_impl.cpp",
     "../src/store_factory.cpp",
     "../src/store_manager.cpp",
@@ -697,6 +713,7 @@ ohos_unittest("SingleStoreImplMockTest") {
     "../src/kv_types_util.cpp",
     "../src/security_manager.cpp",
     "../src/shrink_manager.cpp",
+    "../src/single_store_decorator.cpp",
     "../src/single_store_impl.cpp",
     "../src/store_factory.cpp",
     "../src/store_manager.cpp",
@@ -844,6 +861,7 @@ ohos_unittest("StoreManagerMockTest") {
     "../src/kv_types_util.cpp",
     "../src/security_manager.cpp",
     "../src/shrink_manager.cpp",
+    "../src/single_store_decorator.cpp",
     "../src/single_store_impl.cpp",
     "../src/store_factory.cpp",
     "../src/store_manager.cpp",

@@ -18,9 +18,11 @@
 #include "backup_manager.h"
 #include "device_convertor.h"
 #include "ithread_pool.h"
+#include "kv_fault_injector.h"
 #include "kvstore_service_death_notifier.h"
 #include "log_print.h"
 #include "security_manager.h"
+#include "single_store_decorator.h"
 #include "single_store_impl.h"
 #include "store_util.h"
 #include "system_api.h"
@@ -86,6 +88,12 @@ std::string StoreFactory::GenerateKey(const std::string &keyPrefix, const std::s
 std::shared_ptr<SingleKvStore> StoreFactory::GetOrOpenStore(const AppId &appId, const StoreId &storeId,
     const Options &options, Status &status, StoreParams &storeParams)
 {
+#ifdef KV_FAULT_INJECTION_ENABLE
+    if (KvFaultInjector(options.GetDatabaseDir(), storeId.storeId).ConsumeOpen()) {
+        status = Status::DATA_CORRUPTED;
+        return nullptr;
+    }
+#endif
     std::shared_ptr<SingleStoreImpl> kvStore;
     auto key = GenerateKey(options.isCustomDir ? options.baseDir : std::to_string(options.subUser), storeId.storeId);
     stores_.Compute(appId, [&](auto &, auto &stores) {
@@ -132,7 +140,7 @@ std::shared_ptr<SingleKvStore> StoreFactory::GetOrOpenStore(const AppId &appId, 
                 auto dbStore = std::shared_ptr<DBStore>(store, release);
                 SetDbConfig(dbStore, options.walStartCheckpointSize);
                 const Convertor &convertor = *(convertors_[options.kvStoreType]);
-                kvStore = std::make_shared<SingleStoreImpl>(dbStore, appId, options, convertor);
+                kvStore = std::make_shared<SingleStoreDecorator>(dbStore, appId, options, convertor);
             });
         status = StoreUtil::ConvertStatus(dbStatus);
         if (kvStore == nullptr) {
