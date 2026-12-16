@@ -252,7 +252,7 @@ bool CommunicatorAggregator::IsDeviceOnline(const std::string &device) const
 void CommunicatorAggregator::ActivateCommunicator(const LabelType &commLabel, const std::string &userId)
 {
     std::lock_guard<std::mutex> commMapLockGuard(commMapMutex_);
-    LOGI("[CommAggr][Activate] Label=%.3s.", VEC_TO_STR(commLabel));
+    LOGD("[CommAggr][Activate] Label=%.3s.", VEC_TO_STR(commLabel));
     if (commMap_[userId].count(commLabel) == 0) {
         LOGW("[CommAggr][Activate] Communicator of this label not allocated.");
         return;

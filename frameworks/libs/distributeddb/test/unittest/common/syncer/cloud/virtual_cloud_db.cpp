@@ -74,6 +74,7 @@ DBStatus VirtualCloudDb::InnerBatchInsert(const std::string &tableName, std::vec
     std::vector<VBucket> &extend)
 {
     DBStatus res = OK;
+    auto uploadRecordStatus = uploadRecordStatus_;
     for (size_t i = 0; i < record.size(); ++i) {
         if (insertCheckFunc_) {
             insertCheckFunc_(record[i]);
@@ -94,6 +95,8 @@ DBStatus VirtualCloudDb::InnerBatchInsert(const std::string &tableName, std::vec
         }
         if (uploadRecordStatus_ != DBStatus::OK) {
             extend[i][CloudDbConstant::ERROR_FIELD] = static_cast<int64_t>(uploadRecordStatus_);
+            LOGD("Insert[%zu] with error[%d]", i, static_cast<int>(uploadRecordStatus_));
+            HandleUploadError();
         }
         extend[i][g_gidField] = std::to_string(currentGid_++);
         extend[i][g_cursorField] = std::to_string(currentCursor_++);
@@ -110,7 +113,7 @@ DBStatus VirtualCloudDb::InnerBatchInsert(const std::string &tableName, std::vec
         cloudData_[tableName].push_back(cloudData);
         auto gid = std::get<std::string>(extend[i][g_gidField]);
     }
-    return res == OK ? uploadRecordStatus_ : res;
+    return res == OK ? uploadRecordStatus : res;
 }
 
 DBStatus VirtualCloudDb::BatchInsertWithGid(const std::string &tableName, std::vector<VBucket> &&record,
@@ -194,7 +197,7 @@ void VirtualCloudDb::SetLocalAssetNotFound(bool isLocalAssetNotFound)
 void VirtualCloudDb::SetCloudAssetSpaceInsufficient(bool isInsufficient)
 {
     cloudSpaceInsufficient_ = isInsufficient;
-    uploadRecordStatus_ = isInsufficient ? DBStatus::CLOUD_ASSET_SPACE_INSUFFICIENT : DBStatus::OK;
+    SetUploadRecordStatus(isInsufficient ? DBStatus::CLOUD_ASSET_SPACE_INSUFFICIENT : DBStatus::OK);
 }
 
 DBStatus VirtualCloudDb::HeartBeat()
@@ -726,9 +729,11 @@ void VirtualCloudDb::ForkAfterQueryResult(const std::function<DBStatus(VBucket &
     forkAfterQueryResult_ = func;
 }
 
-void VirtualCloudDb::SetUploadRecordStatus(DBStatus status)
+void VirtualCloudDb::SetUploadRecordStatus(DBStatus status, uint32_t times)
 {
+    std::lock_guard<std::mutex> autoLock(cloudDataMutex_);
     uploadRecordStatus_ = status;
+    uploadErrorTimes_ = times;
 }
 
 DBStatus VirtualCloudDb::QueryAllGid(const std::string &tableName, VBucket &extend, std::vector<VBucket> &data)
@@ -767,5 +772,19 @@ bool VirtualCloudDb::HasCloudUpdate(const std::string &tableName, const std::str
 void VirtualCloudDb::SetHasCloudUpdate(bool hasCloudUpdate)
 {
     hasCloudUpdate_ = hasCloudUpdate;
+}
+
+void VirtualCloudDb::HandleUploadError()
+{
+    if (uploadRecordStatus_ == OK) {
+        return;
+    }
+    if (uploadErrorTimes_ == 0) {
+        return;
+    }
+    uploadErrorTimes_--;
+    if (uploadErrorTimes_ == 0) {
+        uploadRecordStatus_ = OK;
+    }
 }
 }

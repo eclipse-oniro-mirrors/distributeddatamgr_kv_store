@@ -2080,7 +2080,7 @@ std::pair<int, CreateDistributedTableParam> SQLiteRelationalStore::GetCreateDisT
     if (errCode == E_OK) {
         param.cloudTable = schema;
     } else {
-        LOGW("[RDBStore] get cloud table err[%d] when create dis table", errCode);
+        LOGD("[RDBStore] get cloud table err[%d] when create dis table", errCode);
         errCode = E_OK;
     }
 #endif

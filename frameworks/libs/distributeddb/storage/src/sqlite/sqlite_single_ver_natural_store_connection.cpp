@@ -1901,7 +1901,7 @@ int SQLiteSingleVerNaturalStoreConnection::PragmaTriggerToMigrateData(const Secu
         return E_OK;
     }
 
-    LOGI("Begin trigger the migration data while open the database!");
+    LOGD("Begin trigger the migration data while open the database!");
     SQLiteSingleVerNaturalStore *naturalStore = GetDB<SQLiteSingleVerNaturalStore>();
     if (naturalStore == nullptr) {
         return -E_INVALID_CONNECTION;

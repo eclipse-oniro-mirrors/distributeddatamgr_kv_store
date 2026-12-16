@@ -458,7 +458,7 @@ void GenericKvDB::SetProperty(const Property &property)
 {
     auto storeId = MyProp().GetStringProp(KvDBProperties::STORE_ID, "");
     std::lock_guard<std::mutex> autoLock(propertyMutex_);
-    LOGI("KV set storeId[%s] property from [%zu] to [%zu]", DBCommon::StringMiddleMasking(storeId).c_str(),
+    LOGD("KV set storeId[%s] property from [%zu] to [%zu]", DBCommon::StringMiddleMasking(storeId).c_str(),
         property_.size(), property.size());
     property_ = property;
 }

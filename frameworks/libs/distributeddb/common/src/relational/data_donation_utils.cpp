@@ -1197,7 +1197,8 @@ int DataDonationUtils::ReadJsonFromFile(const std::string &dbPath, const std::st
     }
     std::ifstream file(configPath);
     if (!file.is_open()) {
-        LOGE("Failed to open config file: %s", DBCommon::StringMiddleMasking(configPath).c_str());
+        LOG_ERROR_ONCE(LogEvent::EVENT_OPEN_CONFIG_FILE_FAILED, "Failed to open config file: %s",
+            DBCommon::StringMiddleMasking(configPath).c_str());
         return -E_INVALID_FILE;
     }
     std::stringstream buffer;
