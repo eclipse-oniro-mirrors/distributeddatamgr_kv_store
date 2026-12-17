@@ -581,17 +581,17 @@ public:
      * @brief Obtain the HAP module info of a specific ability through the proxy object.
      * @param abilityInfo Indicates the ability.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
-     * @return Returns true if the HapModuleInfo is successfully obtained; returns false otherwise.
+     * @return Returns ERR_OK if the HapModuleInfo is successfully obtained; returns errCode otherwise.
      */
-    virtual bool GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo) override;
+    virtual ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo) override;
     /**
      * @brief Obtain the HAP module info of a specific ability through the proxy object.
      * @param abilityInfo Indicates the ability.
      * @param userId Indicates the userId.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
-     * @return Returns true if the HapModuleInfo is successfully obtained; returns false otherwise.
+     * @return Returns ERR_OK if the HapModuleInfo is successfully obtained; returns errCode otherwise.
      */
-    virtual bool GetHapModuleInfo(
+    virtual ErrCode GetHapModuleInfo(
         const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo) override;
     /**
      * @brief Obtains the Want for starting the main ability of an application
