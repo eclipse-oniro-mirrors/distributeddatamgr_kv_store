@@ -152,6 +152,7 @@ int SqliteCloudKvStore::GetUploadCount([[gnu::unused]] const QuerySyncObject &qu
     const Timestamp &timestamp, bool isCloudForcePush, [[gnu::unused]] bool isCompensatedTask,
     int64_t &count)
 {
+    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     auto [db, handle] = GetTransactionDbHandleAndMemoryStatus(false);
     if (db == nullptr || handle == nullptr) {
         LOGE("[SqliteCloudKvStore] get upload count without transaction");
@@ -170,6 +171,7 @@ int SqliteCloudKvStore::GetAllUploadCount(const QuerySyncObject &query,
     const std::vector<Timestamp> &timestampVec, bool isCloudForcePush, [[gnu::unused]] bool isCompensatedTask,
     int64_t &count)
 {
+    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     auto [db, handle] = GetTransactionDbHandleAndMemoryStatus(false);
     if (db == nullptr || handle == nullptr) {
         LOGE("[SqliteCloudKvStore] get upload count without transaction");
@@ -213,6 +215,7 @@ int SqliteCloudKvStore::GetCloudDataNext(ContinueToken &continueStmtToken, Cloud
         LOGE("[SqliteCloudKvStore] token is invalid");
         return -E_INVALID_ARGS;
     }
+    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     auto [db, handle] = GetTransactionDbHandleAndMemoryStatus(false);
     if (db == nullptr || handle == nullptr) {
         LOGE("[SqliteCloudKvStore] the transaction has not been started, release the token");
@@ -250,6 +253,7 @@ int SqliteCloudKvStore::ReleaseCloudDataToken(ContinueToken &continueStmtToken)
 int SqliteCloudKvStore::GetInfoByPrimaryKeyOrGid([[gnu::unused]] const std::string &tableName, const VBucket &vBucket,
     DataInfoWithLog &dataInfoWithLog, [[gnu::unused]] VBucket &assetInfo)
 {
+    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     auto [db, handle] = GetTransactionDbHandleAndMemoryStatus(false);
     if (db == nullptr || handle == nullptr) {
         LOGE("[SqliteCloudKvStore] the transaction has not been started");
@@ -265,6 +269,7 @@ int SqliteCloudKvStore::GetInfoByPrimaryKeyOrGid([[gnu::unused]] const std::stri
 
 int SqliteCloudKvStore::PutCloudSyncData([[gnu::unused]] const std::string &tableName, DownloadData &downloadData)
 {
+    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     auto [db, handle] = GetTransactionDbHandleAndMemoryStatus(true);
     if (db == nullptr || handle == nullptr) {
         LOGE("[SqliteCloudKvStore] the transaction has not been started");
@@ -427,7 +432,6 @@ void SqliteCloudKvStore::SetUser(const std::string &user)
 std::pair<sqlite3 *, SQLiteSingleVerStorageExecutor *> SqliteCloudKvStore::GetTransactionDbHandleAndMemoryStatus(
     bool isWrite)
 {
-    std::lock_guard<std::mutex> autoLock(transactionMutex_);
     if (transactionHandle_ == nullptr) {
         if (storageHandle_ == nullptr) {
             return {nullptr, nullptr};
