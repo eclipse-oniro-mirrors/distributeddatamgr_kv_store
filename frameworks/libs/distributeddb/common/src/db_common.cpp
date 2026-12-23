@@ -491,7 +491,6 @@ bool DBCommon::IsRecordError(const VBucket &record)
         static_cast<int64_t>(DBStatus::CLOUD_RECORD_EXIST_CONFLICT),
         static_cast<int64_t>(DBStatus::CLOUD_RECORD_ALREADY_EXISTED),
         static_cast<int64_t>(DBStatus::CLOUD_RECORD_NOT_FOUND),
-        static_cast<int64_t>(DBStatus::LOCAL_ASSET_NOT_FOUND),
     };
     auto status = std::get<int64_t>(record.at(CloudDbConstant::ERROR_FIELD));
     return ignoreErrCodes.find(status) == ignoreErrCodes.end();
