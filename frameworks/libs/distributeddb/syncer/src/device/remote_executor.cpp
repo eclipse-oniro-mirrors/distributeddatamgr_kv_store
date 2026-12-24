@@ -634,7 +634,7 @@ void RemoteExecutor::StartTimer(uint64_t timeout, uint32_t sessionId)
     TimerAction timeoutCallBack = [this](TimerId timerId) { return TimeoutCallBack(timerId); };
     int errCode = RuntimeContext::GetInstance()->SetTimer(timeout, timeoutCallBack, [this]() {
         RefObject::DecObjRef(this);
-    }, timerId);
+    }, "RemoteExecutorTimeout", timerId);
     if (errCode != E_OK) {
         RefObject::DecObjRef(this);
         LOGW("[RemoteExecutor][StartTimer] errCode=%d", errCode);

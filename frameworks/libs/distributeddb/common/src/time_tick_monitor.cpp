@@ -52,7 +52,8 @@ int TimeTickMonitor::StartTimeTickMonitor()
     monitorCallback_ = [this](TimerId timerId) { return TimeTick(timerId); };
     runtimeCxt_ = RuntimeContext::GetInstance();
     monitorTimerId_ = 0;
-    errCode = runtimeCxt_->SetTimer(MONITOR_INTERVAL, monitorCallback_, nullptr, monitorTimerId_);
+    errCode = runtimeCxt_->SetTimer(MONITOR_INTERVAL, monitorCallback_, nullptr, "TimeTickMonitor",
+        monitorTimerId_);
     if (errCode != E_OK) {
         return errCode;
     }

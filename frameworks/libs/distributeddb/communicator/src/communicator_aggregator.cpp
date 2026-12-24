@@ -1153,7 +1153,7 @@ void CommunicatorAggregator::RetrySendTask(const std::string &target, uint64_t s
         }
         RefObject::DecObjRef(this);
         return -E_END_TIMER;
-    }, nullptr, timerId);
+    }, nullptr, "CommunicatorRetrySend", timerId);
     if (errCode != E_OK) {
         LOGW("[CommAggr] Retry send task with timer failed %d", errCode);
         RefObject::DecObjRef(this);

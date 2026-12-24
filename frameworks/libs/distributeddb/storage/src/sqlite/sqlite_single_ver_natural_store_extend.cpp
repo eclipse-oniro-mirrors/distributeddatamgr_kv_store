@@ -84,7 +84,7 @@ int SQLiteSingleVerNaturalStore::StartLifeCycleTimer(const DatabaseLifeCycleNoti
                 RefObject::DecObjRef(this);
             }
         },
-        timerId);
+        "KvStoreLifeCycle", timerId);
     if (errCode != E_OK) {
         lifeTimerId_ = 0;
         LOGE("SetTimer failed:%d", errCode);

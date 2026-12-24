@@ -18,6 +18,9 @@
 #include <gtest/gtest.h>
 
 #include "log_print.h"
+#ifdef RUNNING_ON_TESTCASE
+#include "runtime_context_impl.h"
+#endif
 #include "thread_pool_stub.h"
 
 using namespace testing::ext;
@@ -145,7 +148,7 @@ void SetTimer(int &timerCount, TimerId &timer, int &finalizeCount, int timeOut =
     }, [&finalizeCount, timer]() {
         finalizeCount++;
         LOGI("Timer %" PRIu64" finalize", timer + 1);
-    }, timer);
+    }, "TestTimer", timer);
     EXPECT_EQ(errCode, E_OK);
 }
 
@@ -158,7 +161,7 @@ void SetTimer(int &timerCount, TimerId &timer)
             return E_OK;
         }
         return -E_END_TIMER;
-    }, nullptr, timer);
+    }, nullptr, "TestTimer", timer);
     EXPECT_EQ(errCode, E_OK);
 }
 
@@ -421,7 +424,7 @@ HWTEST_F(DistributedDBThreadPoolTest, SetTimer006, TestSize.Level1)
                 return -E_END_TIMER;
             }
             return E_OK;
-        }, nullptr, id);
+        }, nullptr, "TestTimer", id);
         EXPECT_EQ(errCode, E_OK);
         timerSet.insert(id);
     }
@@ -433,6 +436,156 @@ HWTEST_F(DistributedDBThreadPoolTest, SetTimer006, TestSize.Level1)
     }
     watcher->SafeExit();
 }
+
+#ifdef RUNNING_ON_TESTCASE
+/**
+ * @tc.name: SetTimer007
+ * @tc.desc: Test corrupted finalizer box is detected on removal and the original flow is kept
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(DistributedDBThreadPoolTest, SetTimer007, TestSize.Level1)
+{
+    ASSERT_NE(threadPoolPtr_, nullptr);
+    std::shared_ptr<TimerWatcher> watcher = std::make_shared<TimerWatcher>();
+    std::atomic<TaskId> currentId = 1;
+    ASSERT_NO_FATAL_FAILURE(MockSchedule(threadPoolPtr_, watcher, currentId));
+    int removeCount = 0;
+    MockRemove(threadPoolPtr_, true, removeCount);
+    /**
+     * @tc.steps: step1. set timer with tag and query the stored tag
+     * @tc.expected: step1. the tag is stored in the finalizer box.
+     */
+    int timerCount = 0;
+    TimerId timer = 0;
+    int finalizeCount = 0;
+    int errCode = RuntimeContext::GetInstance()->SetTimer(ONE_SECOND, [&timerCount](TimerId timerId) {
+        LOGI("Timer %" PRIu64 " running", timerId);
+        timerCount++;
+        return E_OK;
+    }, [&finalizeCount]() {
+        finalizeCount++;
+    }, "CorruptedTimer", timer);
+    ASSERT_EQ(errCode, E_OK);
+    auto *impl = static_cast<RuntimeContextImpl *>(RuntimeContext::GetInstance());
+    ASSERT_NE(impl, nullptr);
+    EXPECT_EQ(impl->GetTimerTagForTest(timer), std::string("CorruptedTimer"));
+    /**
+     * @tc.steps: step2. corrupt the box magics and remove the timer
+     * @tc.expected: step2. DFX log is printed, the original flow is kept: the finalizer is still
+     *               copied out and invoked (a truly corrupted value would crash right after the log).
+     */
+    impl->CorruptFinalizerBoxForTest(timer);
+    RuntimeContext::GetInstance()->RemoveTimer(timer, true);
+    EXPECT_EQ(removeCount, 1);
+    EXPECT_EQ(finalizeCount, 1);
+    watcher->SafeExit();
+    EXPECT_EQ(timerCount, 0);
+}
+#endif
+
+#ifdef RUNNING_ON_TESTCASE
+/**
+ * @tc.name: SetTimer008
+ * @tc.desc: Test sweep reports a corrupted box while behavior of all boxes stays unchanged
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(DistributedDBThreadPoolTest, SetTimer008, TestSize.Level1)
+{
+    ASSERT_NE(threadPoolPtr_, nullptr);
+    std::shared_ptr<TimerWatcher> watcher = std::make_shared<TimerWatcher>();
+    std::atomic<TaskId> currentId = 1;
+    ASSERT_NO_FATAL_FAILURE(MockSchedule(threadPoolPtr_, watcher, currentId));
+    int removeCount = 0;
+    MockRemove(threadPoolPtr_, false, removeCount);
+    auto *impl = static_cast<RuntimeContextImpl *>(RuntimeContext::GetInstance());
+    ASSERT_NE(impl, nullptr);
+    /**
+     * @tc.steps: step1. set two one-shot timers, corrupt one box magics, then force a sweep
+     * @tc.expected: step1. sweep reports the corrupted box and changes no behavior.
+     */
+    int finalizeCorrupt = 0;
+    int finalizeControl = 0;
+    TimerId timerCorrupt = 0;
+    TimerId timerControl = 0;
+    int errCode = RuntimeContext::GetInstance()->SetTimer(ONE_HUNDRED_MILLISECONDS / 2, // 50ms
+        [](TimerId timerId) {
+            LOGI("Timer %" PRIu64 " running", timerId);
+            return -E_END_TIMER;
+        }, [&finalizeCorrupt]() {
+            finalizeCorrupt++;
+        }, "SweepCorrupted", timerCorrupt);
+    ASSERT_EQ(errCode, E_OK);
+    errCode = RuntimeContext::GetInstance()->SetTimer(ONE_HUNDRED_MILLISECONDS / 2, // 50ms
+        [](TimerId timerId) {
+            LOGI("Timer %" PRIu64 " running", timerId);
+            return -E_END_TIMER;
+        }, [&finalizeControl]() {
+            finalizeControl++;
+        }, "SweepControl", timerControl);
+    ASSERT_EQ(errCode, E_OK);
+    impl->CorruptFinalizerBoxForTest(timerCorrupt);
+    impl->SweepFinalizerBoxesForTest();
+    /**
+     * @tc.steps: step2. wait both timers fire naturally
+     * @tc.expected: step2. original flow is kept for both: each finalizer runs exactly once.
+     */
+    watcher->SafeExit();
+    EXPECT_EQ(finalizeCorrupt, 1);
+    EXPECT_EQ(finalizeControl, 1);
+}
+#endif
+
+#ifdef RUNNING_ON_TESTCASE
+/**
+ * @tc.name: SetTimer009
+ * @tc.desc: Test re-arm path keeps the finalizer box in place until the timer ends
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(DistributedDBThreadPoolTest, SetTimer009, TestSize.Level1)
+{
+    ASSERT_NE(threadPoolPtr_, nullptr);
+    std::shared_ptr<TimerWatcher> watcher = std::make_shared<TimerWatcher>();
+    std::atomic<TaskId> currentId = 1;
+    ASSERT_NO_FATAL_FAILURE(MockSchedule(threadPoolPtr_, watcher, currentId));
+    int removeCount = 0;
+    MockRemove(threadPoolPtr_, false, removeCount);
+    auto *impl = static_cast<RuntimeContextImpl *>(RuntimeContext::GetInstance());
+    ASSERT_NE(impl, nullptr);
+    /**
+     * @tc.steps: step1. set a periodic timer which ends after the third fire
+     */
+    int timerCount = 0;
+    TimerId timer = 0;
+    int finalizeCount = 0;
+    int errCode = RuntimeContext::GetInstance()->SetTimer(ONE_HUNDRED_MILLISECONDS, [&timerCount](TimerId id) {
+        LOGI("Timer %" PRIu64 " running", id);
+        timerCount++;
+        return timerCount < 3 ? E_OK : -E_END_TIMER; // end after the third fire
+    }, [&finalizeCount]() {
+        finalizeCount++;
+    }, "ReArmKeepBox", timer);
+    ASSERT_EQ(errCode, E_OK);
+    /**
+     * @tc.steps: step2. after one re-arm, the box is still in place with the tag
+     * @tc.expected: step2. tag is queryable for the existing timer and empty for a missing one.
+     */
+    std::this_thread::sleep_for(std::chrono::milliseconds(ONE_HUNDRED_MILLISECONDS +
+        ONE_HUNDRED_MILLISECONDS / 5)); // sleep 120ms, between the first and second fire
+    EXPECT_EQ(impl->GetTimerTagForTest(timer), std::string("ReArmKeepBox"));
+    EXPECT_EQ(impl->GetTimerTagForTest(timer + 100), std::string(""));
+    /**
+     * @tc.steps: step3. wait the timer ends naturally
+     * @tc.expected: step3. finalizer runs exactly once and the box is removed afterwards.
+     */
+    watcher->SafeExit();
+    EXPECT_EQ(timerCount, 3);
+    EXPECT_EQ(finalizeCount, 1);
+    EXPECT_EQ(impl->GetTimerTagForTest(timer), std::string(""));
+}
+#endif
 
 /**
  * @tc.name: TaskPool001

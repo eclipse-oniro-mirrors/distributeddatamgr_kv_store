@@ -117,6 +117,7 @@ config("module_private_config") {
     "OPENSSL_SUPPRESS_DEPRECATED",
     "USE_DISTRIBUTEDDB_CLOUD",
     "USE_DISTRIBUTEDDB_DEVICE",
+    "RUNNING_ON_TESTCASE",
   ]
   if (is_ohos && !is_arkui_x && defined(global_parts_info) &&
       defined(global_parts_info.thirdparty_openhitls)) {

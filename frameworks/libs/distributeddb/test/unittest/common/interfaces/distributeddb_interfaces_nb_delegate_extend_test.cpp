@@ -905,7 +905,7 @@ HWTEST_F(DistributedDBInterfacesNBDelegateExtendTest, BlockTimer001, TestSize.Le
             timerFinalize = true;
         }
         cv.notify_all();
-    }, timerId);
+    }, "BlockTimerTest", timerId);
     ASSERT_EQ(errCode, E_OK);
     {
         std::unique_lock<std::mutex> uniqueLock(triggerMutex);

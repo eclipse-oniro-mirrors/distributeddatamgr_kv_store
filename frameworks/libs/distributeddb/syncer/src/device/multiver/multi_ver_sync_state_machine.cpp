@@ -559,7 +559,7 @@ void MultiVerSyncStateMachine::SyncResponseBegin(uint32_t sessionId)
                     LOGE("[MultiVerSyncStateMachine][SyncResponseEnd] timer finalizer ScheduleTask, errCode %d", ret);
                 }
             },
-            timerId);
+            "MultiVerSyncResponse", timerId);
         if (errCode != E_OK) {
             LOGE("[MultiVerSyncStateMachine][ResponseSessionBegin] SetTimer failed err %d", errCode);
             RefObject::DecObjRef(context_);

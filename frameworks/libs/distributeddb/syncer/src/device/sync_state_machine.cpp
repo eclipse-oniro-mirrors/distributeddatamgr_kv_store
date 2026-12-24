@@ -252,7 +252,7 @@ bool SyncStateMachine::StartSaveDataNotify(uint32_t sessionId, uint32_t sequence
             return ret;
         },
         [this]() { RefObject::DecObjRef(syncContext_); },
-        saveDataNotifyTimerId_);
+        "SyncSaveDataNotify", saveDataNotifyTimerId_);
     if (errCode != E_OK) {
         LOGW("[SyncStateMachine][SaveDataNotify] start timer failed err %d !", errCode);
         RefObject::DecObjRef(syncContext_);
@@ -327,7 +327,7 @@ bool SyncStateMachine::StartFeedDogForSync(uint32_t time, SyncDirectionFlag flag
             return ret;
         },
         [this]() { RefObject::DecObjRef(syncContext_); },
-        watchDogController_[flag].feedDogTimerId);
+        "SyncFeedDogForSync", watchDogController_[flag].feedDogTimerId);
     if (errCode != E_OK) {
         LOGW("[SyncStateMachine][feedDog] start timer failed err %d !", errCode);
         RefObject::DecObjRef(syncContext_);
@@ -469,7 +469,7 @@ void SyncStateMachine::StartFeedDogForGetData(uint32_t sessionId)
             return ret;
         },
         [this]() { RefObject::DecObjRef(syncContext_); },
-        getDataNotifyTimerId_);
+        "SyncFeedDogForGetData", getDataNotifyTimerId_);
     if (errCode != E_OK) {
         LOGW("[SyncStateMachine][StartFeedDogForGetData] start timer failed err %d !", errCode);
         RefObject::DecObjRef(syncContext_);
