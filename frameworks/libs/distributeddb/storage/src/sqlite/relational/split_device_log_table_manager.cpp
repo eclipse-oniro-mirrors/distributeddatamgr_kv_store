@@ -63,7 +63,7 @@ std::string SplitDeviceLogTableManager::GetUpdateTrigger(const TableInfo &table,
     if (table.GetPrimaryKey().size() == 1 && table.GetPrimaryKey().at(0) == "rowid") {
         // primary key is rowid, it can't be changed
         updateTrigger += "\t UPDATE " + std::string(DBConstant::RELATIONAL_PREFIX) + table.GetTableName() + "_log";
-        updateTrigger += " SET timestamp=get_sys_time(0), device='', flag=0x22,";
+        updateTrigger += " SET timestamp=get_sys_time(0), device='', flag=0x22, privacy_level='',";
         updateTrigger += " data_key=new." + std::string(DBConstant::SQLITE_INNER_ROWID);
         updateTrigger += " WHERE hash_key=" + CalcPrimaryKeyHash("OLD.", table, identity) +
             " AND flag&0x02=0x02;\n";
@@ -72,13 +72,15 @@ std::string SplitDeviceLogTableManager::GetUpdateTrigger(const TableInfo &table,
         // log record(if primary key not change, insert or replace will modify the log record we set deleted in previous
         // step)
         updateTrigger += "\t UPDATE " + logTblName;
-        updateTrigger += " SET data_key=-1,timestamp=get_sys_time(0), device='', flag=0x03";
+        updateTrigger += " SET data_key=-1,timestamp=get_sys_time(0), device='', flag=0x03, privacy_level=''";
         updateTrigger += " WHERE hash_key=" + CalcPrimaryKeyHash("OLD.", table, identity) + " AND flag&0x02=0x02;\n";
-        updateTrigger += "\t INSERT OR REPLACE INTO " + logTblName + " VALUES (NEW." +
+        updateTrigger += "\t INSERT OR REPLACE INTO " + logTblName +
+            " (data_key, device, ori_device, timestamp, wtimestamp, flag, hash_key, cloud_gid, extend_field, " +
+            "cursor, version, sharing_resource, status, privacy_level) VALUES (NEW." +
             std::string(DBConstant::SQLITE_INNER_ROWID) + ", '', '', get_sys_time(0), "
             "get_last_time(), CASE WHEN (" + CalcPrimaryKeyHash("NEW.", table, identity) + " != " +
             CalcPrimaryKeyHash("NEW.", table, identity) + ") THEN 0x02 ELSE 0x22 END, " +
-            CalcPrimaryKeyHash("NEW.", table, identity) + ", '', '', '', '', '', 0);\n";
+            CalcPrimaryKeyHash("NEW.", table, identity) + ", '', '', '', '', '', 0, '');\n";
     }
     updateTrigger += "END;";
     return updateTrigger;

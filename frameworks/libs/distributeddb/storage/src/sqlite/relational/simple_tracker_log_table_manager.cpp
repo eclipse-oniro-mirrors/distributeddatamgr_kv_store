@@ -101,6 +101,7 @@ std::string SimpleTrackerLogTableManager::GetUpdateTrigger(const TableInfo &tabl
     updateTrigger += " AND " + table.GetTrackerTable().GetDiffTrackerValSql() + ";";
     updateTrigger += "\t UPDATE " + logTblName;
     updateTrigger += " SET timestamp=get_raw_sys_time(), device='', flag=0x02";
+    updateTrigger += ", privacy_level=''";
     updateTrigger += table.GetTrackerTable().GetExtendAssignValSql();
     updateTrigger += table.GetTrackerTable().GetDiffIncCursorSql(tableName);
     updateTrigger += " WHERE data_key = OLD." + std::string(DBConstant::SQLITE_INNER_ROWID) + ";\n";

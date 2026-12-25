@@ -269,7 +269,7 @@ int SQLiteRelationalUtils::GeneMismatchLogInfo(const std::string &identity, cons
     std::string sql = "INSERT OR REPLACE INTO " + logTable + " SELECT " + rowid + ", '', '', " + timeStr + " + " +
                           rowid + ", " + timeStr + " + " + rowid + ", " + flag + ", " + calPrimaryKeyHash + ", '', ";
     sql += GetExtendValue(tableInfo.GetTrackerTable());
-    sql += ", 0, '', '', 0 FROM '" + tableName + "' AS a ";
+    sql += ", 0, '', '', 0, '' FROM '" + tableName + "' AS a ";
     sql += "WHERE NOT EXISTS (SELECT 1 FROM " + logTable + " WHERE data_key = a._rowid_)";
     auto pk = tableInfo.GetCloudSyncDistributedPk();
     for (const auto &item : pk) {

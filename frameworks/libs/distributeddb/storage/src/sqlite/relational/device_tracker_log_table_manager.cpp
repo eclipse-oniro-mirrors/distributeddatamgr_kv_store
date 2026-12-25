@@ -99,6 +99,7 @@ std::string DeviceTrackerLogTableManager::GetUpdateTrigger(const TableInfo &tabl
     updateTrigger += ";";
     updateTrigger += "\t UPDATE " + logTblName;
     updateTrigger += " SET timestamp=" + GetUpdateTimestamp(table, false) + ", device='', flag=0x22";
+    updateTrigger += ", privacy_level=''";
     updateTrigger += table.GetTrackerTable().GetExtendAssignValSql();
     updateTrigger += table.GetTrackerTable().GetDiffIncCursorSql(tableName);
     updateTrigger += " WHERE data_key = OLD." + std::string(DBConstant::SQLITE_INNER_ROWID) + ";\n";

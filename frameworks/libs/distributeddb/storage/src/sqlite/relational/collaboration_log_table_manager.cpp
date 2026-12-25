@@ -75,22 +75,24 @@ std::string CollaborationLogTableManager::GetUpdateTrigger(const TableInfo &tabl
         // primary key is rowid, it can't be changed
         updateTrigger += "\t UPDATE " + std::string(DBConstant::RELATIONAL_PREFIX) + table.GetTableName() + "_log";
         updateTrigger += " SET timestamp=" + GetUpdateTimestamp(table, false) + ", device='', flag=0x22, ";
-        updateTrigger += "cursor=" + CloudStorageUtils::GetSelectIncCursorSql(table.GetTableName());
+        updateTrigger += "cursor=" + CloudStorageUtils::GetSelectIncCursorSql(table.GetTableName()) +
+            ", privacy_level=''";
         updateTrigger += " WHERE data_key = OLD." +  std::string(DBConstant::SQLITE_INNER_ROWID) + ";";
     } else {
         // insert or replace a new
         // log record(if primary key not change, insert or replace will modify the log record we set deleted in previous
         // step)
-        updateTrigger += "\t INSERT INTO " + logTblName + " VALUES (NEW." +
+        updateTrigger += "\t INSERT INTO " + logTblName +
+            " (data_key, device, ori_device, timestamp, wtimestamp, flag, hash_key, cloud_gid, extend_field, " +
+            "cursor, version, sharing_resource, status, privacy_level) VALUES (NEW." +
             std::string(DBConstant::SQLITE_INNER_ROWID) + ", '', '', get_sys_time(0), "
             "get_last_time(), CASE WHEN (" + CalcPrimaryKeyHash("NEW.", table, identity) + " != " +
             CalcPrimaryKeyHash("NEW.", table, identity) + ") THEN 0x02 ELSE 0x22 END, " +
-            // status not used, default value 0 is UNLOCK.
             CalcPrimaryKeyHash("NEW.", table, identity) + ", '', '', " +
-            CloudStorageUtils::GetSelectIncCursorSql(table.GetTableName()) + ", '', '', 0) " +
+            CloudStorageUtils::GetSelectIncCursorSql(table.GetTableName()) + ", '', '', 0, '') " +
             "ON CONFLICT(hash_key) DO UPDATE SET timestamp=" + GetUpdateTimestamp(table, false) +
             ", device='', flag=0x22, cursor=" + CloudStorageUtils::GetSelectIncCursorSql(table.GetTableName()) +
-            ";\n";
+            ", privacy_level='';\n";
     }
     updateTrigger += "SELECT client_observer('" + table.GetTableName() + "', OLD.";
     updateTrigger += std::string(DBConstant::SQLITE_INNER_ROWID);
@@ -165,7 +167,7 @@ std::string CollaborationLogTableManager::GetUpdatePkTrigger(const TableInfo &ta
     updatePkTrigger += "BEGIN\n";
     // primary key was changed, so we need to set the old log record deleted,
     updatePkTrigger += "\t UPDATE " + logTblName;
-    updatePkTrigger += " SET data_key=-1, timestamp=get_sys_time(0), device='', flag=0x03";
+    updatePkTrigger += " SET data_key=-1, timestamp=get_sys_time(0), device='', flag=0x03, privacy_level=''";
     updatePkTrigger += " WHERE data_key = OLD." +  std::string(DBConstant::SQLITE_INNER_ROWID)+ ";\n";
     updatePkTrigger += "END;";
     return updatePkTrigger;

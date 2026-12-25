@@ -416,6 +416,10 @@ HWTEST_F(DistributedDBRDBCollaborationTest, SetSchema006, TestSize.Level1)
     auto tableSchema = GetTableSchema();
     ASSERT_EQ(RDBDataGenerator::InsertVirtualLocalDBData(0, 1, deviceB_, tableSchema), E_OK);
     ASSERT_EQ(RDBDataGenerator::PrepareVirtualDeviceEnv(tableSchema.name, db_, deviceB_), E_OK);
+    sql = "update " + std::string(DBConstant::RELATIONAL_PREFIX) + std::string(DEVICE_SYNC_TABLE) + "_log"
+        " set timestamp = 0 where data_key = (select rowid from " + std::string(DEVICE_SYNC_TABLE) +
+        " where pk = 0)";
+    EXPECT_EQ(SQLiteUtils::ExecuteRawSQL(db_, sql), E_OK);
     Query query = Query::Select(tableSchema.name);
     DistributedDBToolsUnitTest::BlockSync(*delegate_, query, SYNC_MODE_PULL_ONLY, OK, {deviceB_->GetDeviceId()});
 

@@ -216,6 +216,9 @@ int SqliteRelationalDatabaseUpgrader::UpgradeLogBaseOnVersion(const std::string 
     if (oldVersion < DBConstant::LOG_TABLE_VERSION_5_8) {
         addColSqlVec.push_back(CloudStorageUtils::GetCursorUpgradeSql(tableName));
     }
+    if (oldVersion < DBConstant::LOG_TABLE_VERSION_5_11) {
+        SQLiteRelationalUtils::AddUpgradeSqlToList(tableInfo, { { "privacy_level", "text default ''" } }, addColSqlVec);
+    }
     for (size_t i = 0; i < addColSqlVec.size(); ++i) {
         errCode = SQLiteUtils::ExecuteRawSQL(db_, addColSqlVec[i]);
         if (errCode != E_OK) {

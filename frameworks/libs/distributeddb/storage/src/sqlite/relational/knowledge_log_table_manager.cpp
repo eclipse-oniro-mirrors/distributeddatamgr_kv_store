@@ -35,6 +35,7 @@ std::string KnowledgeLogTableManager::GetUpdateTrigger(const TableInfo &table, c
     updateTrigger += " AND " + table.GetTrackerTable().GetDiffTrackerValSql() + ";";
     updateTrigger += "\t UPDATE " + logTblName;
     updateTrigger += " SET timestamp=get_raw_sys_time(), device='', flag=0x02";
+    updateTrigger += ", privacy_level=''";
     updateTrigger += ", cursor=" + CloudStorageUtils::GetSelectIncCursorSql(tableName);
     updateTrigger += table.GetTrackerTable().GetExtendAssignValSql();
     updateTrigger += " WHERE data_key = OLD." + std::string(DBConstant::SQLITE_INNER_ROWID);
