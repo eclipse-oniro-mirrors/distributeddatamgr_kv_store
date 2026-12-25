@@ -1378,33 +1378,46 @@ public:
             return Status::SUCCESS;
         }
         DistributedKv::SubscribeType kvtype = ani_kvstoreutils::SubscribeTypeToNative(type);
-        std::lock_guard<std::recursive_mutex> lock(dataObserversMutex_);
-        if (dataObserverArray->empty()) {
-            return Status::SUCCESS;
+        std::vector<std::shared_ptr<AniObserverUtils::AniDataChangeObserver>> collected;
+        {
+            std::lock_guard<std::recursive_mutex> lock(dataObserversMutex_);
+            if (dataObserverArray->empty()) {
+                return Status::SUCCESS;
+            }
+            auto iter = dataObserverArray->begin();
+            while (iter != dataObserverArray->end()) {
+                auto item = *iter;
+                if (item == nullptr) {
+                    iter++;
+                    continue;
+                }
+                if (stdOptCallback.has_value() &&
+                    !AniObserverUtils::IsSameTaiheCallback(stdOptCallback, item->GetJsCallback())) {
+                    iter++;
+                    continue;
+                }
+                collected.push_back(item);
+                iter = dataObserverArray->erase(iter);
+            }
         }
         Status result = Status::SUCCESS;
-        auto iter = dataObserverArray->begin();
-        while (iter != dataObserverArray->end()) {
-            auto item = *iter;
-            if (item == nullptr) {
-                iter++;
-                continue;
-            }
-            if (stdOptCallback.has_value() &&
-                !AniObserverUtils::IsSameTaiheCallback(stdOptCallback, item->GetJsCallback())) {
-                iter++;
-                continue;
-            }
-            result = nativeStore_->UnSubscribeKvStore(kvtype, item);
+        for (size_t index = 0; index < collected.size(); index++) {
+            result = nativeStore_->UnSubscribeKvStore(kvtype, collected[index]);
             ZLOGI("UnRegisterChangeObserver, UnSubscribeKvStore kvtype %{public}d, result, %{public}d",
                 static_cast<int32_t>(kvtype), result);
-            if (result == DistributedKv::Status::SUCCESS || result == DistributedKv::Status::ALREADY_CLOSED) {
-                (*iter)->Release();
-                iter = dataObserverArray->erase(iter);
-            } else {
-                ZLOGE("DataObserverMgr UnRegisterChangeObserver failed, status %{public}d", result);
-                break;
+            if (result == DistributedKv::Status::SUCCESS ||
+                result == DistributedKv::Status::ALREADY_CLOSED) {
+                collected[index]->Release();
+                continue;
             }
+            ZLOGE("DataObserverMgr UnRegisterChangeObserver failed, status %{public}d", result);
+            {
+                std::lock_guard<std::recursive_mutex> lock(dataObserversMutex_);
+                for (size_t remain = index; remain < collected.size(); remain++) {
+                    dataObserverArray->emplace_back(collected[remain]);
+                }
+            }
+            return result;
         }
         return result;
     }
@@ -1463,28 +1476,34 @@ public:
             ZLOGW("UnRegisterSyncCompleteObserver, nativeStore_ is nullptr");
             return Status::SUCCESS;
         }
-        std::lock_guard<std::recursive_mutex> lock(syncObserversMutex_);
-        if (syncObservers_.empty()) {
-            return Status::SUCCESS;
-        }
         Status result = Status::SUCCESS;
-        for (auto iter = syncObservers_.begin(); iter != syncObservers_.end();) {
-            auto item = *iter;
-            if (item == nullptr) {
-                iter++;
-                continue;
+        std::vector<std::shared_ptr<AniObserverUtils::AniSyncCallback>> collected;
+        {
+            std::lock_guard<std::recursive_mutex> lock(syncObserversMutex_);
+            if (syncObservers_.empty()) {
+                return Status::SUCCESS;
             }
-            if (stdOptCallback.has_value() &&
-                !AniObserverUtils::IsSameTaiheCallback(stdOptCallback, item->GetJsCallback())) {
-                iter++;
-                continue;
+            for (auto iter = syncObservers_.begin(); iter != syncObservers_.end();) {
+                auto item = *iter;
+                if (item == nullptr) {
+                    iter++;
+                    continue;
+                }
+                if (stdOptCallback.has_value() &&
+                    !AniObserverUtils::IsSameTaiheCallback(stdOptCallback, item->GetJsCallback())) {
+                    iter++;
+                    continue;
+                }
+                collected.push_back(item);
+                iter = syncObservers_.erase(iter);
             }
-            (*iter)->Release();
-            iter = syncObservers_.erase(iter);
+            if (syncObservers_.empty()) {
+                result = nativeStore_->UnRegisterSyncCallback();
+                ZLOGI("UnRegisterSyncCompleteObserver, unregister native, %{public}d", result);
+            }
         }
-        if (syncObservers_.empty()) {
-            result = nativeStore_->UnRegisterSyncCallback();
-            ZLOGI("UnRegisterSyncCompleteObserver, unregister native, %{public}d", result);
+        for (auto &item : collected) {
+            item->Release();
         }
         return result;
     }
@@ -1494,7 +1513,6 @@ public:
         ZLOGD("no memory leak for SingleKVStoreImpl");
         {
             std::optional<AniObserverUtils::JsDataChangeCallbackType> optChangeCallback;
-            std::lock_guard<std::recursive_mutex> lock(dataObserversMutex_);
             distributedkvstore::SubscribeType typelist[] = {
                 taiheLocalSubscribeType, taiheRemoteSubscribeType, taiheAllSubscribeType};
             for (size_t index = 0; index < sizeof(typelist) / sizeof(distributedkvstore::SubscribeType); index++) {
@@ -1503,7 +1521,6 @@ public:
         }
         {
             std::optional<AniObserverUtils::JsSyncCompleteCallbackType> optSyncCallback;
-            std::lock_guard<std::recursive_mutex> lock(syncObserversMutex_);
             UnRegisterSyncCompleteObserver(optSyncCallback);
         }
     }
@@ -1622,10 +1639,10 @@ public:
         std::string stddeviceid(deviceId);
         bool isSchemaStore = IsSchemaStore();
         auto queryImpl = reinterpret_cast<QueryImpl*>(query->GetInner());
-        auto nativeQueryPtr = queryImpl->GetNativePtr();
-        nativeQueryPtr->DeviceId(stddeviceid);
+        DistributedKv::DataQuery nativeQuery(*(queryImpl->GetNativePtr()));
+        nativeQuery.DeviceId(stddeviceid);
         std::vector<DistributedKv::Entry> kventries;
-        Status status = nativeStore_->GetEntries(*nativeQueryPtr, kventries);
+        Status status = nativeStore_->GetEntries(nativeQuery, kventries);
         if (status != Status::SUCCESS) {
             ThrowAniError(status, "");
             return {};
@@ -1657,10 +1674,10 @@ public:
         distributedkvstore::weak::Query query)
     {
         auto queryImpl = reinterpret_cast<QueryImpl*>(query->GetInner());
-        auto nativeQueryPtr = queryImpl->GetNativePtr();
-        nativeQueryPtr->DeviceId(std::string(deviceId));
+        DistributedKv::DataQuery nativeQuery(*(queryImpl->GetNativePtr()));
+        nativeQuery.DeviceId(std::string(deviceId));
         std::shared_ptr<DistributedKv::KvStoreResultSet> kvResultSet;
-        Status status = nativeStore_->GetResultSet(*nativeQueryPtr, kvResultSet);
+        Status status = nativeStore_->GetResultSet(nativeQuery, kvResultSet);
         if (status != Status::SUCCESS) {
             ThrowAniError(status, "");
             return taihe::make_holder<KVStoreResultSetImpl, distributedkvstore::KVStoreResultSet>();
@@ -1705,10 +1722,10 @@ public:
         distributedkvstore::weak::Query query)
     {
         auto queryImpl = reinterpret_cast<QueryImpl*>(query->GetInner());
-        auto nativeQueryPtr = queryImpl->GetNativePtr();
-        nativeQueryPtr->DeviceId(std::string(deviceId));
+        DistributedKv::DataQuery nativeQuery(*(queryImpl->GetNativePtr()));
+        nativeQuery.DeviceId(std::string(deviceId));
         int resultSize = 0;
-        Status status = nativeStore_->GetCount(*nativeQueryPtr, resultSize);
+        Status status = nativeStore_->GetCount(nativeQuery, resultSize);
         if (status != Status::SUCCESS) {
             ThrowAniError(status, "");
         }
@@ -2030,23 +2047,29 @@ public:
         if (!optCallback.has_value()) {
             ZLOGI("SubEvent op=off_all kit=ArkData event=distributedDataServiceDie");
         }
-        std::lock_guard<std::recursive_mutex> lock(cbDeathListMutex_);
-        std::optional<AniObserverUtils::JsServiceDeathType> stdOptCallback;
-        if (optCallback.has_value()) {
-            stdOptCallback = optCallback.value();
-        }
-        auto pred = [stdOptCallback](std::shared_ptr<AniObserverUtils::AniServiceDeathObserver> &obj) {
-            return AniObserverUtils::IsSameTaiheCallback(stdOptCallback, obj->GetJsCallback());
-        };
-        for (auto iter = jsDeathCbList_.begin(); iter != jsDeathCbList_.end();) {
-            if (!stdOptCallback.has_value() || pred(*iter) == true) {
-                ZLOGI("jsDeathCbList_ erase item");
-                (*iter)->Release();
-                kvDataManager_->UnRegisterKvStoreServiceDeathRecipient(*iter);
-                iter = jsDeathCbList_.erase(iter);
-            } else {
-                ++iter;
+        std::vector<std::shared_ptr<AniObserverUtils::AniServiceDeathObserver>> collected;
+        {
+            std::lock_guard<std::recursive_mutex> lock(cbDeathListMutex_);
+            std::optional<AniObserverUtils::JsServiceDeathType> stdOptCallback;
+            if (optCallback.has_value()) {
+                stdOptCallback = optCallback.value();
             }
+            auto pred = [stdOptCallback](std::shared_ptr<AniObserverUtils::AniServiceDeathObserver> &obj) {
+                return AniObserverUtils::IsSameTaiheCallback(stdOptCallback, obj->GetJsCallback());
+            };
+            for (auto iter = jsDeathCbList_.begin(); iter != jsDeathCbList_.end();) {
+                if (!stdOptCallback.has_value() || pred(*iter) == true) {
+                    ZLOGI("jsDeathCbList_ erase item");
+                    collected.push_back(*iter);
+                    iter = jsDeathCbList_.erase(iter);
+                } else {
+                    ++iter;
+                }
+            }
+        }
+        for (auto &item : collected) {
+            kvDataManager_->UnRegisterKvStoreServiceDeathRecipient(item);
+            item->Release();
         }
     }
 
