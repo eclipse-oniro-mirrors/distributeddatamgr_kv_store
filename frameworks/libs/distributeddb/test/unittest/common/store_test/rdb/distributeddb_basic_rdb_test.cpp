@@ -45,6 +45,7 @@ public:
     static UtDateBaseSchemaInfo GetDefaultSchema();
     static UtTableSchemaInfo GetTableSchema(const std::string &table, bool noPk = false);
     void PrepareRemoveDataStore(StoreInfo &info1, StoreInfo &info2, StoreInfo &info3, int count);
+    void PrepareCloudSyncEnv(int count, StoreInfo &info, std::shared_ptr<VirtualCloudDb> &virtualCloudDb);
     std::string InitMatrixFile();
     std::string InitZeroSizeMatrixFile();
 protected:
@@ -142,6 +143,22 @@ void DistributedDBBasicRDBTest::PrepareRemoveDataStore(StoreInfo &info1, StoreIn
     EXPECT_EQ(RDBGeneralUt::CountTableData(info1, g_defaultTable1), count);
     EXPECT_EQ(RDBGeneralUt::CountTableData(info2, g_defaultTable1), count + count);
     EXPECT_EQ(RDBGeneralUt::CountTableData(info3, g_defaultTable1), count);
+}
+
+void DistributedDBBasicRDBTest::PrepareCloudSyncEnv(int count, StoreInfo &info,
+    std::shared_ptr<VirtualCloudDb> &virtualCloudDb)
+{
+    RelationalStoreDelegate::Option option;
+    option.tableMode = DistributedTableMode::COLLABORATION;
+    SetOption(option);
+    info = GetStoreInfo1();
+    ASSERT_EQ(BasicUnitTest::InitDelegate(info, g_deviceA), E_OK);
+    InsertLocalDBData(0, count, info);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info, g_defaultTable1), count);
+    ASSERT_EQ(SetDistributedTables(info, {g_defaultTable1}, TableSyncType::CLOUD_COOPERATION), E_OK);
+    RDBGeneralUt::SetCloudDbConfig(info);
+    virtualCloudDb = RDBGeneralUt::GetVirtualCloudDb();
+    ASSERT_NE(virtualCloudDb, nullptr);
 }
 
 /**
@@ -455,7 +472,11 @@ HWTEST_F(DistributedDBBasicRDBTest, RdbCloudSyncExample005, TestSize.Level0)
     InsertLocalDBData(0, 4, info1);
     virtualCloudDb->SetLocalAssetNotFound(false);
     RDBGeneralUt::CloudBlockSync(info1, query);
-    EXPECT_EQ(RDBGeneralUt::GetCloudDataCount(g_defaultTable1), 2);
+    // Expect 4 cloud records: the 1st sync returns LOCAL_ASSET_NOT_FOUND and the GID is not filled back,
+    // so none of the old records carry a stale GID. After deleting local data and inserting 4 new records,
+    // all 4 are uploaded successfully. Previously expected 2 because the stale GID filled back during
+    // the 1st sync caused InnerBatchInsert to reject the records that already had a GID, which was a bug.
+    EXPECT_EQ(RDBGeneralUt::GetCloudDataCount(g_defaultTable1), 4);
 }
 
 /**
@@ -609,6 +630,66 @@ HWTEST_F(DistributedDBBasicRDBTest, RdbCloudSyncExample009, TestSize.Level0)
     virtualCloudDb->SetUploadRecordStatus(DBStatus::OK);
     std::string sql = "UPDATE " + g_defaultTable1 + " SET name='update2'";
     EXPECT_EQ(ExecuteSQL(sql, info1), E_OK);
+    RDBGeneralUt::CloudBlockSync(info1, query, OK, OK);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), count);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "version!=''"), count);
+}
+
+/**
+ * @tc.name: RdbCloudSyncExample010
+ * @tc.desc: Test version is not filled back when upload returns LOCAL_ASSET_NOT_FOUND
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBBasicRDBTest, RdbCloudSyncExample010, TestSize.Level0)
+{
+    StoreInfo info1;
+    std::shared_ptr<VirtualCloudDb> virtualCloudDb;
+    PrepareCloudSyncEnv(1, info1, virtualCloudDb);
+    virtualCloudDb->SetUploadRecordStatus(DBStatus::LOCAL_ASSET_NOT_FOUND, 1);
+    Query query = Query::Select().FromTable({g_defaultTable1});
+    CloudSyncOption uploadOnlyOption = RDBGeneralUt::GetCloudSyncOption();
+    uploadOnlyOption.query = query;
+    uploadOnlyOption.queryMode = QueryMode::UPLOAD_ONLY;
+    RDBGeneralUt::CloudBlockSync(info1, uploadOnlyOption, OK, LOCAL_ASSET_NOT_FOUND);
+
+    std::string logTable = DBCommon::GetLogTableName(g_defaultTable1);
+    // gid is not filled back when record skipped by local asset not found
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid=''"), 1);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable,
+        DBCommon::IsSameFlagSQL(LogInfoFlag::FLAG_UPLOAD_FINISHED)), 1);
+    // version is not filled back when record skipped by local asset not found
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "version=''"), 1);
+
+    EXPECT_EQ(ExecuteSQL("UPDATE " + g_defaultTable1 + " SET name='update'", info1), E_OK);
+    virtualCloudDb->SetUploadRecordStatus(DBStatus::OK);
+    RDBGeneralUt::CloudBlockSync(info1, query, OK, OK);
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), 1);
+}
+
+/**
+ * @tc.name: RdbCloudSyncExample011
+ * @tc.desc: Test version is not filled back for abnormal record when upload returns LOCAL_ASSET_NOT_FOUND
+ * @tc.type: FUNC
+ * @tc.author: zqq
+ */
+HWTEST_F(DistributedDBBasicRDBTest, RdbCloudSyncExample011, TestSize.Level0)
+{
+    const int count = 2;
+    StoreInfo info1;
+    std::shared_ptr<VirtualCloudDb> virtualCloudDb;
+    PrepareCloudSyncEnv(count, info1, virtualCloudDb);
+    virtualCloudDb->SetUploadRecordStatus(DBStatus::LOCAL_ASSET_NOT_FOUND, 1);
+    Query query = Query::Select().FromTable({g_defaultTable1});
+    RDBGeneralUt::CloudBlockSync(info1, query, OK, LOCAL_ASSET_NOT_FOUND);
+    std::string logTable = DBCommon::GetLogTableName(g_defaultTable1);
+    // gid is filled back only for the normal record, not for the abnormal one
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), 1);
+    // version is filled back only for the normal record, not for the abnormal one
+    EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "version!=''"), 1);
+
+    virtualCloudDb->SetUploadRecordStatus(DBStatus::OK);
+    EXPECT_EQ(ExecuteSQL("UPDATE " + g_defaultTable1 + " SET name='update2'", info1), E_OK);
     RDBGeneralUt::CloudBlockSync(info1, query, OK, OK);
     EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "cloud_gid!=''"), count);
     EXPECT_EQ(RDBGeneralUt::CountTableData(info1, logTable, "version!=''"), count);

@@ -1016,6 +1016,9 @@ std::string CloudStorageUtils::GetUpdateRecordFlagSql(UpdateRecordFlagStruct upd
 
 bool CloudStorageUtils::IsNeedResetCloudInfoInUpload(const VBucket &uploadExtend, const CloudWaterType &type)
 {
+    // The DELETE clause relies on IsRecordError treating LOCAL_ASSET_NOT_FOUND (asset missing) as an error
+    // so that cloud_gid/version are not reset for abnormal records. If IsRecordError stops including asset
+    // missing in its ignore set, abnormal delete records would be incorrectly reset here.
     return (DBCommon::IsCloudRecordNotFound(uploadExtend) &&
         (type == CloudWaterType::UPDATE || type == CloudWaterType::DELETE)) ||
         (type == CloudWaterType::DELETE && !DBCommon::IsRecordError(uploadExtend));

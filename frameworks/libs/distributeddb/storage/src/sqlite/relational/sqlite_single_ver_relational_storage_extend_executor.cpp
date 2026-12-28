@@ -998,7 +998,8 @@ int SQLiteSingleVerRelationalStorageExecutor::BindStmtWithCloudGid(const CloudSy
             break;
         }
         bool containError = DBCommon::IsRecordError(cloudDataResult.insData.extend[i]);
-        if (ignoreEmptyGid && containError) {
+        if ((ignoreEmptyGid && containError) ||
+            DBCommon::IsRecordAssetsMissing(cloudDataResult.insData.extend[i])) {
             continue;
         }
         std::string val;
