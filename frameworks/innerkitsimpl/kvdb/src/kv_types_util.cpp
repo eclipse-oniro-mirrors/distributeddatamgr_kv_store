@@ -105,62 +105,45 @@ bool Unmarshalling(ChangeNotification &output, MessageParcel &parcel)
 template<>
 bool Marshalling(const Options &input, MessageParcel &data)
 {
-    if (!ITypesUtil::Marshal(data, input.schema, input.hapName, input.policies, input.cloudConfig.enableCloud,
-                             input.cloudConfig.autoSync, input.cloudConfig.filterMode, input.authType,
-                             input.baseDir)) {
-        ZLOGE("Write policies failed");
-        return false;
-    }
-
-    std::unique_ptr<uint8_t[]> buffer = std::make_unique<uint8_t[]>(sizeof(input));
-    Options *target = reinterpret_cast<Options *>(buffer.get());
-    target->createIfMissing = input.createIfMissing;
-    target->encrypt = input.encrypt;
-    target->persistent = input.persistent;
-    target->backup = input.backup;
-    target->autoSync = input.autoSync;
-    target->syncable = input.syncable;
-    target->securityLevel = input.securityLevel;
-    target->area = input.area;
-    target->kvStoreType = input.kvStoreType;
-    target->isNeedCompress = input.isNeedCompress;
-    target->dataType = input.dataType;
-    target->isPublic = input.isPublic;
-    target->subUser = input.subUser;
-    target->isCustomDir = input.isCustomDir;
-    target->dumpStackOnFileDeletion = input.dumpStackOnFileDeletion;
-    return data.WriteRawData(buffer.get(), sizeof(input));
+    return ITypesUtil::Marshal(data, input.schema, input.hapName, input.policies,
+                               input.cloudConfig.enableCloud, input.cloudConfig.autoSync,
+                               input.cloudConfig.filterMode, input.authType, input.baseDir,
+                               input.createIfMissing, input.encrypt, input.persistent, input.backup,
+                               input.autoSync, input.syncable, input.securityLevel, input.area,
+                               static_cast<int32_t>(input.kvStoreType), input.isNeedCompress,
+                               static_cast<uint32_t>(input.dataType), input.isPublic, input.subUser,
+                               input.isCustomDir, input.dumpStackOnFileDeletion);
 }
 
 template<>
 bool Unmarshalling(Options &output, MessageParcel &data)
 {
-    if (!ITypesUtil::Unmarshal(data, output.schema, output.hapName, output.policies, output.cloudConfig.enableCloud,
-                               output.cloudConfig.autoSync, output.cloudConfig.filterMode, output.authType,
-                               output.baseDir)) {
-        ZLOGE("Read policies failed");
+    int32_t kvStoreType = 0;
+    uint32_t dataType = 0;
+    if (!ITypesUtil::Unmarshal(data, output.schema, output.hapName, output.policies,
+                               output.cloudConfig.enableCloud, output.cloudConfig.autoSync,
+                               output.cloudConfig.filterMode, output.authType, output.baseDir,
+                               output.createIfMissing, output.encrypt, output.persistent, output.backup,
+                               output.autoSync, output.syncable, output.securityLevel, output.area,
+                               kvStoreType, output.isNeedCompress, dataType, output.isPublic,
+                               output.subUser, output.isCustomDir, output.dumpStackOnFileDeletion)) {
+        ZLOGE("Read options failed");
         return false;
     }
-
-    const Options *source = reinterpret_cast<const Options *>(data.ReadRawData(sizeof(output)));
-    if (source == nullptr) {
+    if (output.securityLevel < SecurityLevel::INVALID_LABEL || output.securityLevel > SecurityLevel::S4) {
+        ZLOGE("Invalid securityLevel: %{public}d", output.securityLevel);
         return false;
     }
-    output.createIfMissing = source->createIfMissing;
-    output.encrypt = source->encrypt;
-    output.persistent = source->persistent;
-    output.backup = source->backup;
-    output.autoSync = source->autoSync;
-    output.securityLevel = source->securityLevel;
-    output.area = source->area;
-    output.kvStoreType = source->kvStoreType;
-    output.syncable = source->syncable;
-    output.isNeedCompress = source->isNeedCompress;
-    output.dataType = source->dataType;
-    output.isPublic = source->isPublic;
-    output.subUser = source->subUser;
-    output.isCustomDir = source->isCustomDir;
-    output.dumpStackOnFileDeletion = source->dumpStackOnFileDeletion;
+    if (kvStoreType < KvStoreType::DEVICE_COLLABORATION || kvStoreType > KvStoreType::INVALID_TYPE) {
+        ZLOGE("Invalid kvStoreType: %{public}d", kvStoreType);
+        return false;
+    }
+    output.kvStoreType = static_cast<KvStoreType>(kvStoreType);
+    if (dataType > DataType::TYPE_DYNAMICAL) {
+        ZLOGE("Invalid dataType: %{public}u", dataType);
+        return false;
+    }
+    output.dataType = static_cast<DataType>(dataType);
     return true;
 }
 
@@ -296,37 +279,16 @@ bool Unmarshalling(StoreConfig &output, MessageParcel &data)
 template<>
 bool Marshalling(const BackupInfo &input, MessageParcel &data)
 {
-    if (!ITypesUtil::Marshal(data, input.name, input.baseDir, input.appId, input.storeId)) {
-        ZLOGE("Write failed");
-        return false;
-    }
-
-    std::unique_ptr<uint8_t[]> buffer = std::make_unique<uint8_t[]>(sizeof(input));
-    BackupInfo *target = reinterpret_cast<BackupInfo *>(buffer.get());
-    target->encrypt = input.encrypt;
-    target->isCheckIntegrity = input.isCheckIntegrity;
-    target->subUser = input.subUser;
-    target->isCustomDir = input.isCustomDir;
-    return data.WriteRawData(buffer.get(), sizeof(input));
+    return ITypesUtil::Marshal(data, input.name, input.baseDir, input.appId, input.storeId,
+                               input.encrypt, input.isCheckIntegrity, input.subUser, input.isCustomDir);
 }
 
 template<>
 bool Unmarshalling(BackupInfo &output, MessageParcel &data)
 {
-    if (!ITypesUtil::Unmarshal(data, output.name, output.baseDir, output.appId, output.storeId)) {
-        ZLOGE("Read failed");
-        return false;
-    }
-
-    const BackupInfo *source = reinterpret_cast<const BackupInfo *>(data.ReadRawData(sizeof(output)));
-    if (source == nullptr) {
-        return false;
-    }
-    output.encrypt = source->encrypt;
-    output.isCheckIntegrity = source->isCheckIntegrity;
-    output.subUser = source->subUser;
-    output.isCustomDir = source->isCustomDir;
-    return true;
+    return ITypesUtil::Unmarshal(data, output.name, output.baseDir, output.appId, output.storeId,
+                                 output.encrypt, output.isCheckIntegrity, output.subUser,
+                                 output.isCustomDir);
 }
 
 int64_t GetTotalSize(const std::vector<Entry> &entries)
