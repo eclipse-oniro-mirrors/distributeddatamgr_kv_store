@@ -1243,6 +1243,9 @@ napi_value JsSingleKVStore::CloseResultSet(napi_env env, napi_callback_info info
         }
         auto resultSet = ctxt->resultSet->GetInstance();
         ctxt->resultSet->SetInstance(nullptr);
+        if (resultSet == nullptr) {
+            return;
+        }
         Status status = kvStore->CloseResultSet(resultSet);
         ZLOGD("kvStore->CloseResultSet return %{public}d", status);
         ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS) ?

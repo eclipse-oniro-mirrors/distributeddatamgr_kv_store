@@ -17,6 +17,7 @@
 #include <string>
 #include <optional>
 #include <variant>
+#include <atomic>
 
 #include "taihe/runtime.hpp"
 #include "ohos.data.distributedkvstore.proj.hpp"
@@ -62,7 +63,8 @@ public:
 protected:
     std::recursive_mutex mutex_;
     std::optional<JsDataChangeCallbackType> jsCallback_;
-    bool isSchemaStore_ = false;
+    std::atomic<bool> isSchemaStore_ = false;
+    ani_vm* vm_ = nullptr;
 };
 
 class AniSyncCallback : public DistributedKv::KvStoreSyncCallback {
@@ -89,6 +91,7 @@ public:
 private:
     std::recursive_mutex mutex_;
     std::optional<JsServiceDeathType> jsCallback_;
+    ani_vm* vm_ = nullptr;
 };
 
 }  // namespace AniObserverUtils

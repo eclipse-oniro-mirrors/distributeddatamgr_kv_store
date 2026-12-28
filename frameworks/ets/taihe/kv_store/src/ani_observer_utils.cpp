@@ -24,10 +24,26 @@ using namespace OHOS::DistributedKVStore;
 
 namespace AniObserverUtils {
 
+namespace {
+ani_vm* GetAniVm()
+{
+    ani_vm* vm = nullptr;
+    ani_env* env = taihe::get_env();
+    if (env != nullptr) {
+        env->GetVM(&vm);
+    }
+    return vm;
+}
+} // namespace
+
 AniDataChangeObserver::AniDataChangeObserver(JsDataChangeCallbackType callback)
 {
     ZLOGI("AniDataChangeObserver");
     jsCallback_ = callback;
+    vm_ = GetAniVm();
+    if (vm_ == nullptr) {
+        ZLOGW("AniDataChangeObserver get vm failed");
+    }
 }
 
 void AniDataChangeObserver::Release()
@@ -39,19 +55,26 @@ void AniDataChangeObserver::Release()
 
 void AniDataChangeObserver::SetIsSchemaStore(bool isSchemaStore)
 {
-    isSchemaStore_ = isSchemaStore;
+    isSchemaStore_.store(isSchemaStore);
 }
 
 void AniDataChangeObserver::OnChange(const DistributedKv::ChangeNotification& info)
 {
+    if (vm_ == nullptr) {
+        ZLOGW("OnChange, vm_ nullptr");
+        return;
+    }
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!jsCallback_.has_value()) {
         ZLOGE("jsCallback_ == nullptr");
         return;
     }
-    auto &taiheCallback = jsCallback_.value();
-    auto jspara = ani_kvstoreutils::KvChangeNotificationToTaihe(info, isSchemaStore_);
-    taiheCallback(jspara);
+    auto taiheCallback = jsCallback_.value();
+    bool isSchemaStore = isSchemaStore_.load();
+    ani_utils::AniExecuteFunc(vm_, [&info, taiheCallback, isSchemaStore](ani_env*) {
+        auto jspara = ani_kvstoreutils::KvChangeNotificationToTaihe(info, isSchemaStore);
+        taiheCallback(jspara);
+    });
 }
 
 AniSyncCallback::AniSyncCallback(JsSyncCompleteCallbackType callback)
@@ -101,6 +124,10 @@ AniServiceDeathObserver::AniServiceDeathObserver(JsServiceDeathType callback)
 {
     ZLOGI("AniServiceDeathObserver");
     jsCallback_ = callback;
+    vm_ = GetAniVm();
+    if (vm_ == nullptr) {
+        ZLOGW("AniServiceDeathObserver get vm failed");
+    }
 }
 
 void AniServiceDeathObserver::Release()
@@ -112,14 +139,20 @@ void AniServiceDeathObserver::Release()
 
 void AniServiceDeathObserver::OnRemoteDied()
 {
+    if (vm_ == nullptr) {
+        ZLOGW("OnRemoteDied, vm_ nullptr");
+        return;
+    }
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!jsCallback_.has_value()) {
         ZLOGE("jsCallback_ == nullptr");
         return;
     }
-    auto &taiheCallback = jsCallback_.value();
-    auto undefined = ::ohos::data::distributedkvstore::OneUndef::make_UNDEFINED();
-    taiheCallback(undefined);
+    auto taiheCallback = jsCallback_.value();
+    ani_utils::AniExecuteFunc(vm_, [taiheCallback](ani_env*) {
+        auto undefined = ::ohos::data::distributedkvstore::OneUndef::make_UNDEFINED();
+        taiheCallback(undefined);
+    });
 }
 
 } // namespace AniObserverUtils

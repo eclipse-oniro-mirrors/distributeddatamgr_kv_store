@@ -34,12 +34,12 @@ class JSProxy {
 public:
     void SetInstance(std::shared_ptr<T> instance)
     {
-        instance_ = std::move(instance);
+        std::atomic_store(&instance_, std::move(instance));
     }
 
     std::shared_ptr<T> GetInstance() const
     {
-        return instance_;
+        return std::atomic_load(&instance_);
     }
 
 protected:
