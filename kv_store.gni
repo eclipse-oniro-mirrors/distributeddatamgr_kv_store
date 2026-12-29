@@ -11,6 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/common.gni")
+
 kv_store_base_path = "//foundation/distributeddatamgr/kv_store"
 
 kv_store_native_path = "${kv_store_base_path}/frameworks/native"
@@ -56,3 +58,5 @@ declare_args() {
 
   jsapi_test_enabled = (target_os == "ohos")
 }
+
+kv_store_fault_injection_enable = (is_ohos && build_variant == "root")

@@ -104,6 +104,14 @@ kvdb_source_config = [
   "../../../frameworks/innerkitsimpl/kvdb/src/kv_hiview_reporter.cpp",
 ]
 
+kvdb_source_config += [
+  "../../../frameworks/innerkitsimpl/kvdb/src/single_store_decorator.cpp",
+]
+
+if (kv_store_fault_injection_enable) {
+  kvdb_source_config += [ "../../../frameworks/innerkitsimpl/kvdb/src/kv_fault_injector.cpp" ]
+}
+
 deps_config = [
   "../../../frameworks/libs/distributeddb:distributeddb",
   "../distributeddatamgr:distributeddata_mgr",
@@ -167,6 +175,11 @@ ohos_shared_library("distributeddata_inner") {
   external_deps += external_deps_samgr
   external_deps += external_deps_file_api
   external_deps += external_deps_ipc_single
+
+  if (kv_store_fault_injection_enable) {
+    defines = [ "KV_FAULT_INJECTION_ENABLE" ]
+    external_deps += [ "json:nlohmann_json_static" ]
+  }
 
   if (dms_service_enable && qemu_disable) {
     sources += [ "../../../frameworks/innerkitsimpl/kvdb/src/auto_sync_timer.cpp" ]
