@@ -302,5 +302,15 @@ bool DistributedKvDataManager::Destroy()
 {
     return TaskExecutor::GetInstance().Stop() && StoreManager::GetInstance().CleanUp();
 }
+
+Status DistributedKvDataManager::EnableIOGuard()
+{
+    auto dbStatus = DistributedDB::RuntimeConfig::EnableIOGuard();
+    auto status = StoreUtil::ConvertStatus(dbStatus);
+    if (status != SUCCESS) {
+        ZLOGE("EnableIOGuard failed: %{public}d", status);
+    }
+    return status;
+}
 }  // namespace DistributedKv
 }  // namespace OHOS
