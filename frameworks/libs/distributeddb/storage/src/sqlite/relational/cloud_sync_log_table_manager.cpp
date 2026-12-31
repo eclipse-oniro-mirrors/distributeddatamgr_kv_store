@@ -255,11 +255,11 @@ std::string CloudSyncLogTableManager::GetInsertLogSQL(const TableInfo &table, co
     sql += " WHERE hash_key = " + hashKeyExpr;
     sql += "), ''), '', 0) ON CONFLICT(" + GetUpdateConflictKey(table);
     sql += ") DO UPDATE SET data_key=EXCLUDED.data_key, device=EXCLUDED.device,"
-           " timestamp=EXCLUDED.timestamp, flag=EXCLUDED.flag, extend_field=EXCLUDED.extend_field,"
-           " cursor=EXCLUDED.cursor, status=EXCLUDED.status, sharing_resource=EXCLUDED.sharing_resource,"
-           " version=EXCLUDED.version,";
+        " timestamp=EXCLUDED.timestamp, flag=EXCLUDED.flag, extend_field=EXCLUDED.extend_field,"
+        " cursor=EXCLUDED.cursor, status=EXCLUDED.status, sharing_resource=EXCLUDED.sharing_resource,"
+        " version=EXCLUDED.version, privacy_level='',";
     sql += " wtimestamp = CASE WHEN " + DBCommon::IsSameFlagSQL(LogInfoFlag::FLAG_ARCHIVED) +
-           " THEN wtimestamp ELSE EXCLUDED.wtimestamp END";
+        " THEN wtimestamp ELSE EXCLUDED.wtimestamp END";
     return sql;
 }
 
@@ -286,6 +286,7 @@ std::string CloudSyncLogTableManager::GetUpdateLog(const TableInfo &table, const
     }
     updateTrigger += ", cursor=" + CloudStorageUtils::GetSelectIncCursorSql(tableName) + ", ";
     updateTrigger += CloudStorageUtils::GetUpdateLockChangedSql();
+    updateTrigger += ", privacy_level=''";
     updateTrigger += " WHERE data_key = OLD." + std::string(DBConstant::SQLITE_INNER_ROWID) + ";\n";
     return updateTrigger;
 }
@@ -385,6 +386,7 @@ std::string CloudSyncLogTableManager::GetUpdateConflictLog(const TableInfo &tabl
     }
     updateTrigger += ", cursor=" + CloudStorageUtils::GetSelectIncCursorSql(tableName) + ", ";
     updateTrigger += CloudStorageUtils::GetUpdateLockChangedSql();
+    updateTrigger += ", privacy_level=''";
     updateTrigger += ";\n";
     updateTrigger += "DELETE FROM " + logTblName;
     updateTrigger += " WHERE data_key = NEW." + std::string(DBConstant::SQLITE_INNER_ROWID) + " AND ";

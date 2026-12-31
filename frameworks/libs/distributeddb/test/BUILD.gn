@@ -995,6 +995,12 @@ distributeddb_unittest("DistributedDBRDBPermissionSyncTest") {
   ]
 }
 
+distributeddb_unittest("DistributedDBRDBPrivacyTagTest") {
+  sources = [
+    "unittest/common/store_test/rdb/distributeddb_rdb_privacy_tag_test.cpp",
+  ]
+}
+
 distributeddb_unittest("DistributedDBRDBRegisterAssetCallbackTest") {
   sources = [ "unittest/common/store_test/rdb/distributeddb_rdb_register_asset_callback_test.cpp" ]
 }
@@ -1256,6 +1262,7 @@ group("unittest") {
     ":DistributedDBRDBKnowledgeTest",
     ":DistributedDBRDBMultiUserSyncTest",
     ":DistributedDBRDBPermissionSyncTest",
+    ":DistributedDBRDBPrivacyTagTest",
     ":DistributedDBRDBSqliteUtilsTest",
     ":DistributedDBRDBUpgradeTest",
     ":DistributedDBRdbFullCloudSyncTest",

@@ -75,6 +75,7 @@ std::string SqliteLogTableManager::GetCreateRelationalLogTableSql(const TableInf
         "version TEXT DEFAULT ''," + \
         "sharing_resource TEXT DEFAULT ''," + \
         "status INT DEFAULT 0," + \
+        "privacy_level TEXT DEFAULT ''," + \
         primaryKey + ");";
     return createTableSql;
 }

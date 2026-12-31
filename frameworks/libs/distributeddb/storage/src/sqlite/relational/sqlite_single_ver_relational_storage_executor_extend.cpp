@@ -762,7 +762,7 @@ std::string GetInsertLogSql(const std::string &logTableName, const std::set<std:
     if (extendColNames.empty()) {
         return "INSERT OR REPLACE INTO " + logTableName + " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, " +
             "CASE WHEN (SELECT status FROM " + logTableName + " WHERE hash_key=?) IS NULL THEN 0 ELSE " +
-            "(SELECT status FROM " + logTableName + " WHERE hash_key=?) " + "END)";
+            "(SELECT status FROM " + logTableName + " WHERE hash_key=?) " + "END, '')";
     }
     std::string sql = "INSERT OR REPLACE INTO " + logTableName + " VALUES(?, ?, ?, ?, ?, ?, ?, ?, json_object(";
     for (const auto &extendColName : extendColNames) {
@@ -771,7 +771,7 @@ std::string GetInsertLogSql(const std::string &logTableName, const std::set<std:
     sql.pop_back();
     sql += "), 0, ?, ?, CASE WHEN (SELECT status FROM " + logTableName +
         " WHERE hash_key=?) IS NULL THEN 0 ELSE " + "(SELECT status FROM " + logTableName +
-        " WHERE hash_key=?) " + "END)";
+        " WHERE hash_key=?) " + "END, '')";
     return sql;
 }
 
